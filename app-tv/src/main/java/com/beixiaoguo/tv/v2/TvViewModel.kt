@@ -19,6 +19,7 @@ import com.beixiaoguo.player.v2.PlaybackOrchestrator
 import com.beixiaoguo.player.v2.PlaybackPosition
 import com.beixiaoguo.player.v2.PlaybackStatus
 import com.beixiaoguo.player.v2.PreparedMediaStream
+import com.beixiaoguo.player.v2.SeamlessEpisodeQueueController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
