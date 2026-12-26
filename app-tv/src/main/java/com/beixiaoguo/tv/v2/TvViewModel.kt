@@ -61,6 +61,7 @@ class TvViewModel(
     val position: StateFlow<PlaybackPosition> = playback.position
     val playerSnapshot = pool.snapshot
     private var currentMedia: PreparedMediaStream? = null
+    private var currentMediaWorkCard: WorkCardV2? = null
     private var currentPlayerKey = ""
     private var autoNextHandledKey = ""
     private var queryCursor = ""
@@ -274,9 +275,11 @@ class TvViewModel(
             )
             try {
                 val media = playback.prepareEpisode(episode.id, Media3CodecCapabilitiesV2.playbackOptionsJson())
-                val cardKey = snapshot.selectedCard?.hardKey ?: detail.card.hardKey
+                val workCard = snapshot.selectedCard ?: detail.card
+                val cardKey = workCard.hardKey
                 val key = "tv:" + cardKey + "#" + episode.id
                 currentMedia = media
+                currentMediaWorkCard = workCard
                 currentPlayerKey = key
                 autoNextHandledKey = ""
                 pool.startActive(key, media, mutableState.value.speed, resumePositionMs)
@@ -366,14 +369,14 @@ class TvViewModel(
         }
     }
 
-    private suspend fun persistCurrentProgress() {
-        val snapshot = mutableState.value
-        val card = snapshot.selectedCard ?: return
+    private suspend fun persistCurrentProgress(force: Boolean = false) {
+        val card = currentMediaWorkCard ?: return
         val media = currentMedia ?: return
+        if (!pool.isActiveBinding(currentPlayerKey, media.streamId)) return
         val position = playback.position.value
         if (position.episodeId != media.episodeId || position.positionMs <= 0L) return
         val existing = libraryStore.records.value[card.hardKey]
-        if (existing?.lastEpisodeId == media.episodeId &&
+        if (!force && existing?.lastEpisodeId == media.episodeId &&
             kotlin.math.abs(position.positionMs - existing.positionMs) < 8_000L
         ) return
         libraryStore.upsert(
@@ -389,11 +392,11 @@ class TvViewModel(
     }
 
     fun flushLibraryForBackground() {
-        pool.pauseAll()
         viewModelScope.launch {
             runCatching {
                 awaitLibraryReady()
-                persistCurrentProgress()
+                persistCurrentProgress(force = true)
+                pool.pauseAll()
                 libraryStore.flushNow()
             }
         }
@@ -420,6 +423,7 @@ class TvViewModel(
         val key = currentPlayerKey
         if (key.isNotBlank()) pool.stopActiveIfBound(key)
         currentMedia = null
+        currentMediaWorkCard = null
         cleanupScope.launch {
             try {
                 if (media != null) runCatching { playback.releaseMediaStream(media.streamId) }
