@@ -19,6 +19,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,6 +73,9 @@ fun TvDanmakuLayer(
     }
     val outline = remember { Stroke(width = 2.2f) }
     val shadow = remember { Shadow(color = Color.Black.copy(alpha = 0.72f), offset = Offset(1.5f, 1.5f), blurRadius = 3f) }
+    val density = LocalDensity.current
+    val fontPx = with(density) { fontSize.toPx() }
+    val topOffsetPx = with(density) { 14.dp.toPx() }
     var nowMs by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(positionFlow, isPlaying) {
@@ -87,9 +91,8 @@ fun TvDanmakuLayer(
 
     Canvas(modifier = modifier.fillMaxSize()) {
         if (size.width <= 0f || size.height <= 0f) return@Canvas
-        val fontPx = with(androidx.compose.ui.platform.LocalDensity.current) { fontSize.toPx() }
         val laneHeight = fontPx * 1.48f
-        val top = with(androidx.compose.ui.platform.LocalDensity.current) { 14.dp.toPx() }
+        val top = topOffsetPx
         val edge = Color.Black.copy(alpha = 0.8f)
 
         for (index in layouts.indices) {

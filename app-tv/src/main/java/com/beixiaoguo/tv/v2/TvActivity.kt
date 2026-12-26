@@ -5,6 +5,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class TvActivity : ComponentActivity() {
     private var tvViewModel: TvViewModel? = null
@@ -29,5 +32,7 @@ class TvActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         tvViewModel?.pauseForBackground()
+        val app = application as BeixiaoguoTvApp
+        lifecycleScope.launch(Dispatchers.IO) { runCatching { app.flushLibrary() } }
     }
 }

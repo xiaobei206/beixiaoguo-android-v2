@@ -6,6 +6,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var playerViewModel: PlayerViewModel? = null
@@ -27,7 +30,7 @@ class MainActivity : ComponentActivity() {
         val feedFactory = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 if (modelClass.isAssignableFrom(FeedViewModel::class.java)) {
-                    return FeedViewModel(app.catalog, playerViewModel) as T
+                    return FeedViewModel(app.catalog, playerViewModel, app.libraryStore, app::awaitLibraryReady) as T
                 }
                 throw IllegalArgumentException("Unknown feed ViewModel: " + modelClass.name)
             }
@@ -39,5 +42,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         playerViewModel?.pauseForBackground()
+        val app = application as BeixiaoguoMobileApp
+        lifecycleScope.launch(Dispatchers.IO) { runCatching { app.flushLibrary() } }
     }
 }
