@@ -1,0 +1,304 @@
+package com.beixiaoguo.tv.v2
+
+import android.view.TextureView
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.beixiaoguo.domain.v2.CatalogPageV2
+import com.beixiaoguo.domain.v2.CoreCatalogV2
+import com.beixiaoguo.domain.v2.DanmakuMessageV2
+import com.beixiaoguo.domain.v2.DanmakuPayloadParserV2
+import com.beixiaoguo.domain.v2.EpisodeV2
+import com.beixiaoguo.domain.v2.WorkCardV2
+import com.beixiaoguo.domain.v2.WorkDetailV2
+import com.beixiaoguo.ffi.v2.CoreV2Gateway
+import com.beixiaoguo.player.v2.DualPlayerPool
+import com.beixiaoguo.player.v2.Media3CodecCapabilitiesV2
+import com.beixiaoguo.player.v2.PlaybackOrchestrator
+import com.beixiaoguo.player.v2.PlaybackPosition
+import com.beixiaoguo.player.v2.PlaybackStatus
+import com.beixiaoguo.player.v2.PreparedMediaStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class TvUiState(
+    val cards: List<WorkCardV2> = emptyList(),
+    val selectedCard: WorkCardV2? = null,
+    val detail: WorkDetailV2? = null,
+    val selectedEpisodeIndex: Int = -1,
+    val loading: Boolean = true,
+    val playing: Boolean = false,
+    val autoPlayNext: Boolean = true,
+    val speed: Float = 1f,
+    val query: String = "",
+    val error: String = "",
+    val playbackError: String = "",
+    val danmaku: List<DanmakuMessageV2> = emptyList(),
+)
+
+class TvViewModel(
+    private val catalog: CoreCatalogV2,
+    private val gateway: CoreV2Gateway,
+    private val playback: PlaybackOrchestrator,
+    private val pool: DualPlayerPool,
+) : ViewModel() {
+    private val mutableState = MutableStateFlow(TvUiState())
+    val state: StateFlow<TvUiState> = mutableState.asStateFlow()
+    val position: StateFlow<PlaybackPosition> = playback.position
+    private var currentMedia: PreparedMediaStream? = null
+    private var currentPlayerKey = ""
+    private var autoNextHandledKey = ""
+    private var queryCursor = ""
+    private var detailJob: kotlinx.coroutines.Job? = null
+
+    init {
+        refresh()
+        pool.activeSlot.player.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState != androidx.media3.common.Player.STATE_ENDED) return
+                val snapshot = mutableState.value
+                val card = snapshot.selectedCard ?: return
+                val detail = snapshot.detail ?: return
+                val episode = detail.episodes.getOrNull(snapshot.selectedEpisodeIndex) ?: return
+                val handled = card.hardKey + "#" + episode.id
+                if (!snapshot.autoPlayNext || autoNextHandledKey == handled) return
+                autoNextHandledKey = handled
+                viewModelScope.launch {
+                    val nextIndex = snapshot.selectedEpisodeIndex + 1
+                    if (nextIndex < detail.episodes.size) {
+                        playEpisode(nextIndex)
+                    } else {
+                        mutableState.value = mutableState.value.copy(
+                            playing = false,
+                            error = "本剧已播放完毕；跨季自动解析尚未由 Core ABI v2 暴露。",
+                        )
+                    }
+                }
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                mutableState.value = mutableState.value.copy(playing = isPlaying)
+            }
+        })
+        viewModelScope.launch {
+            while (isActive) {
+                delay(250L)
+                val slot = pool.activeSlot
+                if (slot.boundKey.isNotBlank()) {
+                    playback.publishPosition(
+                        PlaybackPosition(
+                            episodeId = currentMedia?.episodeId.orEmpty(),
+                            positionMs = slot.player.currentPosition.coerceAtLeast(0L),
+                            bufferedPositionMs = slot.player.bufferedPosition.coerceAtLeast(0L),
+                            durationMs = slot.player.duration.takeIf { it > 0L } ?: 0L,
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun refresh() {
+        viewModelScope.launch {
+            mutableState.value = mutableState.value.copy(loading = true, error = "")
+            try {
+                val page = catalog.discoverPage("推荐")
+                applyPage(page, append = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.value = mutableState.value.copy(
+                    loading = false,
+                    error = "推荐加载失败（" + error.javaClass.simpleName + "）",
+                )
+            }
+        }
+    }
+
+    fun setQuery(query: String) {
+        mutableState.value = mutableState.value.copy(query = query.take(128))
+    }
+
+    fun search() {
+        val query = mutableState.value.query.trim()
+        if (query.isEmpty()) {
+            refresh()
+            return
+        }
+        viewModelScope.launch {
+            mutableState.value = mutableState.value.copy(loading = true, error = "")
+            try {
+                queryCursor = ""
+                val page = catalog.searchPage(query)
+                applyPage(page, append = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.value = mutableState.value.copy(loading = false, error = "搜索失败（" + error.javaClass.simpleName + "）")
+            }
+        }
+    }
+
+    fun loadMore() {
+        val snapshot = mutableState.value
+        val cursor = queryCursor
+        if (snapshot.loading || cursor.isBlank()) return
+        viewModelScope.launch {
+            mutableState.value = mutableState.value.copy(loading = true)
+            try {
+                val page = if (snapshot.query.isBlank()) catalog.discoverPage("推荐", cursor)
+                    else catalog.searchPage(snapshot.query, cursor)
+                applyPage(page, append = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.value = mutableState.value.copy(loading = false, error = "继续加载失败（" + error.javaClass.simpleName + "）")
+            }
+        }
+    }
+
+    private fun applyPage(page: CatalogPageV2, append: Boolean) {
+        val old = mutableState.value
+        val cards = if (!append) page.items else {
+            val known = old.cards.mapTo(HashSet()) { it.hardKey }
+            old.cards + page.items.filter { known.add(it.hardKey) }
+        }
+        queryCursor = page.cursor.takeIf { it.isNotBlank() && it != queryCursor }.orEmpty()
+        mutableState.value = old.copy(
+            cards = cards,
+            loading = false,
+            error = "",
+            selectedCard = if (append) old.selectedCard else null,
+            detail = if (append) old.detail else null,
+            selectedEpisodeIndex = if (append) old.selectedEpisodeIndex else -1,
+        )
+    }
+
+    fun selectWork(card: WorkCardV2) {
+        detailJob?.cancel()
+        mutableState.value = mutableState.value.copy(selectedCard = card, detail = null, selectedEpisodeIndex = -1, error = "")
+        detailJob = viewModelScope.launch {
+            try {
+                val detail = catalog.getSeriesDetailModel(card)
+                if (mutableState.value.selectedCard?.hardKey == card.hardKey) {
+                    mutableState.value = mutableState.value.copy(detail = detail, error = "")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.value = mutableState.value.copy(error = "详情加载失败（" + error.javaClass.simpleName + "）")
+            }
+        }
+    }
+
+    fun playFirstEpisode() {
+        val detail = mutableState.value.detail ?: return
+        val firstPlayable = detail.episodes.indexOfFirst { it.playable }
+        if (firstPlayable >= 0) playEpisode(firstPlayable)
+    }
+
+    fun playEpisode(index: Int) {
+        val snapshot = mutableState.value
+        val detail = snapshot.detail ?: return
+        val episode = detail.episodes.getOrNull(index) ?: return
+        if (!episode.playable) return
+        viewModelScope.launch {
+            val oldMedia = currentMedia
+            val oldKey = currentPlayerKey
+            if (oldKey.isNotBlank()) pool.stopActiveIfBound(oldKey)
+            mutableState.value = mutableState.value.copy(
+                selectedEpisodeIndex = index,
+                playbackError = "",
+                danmaku = emptyList(),
+            )
+            try {
+                val media = playback.prepareEpisode(episode.id, Media3CodecCapabilitiesV2.playbackOptionsJson())
+                val cardKey = snapshot.selectedCard?.hardKey ?: detail.card.hardKey
+                val key = "tv:" + cardKey + "#" + episode.id
+                currentMedia = media
+                currentPlayerKey = key
+                autoNextHandledKey = ""
+                pool.startActive(key, media, mutableState.value.speed)
+                playback.updateUiState {
+                    it.copy(
+                        status = PlaybackStatus.PLAYING,
+                        workId = detail.card.id,
+                        workTitle = detail.card.title,
+                        episodeId = episode.id,
+                        episodeTitle = episode.title,
+                        episodeIndex = index,
+                        isPlaying = true,
+                        dualCoreActive = false,
+                        variantTitle = media.definition,
+                        decoderName = media.codec,
+                        videoWidth = media.width,
+                        videoHeight = media.height,
+                        errorMessage = "",
+                    )
+                }
+                if (oldMedia != null && oldMedia.streamId != media.streamId) {
+                    runCatching { playback.releaseMediaStream(oldMedia.streamId) }
+                }
+                loadDanmaku(media, detail.card.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.value = mutableState.value.copy(
+                    playing = false,
+                    playbackError = "播放失败（" + error.javaClass.simpleName + "）",
+                )
+            }
+        }
+    }
+
+    private suspend fun loadDanmaku(media: PreparedMediaStream, seriesId: String) {
+        val raw = runCatching {
+            gateway.listDanmaku(seriesId, media.episodeId, pageSize = 500, durationMs = media.durationMs)
+        }.getOrNull() ?: return
+        if (currentMedia?.streamId != media.streamId) return
+        val parsed = DanmakuPayloadParserV2.parse(raw)
+        mutableState.value = mutableState.value.copy(danmaku = parsed)
+    }
+
+    fun attachTexture(texture: TextureView) {
+        pool.attachActiveTexture(currentPlayerKey, texture)
+        currentMedia?.let { media ->
+            if (!pool.isActiveBinding(currentPlayerKey, media.streamId)) {
+                pool.startActive(currentPlayerKey, media, mutableState.value.speed)
+            }
+        }
+    }
+
+    fun detachTexture(texture: TextureView) {
+        pool.detachTexture(texture)
+    }
+
+    fun togglePlayback() {
+        pool.pauseOrResume()
+        mutableState.value = mutableState.value.copy(playing = pool.activeSlot.player.isPlaying)
+    }
+
+    fun setSpeed(speed: Float) {
+        val normalized = speed.coerceIn(0.5f, 2.5f)
+        pool.setSpeed(normalized)
+        mutableState.value = mutableState.value.copy(speed = normalized)
+    }
+
+    fun toggleAutoNext() {
+        mutableState.value = mutableState.value.copy(autoPlayNext = !mutableState.value.autoPlayNext)
+    }
+
+    fun playNext() {
+        val snapshot = mutableState.value
+        val next = snapshot.selectedEpisodeIndex + 1
+        if (next >= 0) playEpisode(next)
+    }
+
+    fun playPrevious() {
+        val previous = mutableState.value.selectedEpisodeIndex - 1
+        if (previous >= 0) playEpisode(previous)
+    }
+}

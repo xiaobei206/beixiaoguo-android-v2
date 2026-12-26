@@ -1,0 +1,74 @@
+package com.beixiaoguo.domain.v2
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Collections
+import java.util.IdentityHashMap
+
+/** Converts Core danmaku JSON to a small, bounded UI model without retaining the raw payload. */
+data class DanmakuMessageV2(
+    val id: String,
+    val text: String,
+    val timeMs: Long,
+    val colorArgb: Int = 0xFFFFFFFF.toInt(),
+)
+
+object DanmakuPayloadParserV2 {
+    private val textKeys = listOf("text", "content", "message", "danmaku", "body", "comment")
+    private val timeMsKeys = listOf("time_ms", "timeMs", "start_ms", "startMs", "position_ms", "positionMs", "offset_ms")
+    private val timeSecondsKeys = listOf("time_seconds", "timeSeconds", "start_time", "startTime", "time", "timestamp")
+    private val arrayKeys = listOf("items", "list", "data", "messages", "danmaku", "comments", "results", "records")
+
+    fun parse(raw: String, maximum: Int = 500): List<DanmakuMessageV2> {
+        val root = runCatching { JSONObject(raw) }.getOrNull()
+            ?: runCatching { JSONArray(raw) }?.getOrNull()?.let { JSONObject().put("items", it) }
+            ?: return emptyList()
+        val cap = maximum.coerceIn(1, 2000)
+        val visited = Collections.newSetFromMap(IdentityHashMap<Any, Boolean>())
+        val candidates = ArrayList<JSONObject>()
+        fun visit(value: Any?, depth: Int) {
+            if (depth > 8 || candidates.size >= cap * 4) return
+            when (value) {
+                is JSONObject -> {
+                    if (!visited.add(value)) return
+                    if (textKeys.any { !value.optString(it).isNullOrBlank() }) candidates.add(value)
+                    val iterator = value.keys()
+                    while (iterator.hasNext()) visit(value.opt(iterator.next()), depth + 1)
+                }
+                is JSONArray -> {
+                    if (!visited.add(value)) return
+                    for (i in 0 until minOf(value.length(), cap * 4)) visit(value.opt(i), depth + 1)
+                }
+            }
+        }
+        visit(root, 0)
+        return candidates.mapIndexedNotNull { index, item ->
+            val text = textKeys.asSequence()
+                .map { key -> item.opt(key) }
+                .firstOrNull { it is String && it.isNotBlank() }
+                ?.toString()?.trim()?.take(240) ?: return@mapIndexedNotNull null
+            val timeMs = firstNumber(item, timeMsKeys)?.coerceAtLeast(0L)
+                ?: firstNumber(item, timeSecondsKeys)?.let { seconds ->
+                    if (seconds > 10_000_000L) seconds else seconds * 1000L
+                }?.coerceAtLeast(0L)
+                ?: return@mapIndexedNotNull null
+            val color = firstNumber(item, listOf("color_argb", "colorArgb", "color", "color_value"))
+                ?.toInt() ?: 0xFFFFFFFF.toInt()
+            val id = item.optString("id").takeIf { it.isNotBlank() }
+                ?: item.optString("danmaku_id").takeIf { it.isNotBlank() }
+                ?: "d" + index + "-" + timeMs
+            DanmakuMessageV2(id.take(96), text, timeMs, color)
+        }.distinctBy { it.id }.sortedBy { it.timeMs }.take(cap)
+    }
+
+    private fun firstNumber(item: JSONObject, keys: List<String>): Long? {
+        for (key in keys) {
+            val value = item.opt(key)
+            when (value) {
+                is Number -> return value.toLong()
+                is String -> value.toLongOrNull()?.let { return it }
+            }
+        }
+        return null
+    }
+}
