@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.beixiaoguo.domain.v2.CoreCatalogV2
 import com.beixiaoguo.domain.v2.EpisodeV2
+import com.beixiaoguo.domain.v2.LibraryRecord
+import com.beixiaoguo.domain.v2.LibraryStoreV2
 import com.beixiaoguo.domain.v2.WorkCardV2
 import com.beixiaoguo.player.v2.PlayerPoolSnapshot
 import com.beixiaoguo.player.v2.PreparedMediaStream
@@ -13,6 +15,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,6 +31,7 @@ data class FeedUiState(
     val playbackError: String = "",
     val cursor: String = "",
     val hasMore: Boolean = false,
+    val favoriteKeys: Set<String> = emptySet(),
     val playerSnapshot: PlayerPoolSnapshot = PlayerPoolSnapshot(),
 )
 
@@ -34,12 +39,15 @@ private data class PreparedFeedEpisode(
     val card: WorkCardV2,
     val episode: EpisodeV2,
     val media: PreparedMediaStream,
+    val resumePositionMs: Long = 0L,
 )
 
 /** Low-frequency catalog/feed state. PlayerViewModel owns playback and position flows. */
 class FeedViewModel(
     private val catalog: CoreCatalogV2,
     private val player: PlayerViewModel,
+    private val libraryStore: LibraryStoreV2,
+    private val awaitLibraryReady: suspend () -> Unit,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(FeedUiState(loading = true))
     val state: StateFlow<FeedUiState> = mutableState.asStateFlow()
@@ -54,6 +62,38 @@ class FeedViewModel(
     init {
         refresh()
         viewModelScope.launch {
+            awaitLibraryReady()
+            libraryStore.records.collect { records ->
+                val favoriteKeys = records.values.asSequence().filter { it.isFavorite }.map { it.workId }.toSet()
+                mutableState.value = mutableState.value.copy(favoriteKeys = favoriteKeys)
+            }
+        }
+        viewModelScope.launch {
+            awaitLibraryReady()
+            while (isActive) {
+                delay(5_000L)
+                val snapshot = mutableState.value
+                val card = snapshot.cards.getOrNull(snapshot.currentIndex) ?: continue
+                val prepared = preparedByKey[card.hardKey] ?: continue
+                if (!player.isActiveBinding(card.hardKey, prepared.media.streamId)) continue
+                val position = player.position.value
+                if (position.episodeId != prepared.episode.id || position.positionMs <= 0L) continue
+                val existing = libraryStore.records.value[card.hardKey]
+                val sameEpisode = existing?.lastEpisodeId == prepared.episode.id
+                if (sameEpisode && kotlin.math.abs(position.positionMs - (existing?.positionMs ?: 0L)) < 8_000L) continue
+                libraryStore.upsert(
+                    LibraryRecord(
+                        workId = card.hardKey,
+                        title = card.title,
+                        lastEpisodeId = prepared.episode.id,
+                        positionMs = position.positionMs.coerceAtLeast(0L),
+                        isFavorite = existing?.isFavorite ?: false,
+                        updatedAtMs = System.currentTimeMillis(),
+                    )
+                )
+            }
+        }
+        viewModelScope.launch {
             player.snapshot.collect { snapshot ->
                 mutableState.value = mutableState.value.copy(playerSnapshot = snapshot)
             }
@@ -66,6 +106,7 @@ class FeedViewModel(
         viewModelScope.launch {
             mutableState.value = mutableState.value.copy(loading = true, error = "", playbackError = "")
             try {
+                awaitLibraryReady()
                 val page = catalog.discoverPage(selectedChannel)
                 val activeKey = player.activeKey()
                 if (activeKey.isNotBlank()) player.stopActiveIfBound(activeKey)
@@ -105,7 +146,7 @@ class FeedViewModel(
                 textureByKey[card.hardKey]?.let { texture ->
                     player.bindTextureForKey(card.hardKey, texture)
                     if (!player.isActiveBinding(card.hardKey, prepared.media.streamId)) {
-                        player.startActive(card.hardKey, prepared.media)
+                        player.startActive(card.hardKey, prepared.media, prepared.resumePositionMs)
                     }
                     cleanupOutsideWindow()
                 }
@@ -128,7 +169,7 @@ class FeedViewModel(
                 }
             }
         } else if (isNext && player.supportsWarmup) {
-            preparedByKey[card.hardKey]?.let { prepared -> player.prepareWarmup(card.hardKey, prepared.media) }
+            preparedByKey[card.hardKey]?.let { prepared -> player.prepareWarmup(card.hardKey, prepared.media, prepared.resumePositionMs) }
         }
     }
 
@@ -138,6 +179,23 @@ class FeedViewModel(
     }
 
     fun togglePlayback() = player.togglePlayback()
+
+    fun toggleFavorite(card: WorkCardV2) {
+        viewModelScope.launch {
+            awaitLibraryReady()
+            val existing = libraryStore.records.value[card.hardKey]
+            libraryStore.upsert(
+                LibraryRecord(
+                    workId = card.hardKey,
+                    title = card.title,
+                    lastEpisodeId = existing?.lastEpisodeId.orEmpty(),
+                    positionMs = existing?.positionMs ?: 0L,
+                    isFavorite = !(existing?.isFavorite ?: false),
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+            )
+        }
+    }
 
     fun retrySelected() {
         val card = mutableState.value.cards.getOrNull(mutableState.value.currentIndex) ?: return
@@ -165,11 +223,20 @@ class FeedViewModel(
         if (preparingByKey.containsKey(key)) return
         val job = viewModelScope.launch {
             try {
+                awaitLibraryReady()
                 val detail = catalog.getSeriesDetailModel(card)
-                val episode = detail.episodes.firstOrNull { it.playable }
+                val saved = libraryStore.records.value[key]
+                val episode = detail.episodes.firstOrNull { it.playable && it.id == saved?.lastEpisodeId }
+                    ?: detail.episodes.firstOrNull { it.playable }
                     ?: throw IllegalStateException("该短剧暂时没有可播放分集。")
+                val savedPosition = saved?.positionMs ?: 0L
+                val resumePositionMs = if (
+                    saved?.lastEpisodeId == episode.id &&
+                    savedPosition > 5_000L &&
+                    (episode.durationMs <= 0L || savedPosition < episode.durationMs - 10_000L)
+                ) (savedPosition - 3_000L).coerceAtLeast(0L) else 0L
                 val media = player.prepareEpisode(episode.id)
-                val prepared = PreparedFeedEpisode(card, episode, media)
+                val prepared = PreparedFeedEpisode(card, episode, media, resumePositionMs)
                 if (!isWithinWindow(key)) {
                     player.discardIfBound(key)
                     runCatching { player.releaseMediaStream(media.streamId) }
@@ -201,12 +268,12 @@ class FeedViewModel(
         val texture = textureByKey[key]
         if (key == currentKey && texture != null) {
             player.bindTextureForKey(key, texture)
-            if (!player.isActiveBinding(key, prepared.media.streamId)) player.startActive(key, prepared.media)
+            if (!player.isActiveBinding(key, prepared.media.streamId)) player.startActive(key, prepared.media, prepared.resumePositionMs)
             mutableState.value = mutableState.value.copy(playbackError = "")
             cleanupOutsideWindow()
         } else if (key == nextKey && player.supportsWarmup && texture != null) {
             player.bindTextureForKey(key, texture)
-            player.prepareWarmup(key, prepared.media)
+            player.prepareWarmup(key, prepared.media, prepared.resumePositionMs)
         }
     }
 

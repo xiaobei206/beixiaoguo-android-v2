@@ -78,8 +78,8 @@ class PlayerViewModel(
         playback.updateUiState { it.copy(status = PlaybackStatus.PAUSED, isPlaying = false) }
     }
 
-    fun startActive(key: String, media: PreparedMediaStream) {
-        pool.startActive(key, media)
+    fun startActive(key: String, media: PreparedMediaStream, resumePositionMs: Long = 0L) {
+        pool.startActive(key, media, startPositionMs = resumePositionMs)
         playback.updateUiState {
             it.copy(
                 status = PlaybackStatus.PLAYING,
@@ -94,7 +94,8 @@ class PlayerViewModel(
         }
     }
 
-    fun prepareWarmup(key: String, media: PreparedMediaStream): Boolean = pool.prepareWarmup(key, media)
+    fun prepareWarmup(key: String, media: PreparedMediaStream, resumePositionMs: Long = 0L): Boolean =
+        pool.prepareWarmup(key, media, startPositionMs = resumePositionMs)
 
     fun promoteWarmupIfMatches(key: String): Boolean {
         val promoted = pool.promoteWarmupIfMatches(key)

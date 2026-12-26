@@ -200,7 +200,12 @@ class DualPlayerPool(
         publishSnapshot()
     }
 
-    fun startActive(key: String, media: PreparedMediaStream, speed: Float = 1f): Boolean {
+    fun startActive(
+        key: String,
+        media: PreparedMediaStream,
+        speed: Float = 1f,
+        startPositionMs: Long = 0L,
+    ): Boolean {
         val slot = activeSlot
         if (slot.boundKey == key && slot.boundStreamId == media.streamId) {
             texturesByKey[key]?.let { attachExclusively(slot, it) }
@@ -213,6 +218,7 @@ class DualPlayerPool(
             return true
         }
         resetSlot(slot, key, media)
+        if (startPositionMs > 0L) slot.player.seekTo(startPositionMs)
         slot.player.setAudioAttributes(mediaAudioAttributes, true)
         slot.player.volume = 1f
         slot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.5f, 5f)))
@@ -224,13 +230,14 @@ class DualPlayerPool(
     }
 
     /** Prepares silently without play() or requesting audio focus from the active slot. */
-    fun prepareWarmup(key: String, media: PreparedMediaStream): Boolean {
+    fun prepareWarmup(key: String, media: PreparedMediaStream, startPositionMs: Long = 0L): Boolean {
         val slot = warmupSlot ?: return false
         if (slot.boundKey == key && slot.boundStreamId == media.streamId) {
             texturesByKey[key]?.let { attachExclusively(slot, it) }
             return true
         }
         resetSlot(slot, key, media)
+        if (startPositionMs > 0L) slot.player.seekTo(startPositionMs)
         slot.player.setAudioAttributes(mediaAudioAttributes, false)
         slot.player.volume = 0f
         slot.player.playWhenReady = false

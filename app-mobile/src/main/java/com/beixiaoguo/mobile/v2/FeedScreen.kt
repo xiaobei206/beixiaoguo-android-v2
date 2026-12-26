@@ -94,6 +94,8 @@ fun FeedScreen(viewModel: FeedViewModel) {
                         firstFrameRendered = firstFrameRendered,
                         videoAspectRatio = if (videoWidth > 0 && videoHeight > 0) videoWidth.toFloat() / videoHeight.toFloat() else null,
                         playbackError = if (isCurrent) state.playbackError.ifBlank { snapshot.errorClass } else "",
+                        isFavorite = card.hardKey in state.favoriteKeys,
+                        onToggleFavorite = { viewModel.toggleFavorite(card) },
                         onTexture = { view -> viewModel.onTextureAvailable(card, view, isCurrent, isNext) },
                         onTextureReleased = { view -> viewModel.onTextureReleased(card, view) },
                         onTogglePlayback = viewModel::togglePlayback,
@@ -124,6 +126,8 @@ private fun FeedVideoPage(
     firstFrameRendered: Boolean,
     videoAspectRatio: Float?,
     playbackError: String,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
     onTexture: (TextureView) -> Unit,
     onTextureReleased: (TextureView) -> Unit,
     onTogglePlayback: () -> Unit,
@@ -192,7 +196,10 @@ private fun FeedVideoPage(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Button(onClick = onTogglePlayback, modifier = Modifier.size(width = 74.dp, height = 44.dp)) {
+                Button(onClick = onToggleFavorite, modifier = Modifier.size(width = 82.dp, height = 44.dp)) {
+                    Text(if (isFavorite) "已收藏" else "收藏", fontSize = 11.sp)
+                }
+                Button(onClick = onTogglePlayback, modifier = Modifier.size(width = 82.dp, height = 44.dp)) {
                     Text("播放/暂停", fontSize = 10.sp)
                 }
             }

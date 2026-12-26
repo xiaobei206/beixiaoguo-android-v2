@@ -109,7 +109,7 @@ class TvViewModel(
             while (isActive) {
                 delay(250L)
                 val slot = pool.activeSlot
-                if (slot.boundKey.isNotBlank()) {
+                if (slot.boundKey.isNotBlank() && slot.player.isPlaying) {
                     playback.publishPosition(
                         PlaybackPosition(
                             episodeId = currentMedia?.episodeId.orEmpty(),
