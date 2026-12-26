@@ -19,6 +19,19 @@ class CatalogPayloadParserV2Test {
     }
 
     @Test
+    fun parsesCoreSeriesSeasonsAsOrderedStableModels() {
+        val seasons = CatalogPayloadParserV2.parseSeriesSeasons(
+            """[
+                {"series_id":"s2","title":"Season Two","index":2,"cover_url":"https://img.example.invalid/s2.jpg","episode_count":12},
+                {"series_id":"s1","title":"Season One","index":1,"cover_url":"https://img.example.invalid/s1.jpg","episode_count":10}
+            ]"""
+        )
+        assertEquals(listOf("s1", "s2"), seasons.map { it.seriesId })
+        assertEquals(12, seasons.last().episodeCount)
+        assertEquals("Season Two", seasons.last().title)
+    }
+
+    @Test
     fun rejectsCatalogRowsWithoutStableIdentityAndTitle() {
         val error = runCatching {
             CatalogPayloadParserV2.parseCatalogPage("""{"items":[{"title":"missing id"}]}""")

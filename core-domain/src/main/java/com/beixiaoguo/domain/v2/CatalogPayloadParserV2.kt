@@ -72,12 +72,12 @@ object CatalogPayloadParserV2 {
         val rootArray = parseArray(raw)
         val rootObject = parseObject(raw)
         val arrays = buildList {
-            rootArray?.let(::add)
+            rootArray?.let { add(it) }
             if (rootObject != null) {
                 val containers = collectContainers(rootObject)
                 for (container in containers) {
                     for (key in listOf("data", "seasons", "series", "items", "list", "video_data", "videoData")) {
-                        container.optJSONArray(key)?.let(::add)
+                        container.optJSONArray(key)?.let { add(it) }
                     }
                 }
             }
