@@ -1,18 +1,70 @@
 package com.beixiaoguo.mobile.v2
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageInstaller
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.beixiaoguo.mobile.v2.update.AppUpdater
+import com.beixiaoguo.mobile.v2.update.UpdateDialog
+import com.beixiaoguo.mobile.v2.update.UpdateInfo
+import com.beixiaoguo.mobile.v2.update.UpdateUiState
 import androidx.compose.material3.MaterialTheme
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var playerViewModel: PlayerViewModel? = null
     private var feedViewModel: FeedViewModel? = null
+    private var updateUiState by mutableStateOf<UpdateUiState?>(null)
+    private var updateCheckInProgress = false
+    private var updateJob: Job? = null
+    private var installReceiverRegistered = false
+
+    private val installStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != AppUpdater.ACTION_INSTALL_STATE_CHANGED) return
+            val sessionId = intent.getIntExtra(AppUpdater.EXTRA_INSTALL_SESSION_ID, -1)
+            val status = intent.getIntExtra(AppUpdater.EXTRA_INSTALL_STATUS, PackageInstaller.STATUS_FAILURE)
+            val message = intent.getStringExtra(AppUpdater.EXTRA_INSTALL_MESSAGE).orEmpty()
+            val info = updateInfoForCurrentState() ?: return
+            when (status) {
+                PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                    updateUiState = if (sessionId >= 0) UpdateUiState.AwaitingConfirmation(info, sessionId)
+                    else UpdateUiState.Failed(info, "系统安装确认缺少有效会话编号")
+                }
+                PackageInstaller.STATUS_SUCCESS -> {
+                    updateUiState = null
+                    updateJob = null
+                    Toast.makeText(this@MainActivity, "贝小果 V2 已更新", Toast.LENGTH_LONG).show()
+                }
+                else -> updateUiState = UpdateUiState.Failed(
+                    info,
+                    AppUpdater.installFailureMessage(status, message),
+                    sessionId.takeIf { it >= 0 },
+                )
+            }
+        }
+    }
 
     @Suppress("UNCHECKED_CAST")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -38,15 +90,207 @@ class MainActivity : ComponentActivity() {
         }
         val feedViewModel = ViewModelProvider(this, feedFactory)[FeedViewModel::class.java]
         this.feedViewModel = feedViewModel
-        setContent { MaterialTheme { FeedScreen(feedViewModel) } }
+        setContent {
+            MaterialTheme {
+                Box(Modifier.fillMaxSize()) {
+                    FeedScreen(feedViewModel, onCheckUpdate = { checkForUpdates(manual = true) })
+                    updateUiState?.let { state ->
+                        UpdateDialog(
+                            state = state,
+                            onUpdate = ::startUpdate,
+                            onCancel = {
+                                if (updateUiState is UpdateUiState.Downloading) updateJob?.cancel()
+                                updateUiState = null
+                            },
+                            onRetry = ::startUpdate,
+                            onContinueInstall = ::continueInstall,
+                            onOpenSystemInstaller = ::openSystemInstaller,
+                            onOpenBrowserDownload = ::openBrowserDownload,
+                        )
+                    }
+                }
+            }
+        }
+        lifecycleScope.launch { checkForUpdates(manual = false) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ContextCompat.registerReceiver(
+            this,
+            installStateReceiver,
+            IntentFilter(AppUpdater.ACTION_INSTALL_STATE_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        installReceiverRegistered = true
+        reconcileInstallStatus()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val state = updateUiState
+        if (state is UpdateUiState.AwaitingPermission && AppUpdater.canInstallPackages(this)) {
+            startUpdate(state.info)
+        } else {
+            reconcileInstallStatus()
+        }
     }
 
     override fun onStop() {
+        if (installReceiverRegistered) {
+            runCatching { unregisterReceiver(installStateReceiver) }
+            installReceiverRegistered = false
+        }
         super.onStop()
         playerViewModel?.pauseForBackground()
         val app = application as BeixiaoguoMobileApp
         val feed = feedViewModel
         if (feed != null) feed.flushLibraryForBackground()
         else lifecycleScope.launch(Dispatchers.IO) { runCatching { app.flushLibrary() } }
+    }
+
+    private fun checkForUpdates(manual: Boolean) {
+        if (updateCheckInProgress) return
+        updateCheckInProgress = true
+        lifecycleScope.launch {
+            try {
+                val info = AppUpdater.check(this@MainActivity)
+                if (info != null) {
+                    updateUiState = UpdateUiState.Available(info)
+                } else if (manual) {
+                    Toast.makeText(this@MainActivity, "当前已是最新稳定版", Toast.LENGTH_SHORT).show()
+                }
+            } catch (error: Exception) {
+                if (manual) Toast.makeText(
+                    this@MainActivity,
+                    "检查更新失败：" + error.javaClass.simpleName,
+                    Toast.LENGTH_LONG,
+                ).show()
+            } finally {
+                updateCheckInProgress = false
+            }
+        }
+    }
+
+    private fun updateInfoForCurrentState(): UpdateInfo? = when (val state = updateUiState) {
+        is UpdateUiState.Available -> state.info
+        is UpdateUiState.Downloading -> state.info
+        is UpdateUiState.AwaitingPermission -> state.info
+        is UpdateUiState.Installing -> state.info
+        is UpdateUiState.AwaitingConfirmation -> state.info
+        is UpdateUiState.Failed -> state.info
+        null -> null
+    }
+
+    private fun startUpdate(info: UpdateInfo) {
+        if (!AppUpdater.canInstallPackages(this)) {
+            updateUiState = UpdateUiState.AwaitingPermission(info)
+            runCatching {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            }.onFailure {
+                Toast.makeText(this, "无法打开未知来源安装授权设置", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        updateJob?.cancel()
+        updateJob = lifecycleScope.launch {
+            try {
+                updateUiState = UpdateUiState.Downloading(info, 0)
+                val apk = AppUpdater.download(this@MainActivity, info) { progress ->
+                    runOnUiThread { updateUiState = UpdateUiState.Downloading(info, progress) }
+                }
+                updateUiState = UpdateUiState.Installing(info)
+                val sessionId = withContext(Dispatchers.IO) { AppUpdater.install(this@MainActivity, apk) }
+                updateUiState = UpdateUiState.Installing(info, sessionId)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                updateUiState = UpdateUiState.Failed(
+                    info,
+                    error.message?.take(240).orEmpty().ifBlank { error.javaClass.simpleName },
+                )
+            }
+        }
+    }
+
+    private fun continueInstall(sessionId: Int) {
+        val info = updateInfoForCurrentState() ?: return
+        val confirmation = AppUpdater.loadInstallConfirmation(this, sessionId)
+        if (confirmation == null) {
+            updateUiState = UpdateUiState.Failed(
+                info,
+                "系统安装确认已失效，请重试；也可以改用系统安装器打开已校验 APK。",
+                sessionId,
+            )
+            return
+        }
+        try {
+            startActivity(confirmation)
+            updateUiState = UpdateUiState.Installing(info, sessionId)
+        } catch (error: Exception) {
+            updateUiState = UpdateUiState.Failed(
+                info,
+                "无法打开系统安装确认：" + error.javaClass.simpleName,
+                sessionId,
+            )
+        }
+    }
+
+    private fun openSystemInstaller(info: UpdateInfo) {
+        if (!AppUpdater.canInstallPackages(this)) {
+            updateUiState = UpdateUiState.AwaitingPermission(info)
+            runCatching {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            }
+            return
+        }
+        updateJob?.cancel()
+        updateJob = lifecycleScope.launch {
+            try {
+                val apk = AppUpdater.findVerifiedCachedApk(this@MainActivity, info)
+                    ?: AppUpdater.download(this@MainActivity, info) { }
+                val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.updateprovider", apk)
+                val intent = Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+            } catch (error: Exception) {
+                updateUiState = UpdateUiState.Failed(
+                    info,
+                    "无法打开已校验安装包：" + error.javaClass.simpleName,
+                )
+            }
+        }
+    }
+
+    private fun openBrowserDownload(info: UpdateInfo) {
+        val url = AppUpdater.browserDownloadUrl(info)
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure {
+            Toast.makeText(this, "无法打开浏览器下载页面", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun reconcileInstallStatus() {
+        val state = updateUiState
+        val sessionId = when (state) {
+            is UpdateUiState.Installing -> state.sessionId
+            is UpdateUiState.AwaitingConfirmation -> state.sessionId
+            is UpdateUiState.Failed -> state.sessionId
+            else -> null
+        } ?: return
+        val info = updateInfoForCurrentState() ?: return
+        val status = AppUpdater.readInstallStatus(this, sessionId) ?: return
+        when (status.status) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION ->
+                updateUiState = UpdateUiState.AwaitingConfirmation(info, sessionId)
+            PackageInstaller.STATUS_SUCCESS -> updateUiState = null
+            else -> updateUiState = UpdateUiState.Failed(
+                info,
+                AppUpdater.installFailureMessage(status.status, status.message),
+                sessionId,
+            )
+        }
     }
 }

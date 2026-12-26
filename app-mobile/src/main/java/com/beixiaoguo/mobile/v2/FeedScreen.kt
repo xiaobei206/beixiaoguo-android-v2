@@ -34,7 +34,7 @@ import coil.compose.AsyncImage
 import com.beixiaoguo.domain.v2.WorkCardV2
 
 @Composable
-fun FeedScreen(viewModel: FeedViewModel) {
+fun FeedScreen(viewModel: FeedViewModel, onCheckUpdate: () -> Unit = {}) {
     val state by viewModel.state.collectAsState()
     val pagerState = rememberPagerState(pageCount = { state.cards.size })
 
@@ -112,10 +112,13 @@ fun FeedScreen(viewModel: FeedViewModel) {
                     Text("贝小果 V2", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     Text("Rust Core ABI v2 · 双核预热", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
                 }
-                Button(
-                    onClick = viewModel::refresh,
+                Row(
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = 28.dp, end = 12.dp),
-                ) { Text("刷新") }
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(onClick = onCheckUpdate) { Text("检查更新") }
+                    Button(onClick = viewModel::refresh) { Text("刷新") }
+                }
             }
         }
     }
