@@ -34,7 +34,7 @@ class PlayerViewModel(
                 delay(250L)
                 val slot = pool.activeSlot
                 val streamId = slot.boundStreamId
-                if (streamId.isNotBlank()) {
+                if (streamId.isNotBlank() && slot.player.isPlaying) {
                     playback.publishPosition(
                         PlaybackPosition(
                             episodeId = episodeByStreamId[streamId].orEmpty(),
@@ -48,8 +48,12 @@ class PlayerViewModel(
         }
     }
 
-    suspend fun prepareEpisode(episodeId: String): PreparedMediaStream {
-        val prepared = playback.prepareEpisode(episodeId, Media3CodecCapabilitiesV2.playbackOptionsJson())
+    suspend fun prepareEpisode(episodeId: String, forForeground: Boolean = false): PreparedMediaStream {
+        val prepared = playback.prepareEpisode(
+            episodeId = episodeId,
+            optionsJson = Media3CodecCapabilitiesV2.playbackOptionsJson(),
+            updateForegroundState = forForeground,
+        )
         episodeByStreamId[prepared.streamId] = episodeId
         return prepared
     }
@@ -64,9 +68,11 @@ class PlayerViewModel(
 
     fun activeKey(): String = pool.activeKey()
     fun isActiveBinding(key: String, streamId: String): Boolean = pool.isActiveBinding(key, streamId)
+    fun bindTextureForKey(key: String, texture: TextureView) = pool.bindTextureForKey(key, texture)
     fun attachActiveTexture(key: String, texture: TextureView) = pool.attachActiveTexture(key, texture)
     fun attachWarmupTexture(key: String, texture: TextureView) = pool.attachWarmupTexture(key, texture)
     fun detachTexture(texture: TextureView) = pool.detachTexture(texture)
+    fun pauseForBackground() = pool.pauseAll()
 
     fun startActive(key: String, media: PreparedMediaStream) {
         pool.startActive(key, media)

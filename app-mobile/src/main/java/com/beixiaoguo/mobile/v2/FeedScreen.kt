@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,18 +68,32 @@ fun FeedScreen(viewModel: FeedViewModel) {
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
                     beyondViewportPageCount = 1,
-                    key = { page -> state.cards[page].hardKey },
+                    key = { page -> state.cards.getOrNull(page)?.hardKey ?: "stale-$page" },
                 ) { page ->
-                    val card = state.cards[page]
+                    val card = state.cards.getOrNull(page) ?: return@VerticalPager
                     val isCurrent = page == pagerState.settledPage
                     val isNext = page == pagerState.settledPage + 1
+                    val snapshot = state.playerSnapshot
+                    val firstFrameRendered =
+                        (isCurrent && snapshot.activeKey == card.hardKey && snapshot.activeFirstFrameRendered) ||
+                        (isNext && snapshot.warmupKey == card.hardKey && snapshot.warmupFirstFrameRendered)
+                    val videoWidth = when {
+                        isCurrent && snapshot.activeKey == card.hardKey -> snapshot.activeVideoWidth
+                        isNext && snapshot.warmupKey == card.hardKey -> snapshot.warmupVideoWidth
+                        else -> 0
+                    }
+                    val videoHeight = when {
+                        isCurrent && snapshot.activeKey == card.hardKey -> snapshot.activeVideoHeight
+                        isNext && snapshot.warmupKey == card.hardKey -> snapshot.warmupVideoHeight
+                        else -> 0
+                    }
                     FeedVideoPage(
                         card = card,
                         isCurrent = isCurrent,
                         isNext = isNext,
-                        firstFrameRendered = isCurrent && state.playerSnapshot.activeKey == card.hardKey &&
-                            state.playerSnapshot.activeFirstFrameRendered,
-                        playbackError = if (isCurrent) state.playbackError else "",
+                        firstFrameRendered = firstFrameRendered,
+                        videoAspectRatio = if (videoWidth > 0 && videoHeight > 0) videoWidth.toFloat() / videoHeight.toFloat() else null,
+                        playbackError = if (isCurrent) state.playbackError.ifBlank { snapshot.errorClass } else "",
                         onTexture = { view -> viewModel.onTextureAvailable(card, view, isCurrent, isNext) },
                         onTextureReleased = { view -> viewModel.onTextureReleased(card, view) },
                         onTogglePlayback = viewModel::togglePlayback,
@@ -106,6 +122,7 @@ private fun FeedVideoPage(
     isCurrent: Boolean,
     isNext: Boolean,
     firstFrameRendered: Boolean,
+    videoAspectRatio: Float?,
     playbackError: String,
     onTexture: (TextureView) -> Unit,
     onTextureReleased: (TextureView) -> Unit,
@@ -115,15 +132,28 @@ private fun FeedVideoPage(
     val coverUrl = remember(card.coverUrl) { secureArtworkUrl(card.coverUrl) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (isCurrent || isNext) {
+            val videoModifier = if (videoAspectRatio != null && videoAspectRatio > 0f) {
+                Modifier.align(Alignment.Center).aspectRatio(
+                    videoAspectRatio,
+                    matchHeightConstraintsFirst = videoAspectRatio < 1f,
+                )
+            } else {
+                Modifier.fillMaxSize()
+            }
             AndroidView(
                 factory = { context -> TextureView(context).apply { isOpaque = true } },
-                modifier = Modifier.fillMaxSize(),
+                modifier = videoModifier,
                 update = onTexture,
                 onRelease = onTextureReleased,
             )
         }
-        if (coverUrl.isNotBlank() && (!isCurrent || !firstFrameRendered)) {
-            AsyncImage(model = coverUrl, contentDescription = card.title, modifier = Modifier.fillMaxSize())
+        if (coverUrl.isNotBlank() && !firstFrameRendered) {
+            AsyncImage(
+                model = coverUrl,
+                contentDescription = card.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
         Box(
             Modifier.fillMaxSize().background(

@@ -8,6 +8,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 
 class MainActivity : ComponentActivity() {
+    private var playerViewModel: PlayerViewModel? = null
+
     @Suppress("UNCHECKED_CAST")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -21,6 +23,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val playerViewModel = ViewModelProvider(this, playerFactory)[PlayerViewModel::class.java]
+        this.playerViewModel = playerViewModel
         val feedFactory = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 if (modelClass.isAssignableFrom(FeedViewModel::class.java)) {
@@ -31,5 +34,10 @@ class MainActivity : ComponentActivity() {
         }
         val feedViewModel = ViewModelProvider(this, feedFactory)[FeedViewModel::class.java]
         setContent { MaterialTheme { FeedScreen(feedViewModel) } }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        playerViewModel?.pauseForBackground()
     }
 }

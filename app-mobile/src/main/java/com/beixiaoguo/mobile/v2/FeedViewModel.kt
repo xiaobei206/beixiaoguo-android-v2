@@ -9,6 +9,10 @@ import com.beixiaoguo.domain.v2.WorkCardV2
 import com.beixiaoguo.player.v2.PlayerPoolSnapshot
 import com.beixiaoguo.player.v2.PreparedMediaStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +49,7 @@ class FeedViewModel(
     private var selectedChannel = "推荐"
     private var refreshInProgress = false
     private var loadMoreInProgress = false
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
         refresh()
@@ -62,6 +67,8 @@ class FeedViewModel(
             mutableState.value = mutableState.value.copy(loading = true, error = "", playbackError = "")
             try {
                 val page = catalog.discoverPage(selectedChannel)
+                val activeKey = player.activeKey()
+                if (activeKey.isNotBlank()) player.stopActiveIfBound(activeKey)
                 releaseEverythingExcept(emptySet())
                 mutableState.value = mutableState.value.copy(
                     cards = page.items,
@@ -96,7 +103,7 @@ class FeedViewModel(
         if (!wasPromoted) {
             preparedByKey[card.hardKey]?.let { prepared ->
                 textureByKey[card.hardKey]?.let { texture ->
-                    player.attachActiveTexture(card.hardKey, texture)
+                    player.bindTextureForKey(card.hardKey, texture)
                     if (!player.isActiveBinding(card.hardKey, prepared.media.streamId)) {
                         player.startActive(card.hardKey, prepared.media)
                     }
@@ -110,8 +117,8 @@ class FeedViewModel(
 
     fun onTextureAvailable(card: WorkCardV2, texture: TextureView, isCurrent: Boolean, isNext: Boolean) {
         textureByKey[card.hardKey] = texture
+        player.bindTextureForKey(card.hardKey, texture)
         if (isCurrent) {
-            player.attachActiveTexture(card.hardKey, texture)
             preparedByKey[card.hardKey]?.let { prepared ->
                 if (mutableState.value.cards.getOrNull(mutableState.value.currentIndex)?.hardKey == card.hardKey &&
                     !player.isActiveBinding(card.hardKey, prepared.media.streamId)
@@ -121,7 +128,6 @@ class FeedViewModel(
                 }
             }
         } else if (isNext && player.supportsWarmup) {
-            player.attachWarmupTexture(card.hardKey, texture)
             preparedByKey[card.hardKey]?.let { prepared -> player.prepareWarmup(card.hardKey, prepared.media) }
         }
     }
@@ -162,7 +168,8 @@ class FeedViewModel(
                 val detail = catalog.getSeriesDetailModel(card)
                 val episode = detail.episodes.firstOrNull { it.playable }
                     ?: throw IllegalStateException("该短剧暂时没有可播放分集。")
-                val media = player.prepareEpisode(episode.id)
+                val isForeground = mutableState.value.cards.getOrNull(mutableState.value.currentIndex)?.hardKey == key
+                val media = player.prepareEpisode(episode.id, forForeground = isForeground)
                 val prepared = PreparedFeedEpisode(card, episode, media)
                 if (!isWithinWindow(key)) {
                     player.discardIfBound(key)
@@ -194,12 +201,12 @@ class FeedViewModel(
         val nextKey = snapshot.cards.getOrNull(snapshot.currentIndex + 1)?.hardKey
         val texture = textureByKey[key]
         if (key == currentKey && texture != null) {
-            player.attachActiveTexture(key, texture)
+            player.bindTextureForKey(key, texture)
             if (!player.isActiveBinding(key, prepared.media.streamId)) player.startActive(key, prepared.media)
             mutableState.value = mutableState.value.copy(playbackError = "")
             cleanupOutsideWindow()
         } else if (key == nextKey && player.supportsWarmup && texture != null) {
-            player.attachWarmupTexture(key, texture)
+            player.bindTextureForKey(key, texture)
             player.prepareWarmup(key, prepared.media)
         }
     }
@@ -248,6 +255,26 @@ class FeedViewModel(
         val currentKey = snapshot.cards.getOrNull(snapshot.currentIndex)?.hardKey
         val nextKey = snapshot.cards.getOrNull(snapshot.currentIndex + 1)?.hardKey
         releaseEverythingExcept(setOfNotNull(currentKey, nextKey))
+    }
+
+    override fun onCleared() {
+        preparingByKey.values.forEach { it.cancel() }
+        preparingByKey.clear()
+        player.pauseForBackground()
+        val activeKey = player.activeKey()
+        if (activeKey.isNotBlank()) player.stopActiveIfBound(activeKey)
+        preparedByKey.keys.forEach { player.discardIfBound(it) }
+        val streamIds = preparedByKey.values.map { it.media.streamId }.distinct()
+        preparedByKey.clear()
+        textureByKey.clear()
+        cleanupScope.launch {
+            try {
+                streamIds.forEach { streamId -> runCatching { player.releaseMediaStream(streamId) } }
+            } finally {
+                cleanupScope.cancel()
+            }
+        }
+        super.onCleared()
     }
 
     private fun releaseEverythingExcept(keep: Set<String>) {
