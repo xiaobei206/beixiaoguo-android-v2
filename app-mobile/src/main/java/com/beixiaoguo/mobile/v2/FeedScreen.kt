@@ -95,6 +95,9 @@ fun FeedScreen(viewModel: FeedViewModel) {
                         videoAspectRatio = if (videoWidth > 0 && videoHeight > 0) videoWidth.toFloat() / videoHeight.toFloat() else null,
                         playbackError = if (isCurrent) state.playbackError.ifBlank { snapshot.errorClass } else "",
                         isFavorite = card.hardKey in state.favoriteKeys,
+                        availableVariants = state.availableVariants,
+                        selectedVariantLabel = state.selectedVariantLabel,
+                        onSwitchQuality = viewModel::cycleQuality,
                         onToggleFavorite = { viewModel.toggleFavorite(card) },
                         onTexture = { view -> viewModel.onTextureAvailable(card, view, isCurrent, isNext) },
                         onTextureReleased = { view -> viewModel.onTextureReleased(card, view) },
@@ -127,6 +130,9 @@ private fun FeedVideoPage(
     videoAspectRatio: Float?,
     playbackError: String,
     isFavorite: Boolean,
+    availableVariants: List<String>,
+    selectedVariantLabel: String,
+    onSwitchQuality: () -> Unit,
     onToggleFavorite: () -> Unit,
     onTexture: (TextureView) -> Unit,
     onTextureReleased: (TextureView) -> Unit,
@@ -196,6 +202,19 @@ private fun FeedVideoPage(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                if (availableVariants.size > 1) {
+                    Button(
+                        onClick = onSwitchQuality,
+                        modifier = Modifier.size(width = 88.dp, height = 44.dp),
+                    ) {
+                        Text(
+                            selectedVariantLabel.substringBefore(" · ").ifBlank { "画质" },
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
                 Button(onClick = onToggleFavorite, modifier = Modifier.size(width = 82.dp, height = 44.dp)) {
                     Text(if (isFavorite) "已收藏" else "收藏", fontSize = 11.sp)
                 }

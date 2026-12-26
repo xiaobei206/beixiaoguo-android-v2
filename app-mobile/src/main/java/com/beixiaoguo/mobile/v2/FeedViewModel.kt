@@ -32,6 +32,8 @@ data class FeedUiState(
     val cursor: String = "",
     val hasMore: Boolean = false,
     val favoriteKeys: Set<String> = emptySet(),
+    val availableVariants: List<String> = emptyList(),
+    val selectedVariantLabel: String = "",
     val playerSnapshot: PlayerPoolSnapshot = PlayerPoolSnapshot(),
 )
 
@@ -96,6 +98,16 @@ class FeedViewModel(
         viewModelScope.launch {
             player.snapshot.collect { snapshot ->
                 mutableState.value = mutableState.value.copy(playerSnapshot = snapshot)
+            }
+        }
+        viewModelScope.launch {
+            player.uiState.collect { playbackState ->
+                mutableState.value = mutableState.value.copy(
+                    availableVariants = playbackState.availableVariants,
+                    selectedVariantLabel = playbackState.variantTitle,
+                    playbackError = playbackState.errorMessage.takeIf { it.isNotBlank() }
+                        ?: mutableState.value.playbackError,
+                )
             }
         }
     }
@@ -179,6 +191,15 @@ class FeedViewModel(
     }
 
     fun togglePlayback() = player.togglePlayback()
+
+    fun cycleQuality() {
+        val snapshot = mutableState.value
+        val options = snapshot.availableVariants
+        if (options.size < 2) return
+        val currentIndex = options.indexOf(snapshot.selectedVariantLabel)
+        val next = options[(currentIndex + 1).mod(options.size)]
+        player.switchVariant(next)
+    }
 
     fun toggleFavorite(card: WorkCardV2) {
         viewModelScope.launch {
