@@ -67,6 +67,15 @@ class TvViewModel(
     private var queryCursor = ""
     private var detailJob: kotlinx.coroutines.Job? = null
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val seamlessQueueHolder = lazy(LazyThreadSafetyMode.NONE) {
+        SeamlessEpisodeQueueController(
+            scope = viewModelScope,
+            orchestrator = playback,
+            pool = pool,
+            onAutoAdvanced = ::onQueuedEpisodeAdvanced,
+        )
+    }
+    private val seamlessQueue by seamlessQueueHolder
 
     private val playerListener = object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -223,6 +232,7 @@ class TvViewModel(
     }
 
     fun selectWork(card: WorkCardV2, autoplay: Boolean = false) {
+        seamlessQueue.cancelPendingQueue()
         detailJob?.cancel()
         mutableState.value = mutableState.value.copy(selectedCard = card, detail = null, selectedEpisodeIndex = -1, error = "")
         detailJob = viewModelScope.launch {
@@ -260,6 +270,7 @@ class TvViewModel(
     }
 
     fun playEpisode(index: Int, resumePositionMs: Long = 0L) {
+        seamlessQueue.cancelPendingQueue()
         val snapshot = mutableState.value
         val detail = snapshot.detail ?: return
         val episode = detail.episodes.getOrNull(index) ?: return
@@ -304,6 +315,14 @@ class TvViewModel(
                     runCatching { playback.releaseMediaStream(oldMedia.streamId) }
                 }
                 loadDanmaku(media, detail.card.id)
+                seamlessQueue.startTracking(
+                    card = workCard,
+                    detail = detail,
+                    currentIndex = index,
+                    logicalKey = key,
+                    currentMedia = media,
+                    enabled = mutableState.value.autoPlayNext,
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -349,7 +368,18 @@ class TvViewModel(
     }
 
     fun toggleAutoNext() {
-        mutableState.value = mutableState.value.copy(autoPlayNext = !mutableState.value.autoPlayNext)
+        val enabled = !mutableState.value.autoPlayNext
+        mutableState.value = mutableState.value.copy(autoPlayNext = enabled)
+        if (!enabled) {
+            seamlessQueue.cancelPendingQueue()
+        } else {
+            val card = currentMediaWorkCard
+            val detail = mutableState.value.detail
+            val media = currentMedia
+            if (card != null && detail != null && media != null && currentPlayerKey.isNotBlank()) {
+                seamlessQueue.startTracking(card, detail, mutableState.value.selectedEpisodeIndex, currentPlayerKey, media, enabled = true)
+            }
+        }
     }
 
     fun toggleFavorite(card: WorkCardV2) {
@@ -413,10 +443,54 @@ class TvViewModel(
         if (previous >= 0) playEpisode(previous)
     }
 
+    private fun onQueuedEpisodeAdvanced(
+        card: WorkCardV2,
+        detail: WorkDetailV2,
+        index: Int,
+        logicalKey: String,
+        media: PreparedMediaStream,
+    ) {
+        val episode = detail.episodes.getOrNull(index) ?: return
+        currentMedia = media
+        currentMediaWorkCard = card
+        currentPlayerKey = logicalKey
+        autoNextHandledKey = ""
+        mutableState.value = mutableState.value.copy(
+            selectedCard = card,
+            detail = detail,
+            selectedEpisodeIndex = index,
+            playing = true,
+            playbackError = "",
+            danmaku = emptyList(),
+        )
+        playback.updateUiState {
+            it.copy(
+                status = PlaybackStatus.PLAYING,
+                workId = card.id,
+                workTitle = card.title,
+                episodeId = episode.id,
+                episodeTitle = episode.title,
+                episodeIndex = index,
+                isPlaying = true,
+                dualCoreActive = false,
+                variantTitle = media.definition,
+                decoderName = media.codec,
+                videoWidth = media.width,
+                videoHeight = media.height,
+                errorMessage = "",
+            )
+        }
+        viewModelScope.launch { loadDanmaku(media, card.id) }
+        if (mutableState.value.autoPlayNext) {
+            seamlessQueue.startTracking(card, detail, index, logicalKey, media, enabled = true)
+        }
+    }
+
     fun pauseForBackground() = pool.pauseAll()
 
     override fun onCleared() {
         detailJob?.cancel()
+        if (seamlessQueueHolder.isInitialized()) seamlessQueue.close()
         pool.activeSlot.player.removeListener(playerListener)
         pool.pauseAll()
         val media = currentMedia

@@ -273,6 +273,18 @@ class DualPlayerPool(
         activeSlot.player.addMediaSource(source)
     }
 
+    /** Updates only the logical binding after a queued item transition; the same ExoPlayer/source keeps running. */
+    fun adoptQueuedMedia(key: String, media: PreparedMediaStream) {
+        val slot = activeSlot
+        slot.boundKey = key
+        slot.boundStreamId = media.streamId
+        slot.firstFrameRendered = false
+        slot.errorClass = ""
+        slot.videoWidth = media.width
+        slot.videoHeight = media.height
+        publishSnapshot()
+    }
+
     fun promoteWarmupIfMatches(expectedKey: String, speed: Float = 1f): Boolean {
         val warm = warmupSlot ?: return false
         if (warm.boundKey != expectedKey) return false

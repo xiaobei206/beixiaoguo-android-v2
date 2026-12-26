@@ -1,0 +1,156 @@
+package com.beixiaoguo.player.v2
+
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import com.beixiaoguo.domain.v2.WorkCardV2
+import com.beixiaoguo.domain.v2.WorkDetailV2
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * One-item look-ahead queue for a single ExoPlayer (TV).
+ *
+ * The next episode is resolved and registered through Core V2 before the end of
+ * the current episode. CENC key registration remains inside Rust resolvePlayback;
+ * both current and queued URLs use the same player, decoder and loopback client.
+ */
+class SeamlessEpisodeQueueController(
+    private val scope: CoroutineScope,
+    private val orchestrator: PlaybackOrchestrator,
+    private val pool: DualPlayerPool,
+    private val leadBeforeEndMs: Long = 15_000L,
+    private val onAutoAdvanced: (WorkCardV2, WorkDetailV2, Int, String, PreparedMediaStream) -> Unit,
+) : AutoCloseable {
+    private data class QueuedEpisode(
+        val itemId: String,
+        val card: WorkCardV2,
+        val detail: WorkDetailV2,
+        val index: Int,
+        val logicalKey: String,
+        val media: PreparedMediaStream,
+    )
+
+    private var generation = 0L
+    private var watchJob: Job? = null
+    private var queued: QueuedEpisode? = null
+    private var activeStreamId = ""
+    private var activeLogicalKey = ""
+
+    private val transitionListener = object : Player.Listener {
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            val next = queued ?: return
+            if (mediaItem?.mediaId != next.itemId) return
+
+            // Clear the pending marker before playlist trimming to ignore any follow-up events.
+            queued = null
+            watchJob = null
+            val previousStreamId = activeStreamId
+            activeStreamId = next.media.streamId
+            activeLogicalKey = next.logicalKey
+            pool.adoptQueuedMedia(next.logicalKey, next.media)
+
+            val player = pool.activeSlot.player
+            val currentIndex = player.currentMediaItemIndex
+            if (currentIndex > 0) {
+                runCatching { player.removeMediaItems(0, currentIndex) }
+            }
+            if (previousStreamId.isNotBlank() && previousStreamId != activeStreamId) {
+                scope.launch { runCatching { orchestrator.releaseMediaStream(previousStreamId) } }
+            }
+            onAutoAdvanced(next.card, next.detail, next.index, next.logicalKey, next.media)
+        }
+    }
+
+    init {
+        require(leadBeforeEndMs >= 1_000L) { "leadBeforeEndMs must be at least one second." }
+        pool.activeSlot.player.addListener(transitionListener)
+    }
+
+    fun startTracking(
+        card: WorkCardV2,
+        detail: WorkDetailV2,
+        currentIndex: Int,
+        logicalKey: String,
+        currentMedia: PreparedMediaStream,
+        enabled: Boolean,
+    ) {
+        cancelPendingQueue()
+        activeStreamId = currentMedia.streamId
+        activeLogicalKey = logicalKey
+        if (!enabled || !pool.isActiveBinding(logicalKey, currentMedia.streamId)) return
+
+        val nextIndex = ((currentIndex + 1) until detail.episodes.size)
+            .firstOrNull { detail.episodes[it].playable } ?: return
+        val token = generation
+        val nextEpisode = detail.episodes[nextIndex]
+
+        watchJob = scope.launch {
+            while (isActive && generation == token) {
+                val player = pool.activeSlot.player
+                if (!pool.isActiveBinding(logicalKey, currentMedia.streamId)) return@launch
+                if (player.playbackState == Player.STATE_ENDED) return@launch
+                val durationMs = player.duration
+                if (durationMs > 0L && durationMs - player.currentPosition <= leadBeforeEndMs) break
+                delay(350L)
+            }
+            if (!isActive || generation != token) return@launch
+
+            val nextMedia = try {
+                orchestrator.prepareEpisode(
+                    episodeId = nextEpisode.id,
+                    optionsJson = Media3CodecCapabilitiesV2.playbackOptionsJson(),
+                    updateForegroundState = false,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return@launch
+            }
+
+            if (!isActive || generation != token || !pool.isActiveBinding(logicalKey, currentMedia.streamId)) {
+                runCatching { orchestrator.releaseMediaStream(nextMedia.streamId) }
+                return@launch
+            }
+
+            val itemId = "queued-ep:$nextIndex"
+            val nextLogicalKey = "tv:" + card.hardKey + "#" + nextEpisode.id
+            queued = QueuedEpisode(itemId, card, detail, nextIndex, nextLogicalKey, nextMedia)
+            try {
+                pool.enqueueNextOnActive(itemId, nextMedia)
+            } catch (_: Exception) {
+                queued = null
+                runCatching { orchestrator.releaseMediaStream(nextMedia.streamId) }
+            }
+        }
+    }
+
+    /** Cancel a stale look-ahead item without stopping the current media item. */
+    fun cancelPendingQueue() {
+        generation += 1L
+        watchJob?.cancel()
+        watchJob = null
+        val pending = queued
+        queued = null
+        if (pending == null) return
+
+        val player = pool.activeSlot.player
+        val pendingIndex = (0 until player.mediaItemCount).firstOrNull { index ->
+            runCatching { player.getMediaItemAt(index).mediaId == pending.itemId }.getOrDefault(false)
+        }
+        if (pendingIndex != null && pendingIndex != player.currentMediaItemIndex) {
+            runCatching { player.removeMediaItem(pendingIndex) }
+        }
+        if (pending.media.streamId.isNotBlank() && pending.media.streamId != activeStreamId) {
+            scope.launch { runCatching { orchestrator.releaseMediaStream(pending.media.streamId) } }
+        }
+    }
+
+    override fun close() {
+        cancelPendingQueue()
+        pool.activeSlot.player.removeListener(transitionListener)
+    }
+}
