@@ -12,6 +12,11 @@ val releaseSigningConfigured = listOf(
     releaseKeystorePath, releaseKeyAlias, releaseKeyPassword, releaseKeystorePassword,
 ).all { !it.isNullOrBlank() }
 
+val releaseVersionName = providers.gradleProperty("releaseVersionName").orElse("2.0.0-alpha.1").get()
+val releaseVersionCode = providers.gradleProperty("releaseVersionCode")
+    .map { value -> value.toIntOrNull() ?: error("releaseVersionCode must be an integer") }
+    .getOrElse(1)
+
 android {
     namespace = "com.beixiaoguo.tv.v2"
     compileSdk = 35
@@ -31,8 +36,8 @@ android {
         applicationId = "com.beixiaoguo.tv.v2"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "2.0.0-alpha.1"
+        versionCode = releaseVersionCode
+        versionName = releaseVersionName
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
