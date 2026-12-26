@@ -47,6 +47,8 @@ data class TvUiState(
     val playbackError: String = "",
     val danmaku: List<DanmakuMessageV2> = emptyList(),
     val favoriteKeys: Set<String> = emptySet(),
+    val availableVariants: List<String> = emptyList(),
+    val selectedVariantLabel: String = "",
 )
 
 class TvViewModel(
@@ -65,6 +67,8 @@ class TvViewModel(
     private var currentMediaWorkCard: WorkCardV2? = null
     private var currentPlayerKey = ""
     private var autoNextHandledKey = ""
+    private var fallbackAttemptedStreamId: String? = null
+    private var fallbackInProgressStreamId: String? = null
     private var queryCursor = ""
     private var detailJob: kotlinx.coroutines.Job? = null
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -115,6 +119,10 @@ class TvViewModel(
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 mutableState.value = mutableState.value.copy(playing = isPlaying)
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                if (error.errorCode in 4000..4999) tryAvcFallback()
             }
     }
 
@@ -294,6 +302,11 @@ class TvViewModel(
                 currentMediaWorkCard = workCard
                 currentPlayerKey = key
                 autoNextHandledKey = ""
+                fallbackAttemptedStreamId = null
+                mutableState.value = mutableState.value.copy(
+                    availableVariants = media.variants.map { it.label },
+                    selectedVariantLabel = media.variantLabel,
+                )
                 pool.startActive(key, media, mutableState.value.speed, resumePositionMs)
                 playback.updateUiState {
                     it.copy(
@@ -305,10 +318,11 @@ class TvViewModel(
                         episodeIndex = index,
                         isPlaying = true,
                         dualCoreActive = false,
-                        variantTitle = media.definition,
+                        variantTitle = media.variantLabel,
                         decoderName = media.codec,
                         videoWidth = media.width,
                         videoHeight = media.height,
+                        availableVariants = media.variants.map { it.label },
                         errorMessage = "",
                     )
                 }
@@ -334,6 +348,162 @@ class TvViewModel(
             }
         }
     }
+
+    fun cycleQuality() {
+        val media = currentMedia ?: return
+        val variants = media.variants
+        if (variants.size < 2) return
+        val currentIndex = variants.indexOfFirst { it.label == media.variantLabel }
+        val next = variants[(currentIndex + 1).mod(variants.size)]
+        switchQuality(next.label)
+    }
+
+    private fun switchQuality(label: String) {
+        val oldMedia = currentMedia ?: return
+        val card = currentMediaWorkCard ?: return
+        val detail = mutableState.value.detail ?: return
+        val key = currentPlayerKey
+        val target = oldMedia.variants.firstOrNull { it.label == label } ?: return
+        if (target.label == oldMedia.variantLabel) return
+
+        seamlessQueue.cancelPendingQueue()
+        viewModelScope.launch {
+            val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
+            val quality = target.definition.ifBlank { target.quality }.ifBlank { "1080p" }
+            val codecs = target.codec.takeIf { it.isNotBlank() }?.let(::listOf)
+            val replacement = try {
+                playback.prepareEpisode(
+                    oldMedia.episodeId,
+                    Media3CodecCapabilitiesV2.playbackOptionsJson(quality, codecs),
+                    updateForegroundState = false,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.value = mutableState.value.copy(
+                    playbackError = "清晰度切换失败（" + error.javaClass.simpleName + "）",
+                )
+                return@launch
+            }
+
+            val requestedCodec = target.codec
+            val resolvedCodec = replacement.codec
+            val codecMatches = requestedCodec.isBlank() ||
+                requestedCodec.equals(resolvedCodec, ignoreCase = true) ||
+                (requestedCodec.isAvcCodec() && resolvedCodec.isAvcCodec())
+            if (!codecMatches) {
+                if (replacement.streamId != oldMedia.streamId) runCatching { playback.releaseMediaStream(replacement.streamId) }
+                mutableState.value = mutableState.value.copy(
+                    playbackError = "Core 未返回请求的编码档位，已保留当前播放。",
+                )
+                return@launch
+            }
+            if (currentMedia?.streamId != oldMedia.streamId || currentPlayerKey != key) {
+                if (replacement.streamId != oldMedia.streamId) runCatching { playback.releaseMediaStream(replacement.streamId) }
+                return@launch
+            }
+
+            pool.stopActiveIfBound(key)
+            currentMedia = replacement
+            pool.startActive(key, replacement, mutableState.value.speed, resumePosition)
+            mutableState.value = mutableState.value.copy(
+                availableVariants = replacement.variants.map { it.label },
+                selectedVariantLabel = replacement.variantLabel,
+                playbackError = "",
+            )
+            playback.updateUiState {
+                it.copy(
+                    status = PlaybackStatus.PLAYING,
+                    episodeId = replacement.episodeId,
+                    variantTitle = replacement.variantLabel,
+                    decoderName = replacement.codec,
+                    videoWidth = replacement.width,
+                    videoHeight = replacement.height,
+                    availableVariants = replacement.variants.map { variant -> variant.label },
+                    isPlaying = true,
+                    errorMessage = "",
+                )
+            }
+            if (oldMedia.streamId != replacement.streamId) runCatching { playback.releaseMediaStream(oldMedia.streamId) }
+            loadDanmaku(replacement, card.id)
+            if (mutableState.value.autoPlayNext) {
+                seamlessQueue.startTracking(card, detail, mutableState.value.selectedEpisodeIndex, key, replacement, enabled = true)
+            }
+        }
+    }
+
+    private fun tryAvcFallback() {
+        val oldMedia = currentMedia ?: return
+        if (oldMedia.codec.isAvcCodec() ||
+            fallbackAttemptedStreamId == oldMedia.streamId ||
+            fallbackInProgressStreamId == oldMedia.streamId
+        ) return
+        val key = currentPlayerKey
+        val card = currentMediaWorkCard ?: return
+        val detail = mutableState.value.detail ?: return
+        fallbackAttemptedStreamId = oldMedia.streamId
+        fallbackInProgressStreamId = oldMedia.streamId
+        seamlessQueue.cancelPendingQueue()
+
+        viewModelScope.launch {
+            val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
+            try {
+                val quality = oldMedia.definition.ifBlank { "1080p" }
+                val fallback = playback.prepareEpisode(
+                    oldMedia.episodeId,
+                    Media3CodecCapabilitiesV2.playbackOptionsJson(quality, listOf("h264")),
+                    updateForegroundState = false,
+                )
+                if (!fallback.codec.isAvcCodec()) {
+                    if (fallback.streamId != oldMedia.streamId) runCatching { playback.releaseMediaStream(fallback.streamId) }
+                    mutableState.value = mutableState.value.copy(
+                        playbackError = "解码失败，Core 未提供可用的 AVC 降级档位。",
+                    )
+                    return@launch
+                }
+                if (currentMedia?.streamId != oldMedia.streamId || currentPlayerKey != key) {
+                    if (fallback.streamId != oldMedia.streamId) runCatching { playback.releaseMediaStream(fallback.streamId) }
+                    return@launch
+                }
+                pool.stopActiveIfBound(key)
+                currentMedia = fallback
+                pool.startActive(key, fallback, mutableState.value.speed, resumePosition)
+                mutableState.value = mutableState.value.copy(
+                    availableVariants = fallback.variants.map { it.label },
+                    selectedVariantLabel = fallback.variantLabel,
+                    playbackError = "",
+                )
+                playback.updateUiState {
+                    it.copy(
+                        status = PlaybackStatus.PLAYING,
+                        episodeId = fallback.episodeId,
+                        variantTitle = fallback.variantLabel,
+                        decoderName = fallback.codec,
+                        videoWidth = fallback.width,
+                        videoHeight = fallback.height,
+                        availableVariants = fallback.variants.map { variant -> variant.label },
+                        isPlaying = true,
+                        errorMessage = "",
+                    )
+                }
+                if (oldMedia.streamId != fallback.streamId) runCatching { playback.releaseMediaStream(oldMedia.streamId) }
+                loadDanmaku(fallback, card.id)
+                if (mutableState.value.autoPlayNext) {
+                    seamlessQueue.startTracking(card, detail, mutableState.value.selectedEpisodeIndex, key, fallback, enabled = true)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.value = mutableState.value.copy(
+                    playbackError = "AVC 自动降级失败（" + error.javaClass.simpleName + "）",
+                )
+            } finally {
+                fallbackInProgressStreamId = null
+            }
+        }
+    }
+
+    private fun String.isAvcCodec(): Boolean = lowercase() in setOf("h264", "avc", "avc1")
 
     private suspend fun loadDanmaku(media: PreparedMediaStream, seriesId: String) {
         val raw = runCatching {
@@ -463,6 +633,8 @@ class TvViewModel(
             playing = true,
             playbackError = "",
             danmaku = emptyList(),
+            availableVariants = media.variants.map { it.label },
+            selectedVariantLabel = media.variantLabel,
         )
         playback.updateUiState {
             it.copy(
@@ -478,6 +650,7 @@ class TvViewModel(
                 decoderName = media.codec,
                 videoWidth = media.width,
                 videoHeight = media.height,
+                availableVariants = media.variants.map { it.label },
                 errorMessage = "",
             )
         }

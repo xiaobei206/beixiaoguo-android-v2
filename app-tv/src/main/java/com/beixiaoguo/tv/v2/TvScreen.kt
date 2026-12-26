@@ -90,10 +90,15 @@ fun TvScreen(viewModel: TvViewModel) {
                     Button(onClick = viewModel::playPrevious, enabled = state.selectedEpisodeIndex > 0) { Text("上一集") }
                     Button(onClick = viewModel::playNext, enabled = state.detail?.episodes?.let { state.selectedEpisodeIndex in 0 until it.lastIndex } == true) { Text("下一集") }
                     Button(onClick = viewModel::toggleAutoNext) { Text(if (state.autoPlayNext) "自动连播：开" else "自动连播：关") }
+                    if (state.availableVariants.size > 1) {
+                        Button(onClick = viewModel::cycleQuality) {
+                            Text(state.selectedVariantLabel.substringBefore(" · ").ifBlank { "画质" })
+                        }
+                    }
                 }
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(1f, 1.25f, 1.5f, 2f, 2.5f).forEach { speed ->
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(listOf(0.5f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 5f)) { speed ->
                         Button(onClick = { viewModel.setSpeed(speed) }) {
                             Text(if (state.speed == speed) "✓ " + speed + "x" else speed.toString() + "x")
                         }
