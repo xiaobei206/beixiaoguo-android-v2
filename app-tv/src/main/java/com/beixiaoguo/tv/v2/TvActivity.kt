@@ -7,6 +7,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 
 class TvActivity : ComponentActivity() {
+    private var tvViewModel: TvViewModel? = null
+
     @Suppress("UNCHECKED_CAST")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -20,6 +22,12 @@ class TvActivity : ComponentActivity() {
             }
         }
         val viewModel = ViewModelProvider(this, factory)[TvViewModel::class.java]
+        tvViewModel = viewModel
         setContent { TvScreen(viewModel) }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        tvViewModel?.pauseForBackground()
     }
 }

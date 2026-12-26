@@ -18,6 +18,10 @@ import com.beixiaoguo.player.v2.PlaybackPosition
 import com.beixiaoguo.player.v2.PlaybackStatus
 import com.beixiaoguo.player.v2.PreparedMediaStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +37,7 @@ data class TvUiState(
     val loading: Boolean = true,
     val playing: Boolean = false,
     val autoPlayNext: Boolean = true,
+    val hasMore: Boolean = false,
     val speed: Float = 1f,
     val query: String = "",
     val error: String = "",
@@ -49,15 +54,15 @@ class TvViewModel(
     private val mutableState = MutableStateFlow(TvUiState())
     val state: StateFlow<TvUiState> = mutableState.asStateFlow()
     val position: StateFlow<PlaybackPosition> = playback.position
+    val playerSnapshot = pool.snapshot
     private var currentMedia: PreparedMediaStream? = null
     private var currentPlayerKey = ""
     private var autoNextHandledKey = ""
     private var queryCursor = ""
     private var detailJob: kotlinx.coroutines.Job? = null
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    init {
-        refresh()
-        pool.activeSlot.player.addListener(object : androidx.media3.common.Player.Listener {
+    private val playerListener = object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState != androidx.media3.common.Player.STATE_ENDED) return
                 val snapshot = mutableState.value
@@ -72,17 +77,34 @@ class TvViewModel(
                     if (nextIndex < detail.episodes.size) {
                         playEpisode(nextIndex)
                     } else {
-                        mutableState.value = mutableState.value.copy(
-                            playing = false,
-                            error = "本剧已播放完毕；跨季自动解析尚未由 Core ABI v2 暴露。",
-                        )
+                        val seasons = runCatching { catalog.getSeriesSeasons(card.id) }.getOrDefault(emptyList())
+                        val currentSeasonIndex = seasons.indexOfFirst { it.seriesId == card.id }
+                        val nextSeason = if (currentSeasonIndex >= 0) seasons.getOrNull(currentSeasonIndex + 1) else null
+                        if (nextSeason != null) {
+                            selectWork(
+                                WorkCardV2(
+                                    id = nextSeason.seriesId,
+                                    title = nextSeason.title,
+                                    coverUrl = nextSeason.coverUrl,
+                                    episodeCount = nextSeason.episodeCount,
+                                    sourceId = card.sourceId,
+                                ),
+                                autoplay = true,
+                            )
+                        } else {
+                            mutableState.value = mutableState.value.copy(playing = false, error = "本剧已播放完毕。")
+                        }
                     }
                 }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 mutableState.value = mutableState.value.copy(playing = isPlaying)
             }
-        })
+    }
+
+    init {
+        refresh()
+        pool.activeSlot.player.addListener(playerListener)
         viewModelScope.launch {
             while (isActive) {
                 delay(250L)
@@ -288,7 +310,7 @@ class TvViewModel(
     }
 
     fun setSpeed(speed: Float) {
-        val normalized = speed.coerceIn(0.5f, 2.5f)
+        val normalized = speed.coerceIn(0.5f, 5.0f)
         pool.setSpeed(normalized)
         mutableState.value = mutableState.value.copy(speed = normalized)
     }
@@ -306,5 +328,25 @@ class TvViewModel(
     fun playPrevious() {
         val previous = mutableState.value.selectedEpisodeIndex - 1
         if (previous >= 0) playEpisode(previous)
+    }
+
+    fun pauseForBackground() = pool.pauseAll()
+
+    override fun onCleared() {
+        detailJob?.cancel()
+        pool.activeSlot.player.removeListener(playerListener)
+        pool.pauseAll()
+        val media = currentMedia
+        val key = currentPlayerKey
+        if (key.isNotBlank()) pool.stopActiveIfBound(key)
+        currentMedia = null
+        cleanupScope.launch {
+            try {
+                if (media != null) runCatching { playback.releaseMediaStream(media.streamId) }
+            } finally {
+                cleanupScope.cancel()
+            }
+        }
+        super.onCleared()
     }
 }

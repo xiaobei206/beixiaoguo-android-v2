@@ -41,6 +41,10 @@ import com.beixiaoguo.domain.v2.WorkCardV2
 @Composable
 fun TvScreen(viewModel: TvViewModel) {
     val state by viewModel.state.collectAsState()
+    val playerSnapshot by viewModel.playerSnapshot.collectAsState()
+    val videoAspectRatio = if (playerSnapshot.activeVideoWidth > 0 && playerSnapshot.activeVideoHeight > 0) {
+        playerSnapshot.activeVideoWidth.toFloat() / playerSnapshot.activeVideoHeight.toFloat()
+    } else null
     MaterialTheme {
         Row(
             modifier = Modifier.fillMaxSize().background(Color(0xFF101114)).padding(20.dp),
@@ -52,9 +56,17 @@ fun TvScreen(viewModel: TvViewModel) {
                 Box(
                     modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black, RoundedCornerShape(8.dp)),
                 ) {
+                    val videoModifier = if (videoAspectRatio != null && videoAspectRatio > 0f) {
+                        Modifier.align(Alignment.Center).aspectRatio(
+                            videoAspectRatio,
+                            matchHeightConstraintsFirst = videoAspectRatio < 1f,
+                        )
+                    } else {
+                        Modifier.fillMaxSize()
+                    }
                     AndroidView(
                         factory = { context -> TextureView(context).apply { isOpaque = true } },
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = videoModifier,
                         update = viewModel::attachTexture,
                         onRelease = viewModel::detachTexture,
                     )
