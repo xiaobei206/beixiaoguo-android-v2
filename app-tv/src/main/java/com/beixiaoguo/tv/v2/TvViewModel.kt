@@ -8,6 +8,8 @@ import com.beixiaoguo.domain.v2.CoreCatalogV2
 import com.beixiaoguo.domain.v2.DanmakuMessageV2
 import com.beixiaoguo.domain.v2.DanmakuPayloadParserV2
 import com.beixiaoguo.domain.v2.EpisodeV2
+import com.beixiaoguo.domain.v2.LibraryRecord
+import com.beixiaoguo.domain.v2.LibraryStoreV2
 import com.beixiaoguo.domain.v2.WorkCardV2
 import com.beixiaoguo.domain.v2.WorkDetailV2
 import com.beixiaoguo.ffi.v2.CoreV2Gateway
@@ -43,6 +45,7 @@ data class TvUiState(
     val error: String = "",
     val playbackError: String = "",
     val danmaku: List<DanmakuMessageV2> = emptyList(),
+    val favoriteKeys: Set<String> = emptySet(),
 )
 
 class TvViewModel(
@@ -50,6 +53,8 @@ class TvViewModel(
     private val gateway: CoreV2Gateway,
     private val playback: PlaybackOrchestrator,
     private val pool: DualPlayerPool,
+    private val libraryStore: LibraryStoreV2,
+    private val awaitLibraryReady: suspend () -> Unit,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(TvUiState())
     val state: StateFlow<TvUiState> = mutableState.asStateFlow()
@@ -106,6 +111,20 @@ class TvViewModel(
         refresh()
         pool.activeSlot.player.addListener(playerListener)
         viewModelScope.launch {
+            awaitLibraryReady()
+            libraryStore.records.collect { records ->
+                val favoriteKeys = records.values.asSequence().filter { it.isFavorite }.map { it.workId }.toSet()
+                mutableState.value = mutableState.value.copy(favoriteKeys = favoriteKeys)
+            }
+        }
+        viewModelScope.launch {
+            awaitLibraryReady()
+            while (isActive) {
+                delay(5_000L)
+                persistCurrentProgress()
+            }
+        }
+        viewModelScope.launch {
             while (isActive) {
                 delay(250L)
                 val slot = pool.activeSlot
@@ -128,6 +147,7 @@ class TvViewModel(
         viewModelScope.launch {
             mutableState.value = mutableState.value.copy(loading = true, error = "")
             try {
+                awaitLibraryReady()
                 val page = catalog.discoverPage("推荐")
                 applyPage(page, append = false)
             } catch (cancelled: CancellationException) {
@@ -206,6 +226,7 @@ class TvViewModel(
         mutableState.value = mutableState.value.copy(selectedCard = card, detail = null, selectedEpisodeIndex = -1, error = "")
         detailJob = viewModelScope.launch {
             try {
+                awaitLibraryReady()
                 val detail = catalog.getSeriesDetailModel(card)
                 if (mutableState.value.selectedCard?.hardKey == card.hardKey) {
                     mutableState.value = mutableState.value.copy(detail = detail, error = "")
@@ -224,11 +245,20 @@ class TvViewModel(
 
     fun playFirstEpisode() {
         val detail = mutableState.value.detail ?: return
-        val firstPlayable = detail.episodes.indexOfFirst { it.playable }
-        if (firstPlayable >= 0) playEpisode(firstPlayable)
+        val saved = libraryStore.records.value[detail.card.hardKey]
+        val savedIndex = detail.episodes.indexOfFirst { it.playable && it.id == saved?.lastEpisodeId }
+        val index = savedIndex.takeIf { it >= 0 } ?: detail.episodes.indexOfFirst { it.playable }
+        if (index < 0) return
+        val episode = detail.episodes[index]
+        val position = saved?.positionMs ?: 0L
+        val resume = if (
+            saved?.lastEpisodeId == episode.id && position > 5_000L &&
+            (episode.durationMs <= 0L || position < episode.durationMs - 10_000L)
+        ) (position - 3_000L).coerceAtLeast(0L) else 0L
+        playEpisode(index, resume)
     }
 
-    fun playEpisode(index: Int) {
+    fun playEpisode(index: Int, resumePositionMs: Long = 0L) {
         val snapshot = mutableState.value
         val detail = snapshot.detail ?: return
         val episode = detail.episodes.getOrNull(index) ?: return
@@ -249,7 +279,7 @@ class TvViewModel(
                 currentMedia = media
                 currentPlayerKey = key
                 autoNextHandledKey = ""
-                pool.startActive(key, media, mutableState.value.speed)
+                pool.startActive(key, media, mutableState.value.speed, resumePositionMs)
                 playback.updateUiState {
                     it.copy(
                         status = PlaybackStatus.PLAYING,
@@ -317,6 +347,56 @@ class TvViewModel(
 
     fun toggleAutoNext() {
         mutableState.value = mutableState.value.copy(autoPlayNext = !mutableState.value.autoPlayNext)
+    }
+
+    fun toggleFavorite(card: WorkCardV2) {
+        viewModelScope.launch {
+            awaitLibraryReady()
+            val existing = libraryStore.records.value[card.hardKey]
+            libraryStore.upsert(
+                LibraryRecord(
+                    workId = card.hardKey,
+                    title = card.title,
+                    lastEpisodeId = existing?.lastEpisodeId.orEmpty(),
+                    positionMs = existing?.positionMs ?: 0L,
+                    isFavorite = !(existing?.isFavorite ?: false),
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+            )
+        }
+    }
+
+    private suspend fun persistCurrentProgress() {
+        val snapshot = mutableState.value
+        val card = snapshot.selectedCard ?: return
+        val media = currentMedia ?: return
+        val position = playback.position.value
+        if (position.episodeId != media.episodeId || position.positionMs <= 0L) return
+        val existing = libraryStore.records.value[card.hardKey]
+        if (existing?.lastEpisodeId == media.episodeId &&
+            kotlin.math.abs(position.positionMs - existing.positionMs) < 8_000L
+        ) return
+        libraryStore.upsert(
+            LibraryRecord(
+                workId = card.hardKey,
+                title = card.title,
+                lastEpisodeId = media.episodeId,
+                positionMs = position.positionMs.coerceAtLeast(0L),
+                isFavorite = existing?.isFavorite ?: false,
+                updatedAtMs = System.currentTimeMillis(),
+            )
+        )
+    }
+
+    fun flushLibraryForBackground() {
+        pool.pauseAll()
+        viewModelScope.launch {
+            runCatching {
+                awaitLibraryReady()
+                persistCurrentProgress()
+                libraryStore.flushNow()
+            }
+        }
     }
 
     fun playNext() {

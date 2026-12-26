@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var playerViewModel: PlayerViewModel? = null
+    private var feedViewModel: FeedViewModel? = null
 
     @Suppress("UNCHECKED_CAST")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,6 +37,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         val feedViewModel = ViewModelProvider(this, feedFactory)[FeedViewModel::class.java]
+        this.feedViewModel = feedViewModel
         setContent { MaterialTheme { FeedScreen(feedViewModel) } }
     }
 
@@ -43,6 +45,8 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         playerViewModel?.pauseForBackground()
         val app = application as BeixiaoguoMobileApp
-        lifecycleScope.launch(Dispatchers.IO) { runCatching { app.flushLibrary() } }
+        val feed = feedViewModel
+        if (feed != null) feed.flushLibraryForBackground()
+        else lifecycleScope.launch(Dispatchers.IO) { runCatching { app.flushLibrary() } }
     }
 }

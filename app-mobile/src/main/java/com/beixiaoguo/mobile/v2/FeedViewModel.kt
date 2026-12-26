@@ -164,7 +164,7 @@ class FeedViewModel(
                 if (mutableState.value.cards.getOrNull(mutableState.value.currentIndex)?.hardKey == card.hardKey &&
                     !player.isActiveBinding(card.hardKey, prepared.media.streamId)
                 ) {
-                    player.startActive(card.hardKey, prepared.media)
+                    player.startActive(card.hardKey, prepared.media, prepared.resumePositionMs)
                     cleanupOutsideWindow()
                 }
             }
@@ -199,13 +199,51 @@ class FeedViewModel(
 
     fun retrySelected() {
         val card = mutableState.value.cards.getOrNull(mutableState.value.currentIndex) ?: return
-        preparedByKey.remove(card.hardKey)?.let { previous ->
-            player.stopActiveIfBound(card.hardKey)
-            player.discardIfBound(card.hardKey)
-            viewModelScope.launch { runCatching { player.releaseMediaStream(previous.media.streamId) } }
+        val key = card.hardKey
+        val pending = preparingByKey.remove(key)
+        pending?.cancel()
+        val previous = preparedByKey.remove(key)
+        if (previous != null) {
+            player.stopActiveIfBound(key)
+            player.discardIfBound(key)
         }
         mutableState.value = mutableState.value.copy(playbackError = "")
-        requestPrepared(card)
+        viewModelScope.launch {
+            pending?.join()
+            if (previous != null) runCatching { player.releaseMediaStream(previous.media.streamId) }
+            if (mutableState.value.cards.getOrNull(mutableState.value.currentIndex)?.hardKey == key) {
+                requestPrepared(card)
+            }
+        }
+    }
+
+    fun flushLibraryForBackground() {
+        viewModelScope.launch {
+            runCatching {
+                awaitLibraryReady()
+                val snapshot = mutableState.value
+                val card = snapshot.cards.getOrNull(snapshot.currentIndex)
+                val prepared = card?.let { preparedByKey[it.hardKey] }
+                val position = player.position.value
+                if (card != null && prepared != null &&
+                    player.isActiveBinding(card.hardKey, prepared.media.streamId) &&
+                    position.episodeId == prepared.episode.id && position.positionMs > 0L
+                ) {
+                    val existing = libraryStore.records.value[card.hardKey]
+                    libraryStore.upsert(
+                        LibraryRecord(
+                            workId = card.hardKey,
+                            title = card.title,
+                            lastEpisodeId = prepared.episode.id,
+                            positionMs = position.positionMs.coerceAtLeast(0L),
+                            isFavorite = existing?.isFavorite ?: false,
+                            updatedAtMs = System.currentTimeMillis(),
+                        )
+                    )
+                }
+                libraryStore.flushNow()
+            }
+        }
     }
 
     private fun ensureWindow() {

@@ -137,6 +137,8 @@ fun TvScreen(viewModel: TvViewModel) {
                         TvWorkRow(
                             card = card,
                             selected = card.hardKey == state.selectedCard?.hardKey,
+                            isFavorite = card.hardKey in state.favoriteKeys,
+                            onToggleFavorite = { viewModel.toggleFavorite(card) },
                             onClick = { viewModel.selectWork(card) },
                             onPlay = { viewModel.selectWork(card, autoplay = true) },
                         )
@@ -170,6 +172,8 @@ fun TvScreen(viewModel: TvViewModel) {
 private fun TvWorkRow(
     card: WorkCardV2,
     selected: Boolean,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
     onClick: () -> Unit,
     onPlay: () -> Unit,
 ) {
@@ -191,6 +195,7 @@ private fun TvWorkRow(
                 Text(card.title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(card.episodeCount.takeIf { it > 0 }?.let { "全" + it + "集" } ?: "短剧", color = Color.LightGray)
             }
+            Button(onClick = onToggleFavorite) { Text(if (isFavorite) "★" else "☆") }
             Button(onClick = onClick) { Text("详情") }
             Button(onClick = onPlay) { Text("播放") }
         }

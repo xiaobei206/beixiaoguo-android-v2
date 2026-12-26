@@ -19,7 +19,14 @@ class TvActivity : ComponentActivity() {
         val factory = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 if (modelClass.isAssignableFrom(TvViewModel::class.java)) {
-                    return TvViewModel(app.catalog, app.coreGateway, app.playbackOrchestrator, app.playerPool) as T
+                    return TvViewModel(
+                        app.catalog,
+                        app.coreGateway,
+                        app.playbackOrchestrator,
+                        app.playerPool,
+                        app.libraryStore,
+                        app::awaitLibraryReady,
+                    ) as T
                 }
                 throw IllegalArgumentException("Unknown TV ViewModel: " + modelClass.name)
             }
@@ -31,8 +38,9 @@ class TvActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        tvViewModel?.pauseForBackground()
         val app = application as BeixiaoguoTvApp
-        lifecycleScope.launch(Dispatchers.IO) { runCatching { app.flushLibrary() } }
+        val vm = tvViewModel
+        if (vm != null) vm.flushLibraryForBackground()
+        else lifecycleScope.launch(Dispatchers.IO) { runCatching { app.flushLibrary() } }
     }
 }
