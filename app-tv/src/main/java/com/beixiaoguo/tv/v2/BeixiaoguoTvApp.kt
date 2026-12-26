@@ -1,6 +1,10 @@
 package com.beixiaoguo.tv.v2
 
 import android.app.Application
+import android.os.Build
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.decode.ImageDecoderDecoder
 import com.beixiaoguo.domain.v2.CoreCatalogV2
 import com.beixiaoguo.domain.v2.LibraryStoreV2
 import com.beixiaoguo.ffi.v2.CoreV2ClientProvider
@@ -14,7 +18,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.File
 
-class BeixiaoguoTvApp : Application() {
+class BeixiaoguoTvApp : Application(), ImageLoaderFactory {
+    override fun newImageLoader(): ImageLoader =
+        ImageLoader.Builder(this)
+            .components {
+                // Use Android's modern decoder for HEIC/AVIF-capable images on API 28+.
+                if (Build.VERSION.SDK_INT >= 28) add(ImageDecoderDecoder.Factory())
+            }
+            .build()
+
     private val libraryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val libraryReady = CompletableDeferred<Unit>()
 
