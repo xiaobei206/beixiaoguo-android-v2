@@ -28,7 +28,7 @@ class CoreV2ClientProvider(context: Context) : AutoCloseable {
             profileJson,
             DEFAULT_CLIENT_CONFIG_JSON,
         )
-        try {
+        return try {
             // Core owns activation and all network work; Kotlin only persists its opaque profile JSON.
             created.ensureActiveDevice()
             persistProfile(created.profileJSON())

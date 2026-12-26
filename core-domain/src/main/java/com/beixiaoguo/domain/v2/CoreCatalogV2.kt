@@ -61,7 +61,7 @@ class CoreCatalogV2(
         val entry = detailLocks.compute(key) { _, existing ->
             (existing ?: LockEntry()).also { it.users.incrementAndGet() }
         } ?: error("Could not acquire detail cache lock.")
-        try {
+        return try {
             entry.mutex.withLock {
                 val now = nowMs()
                 if (!forceRefresh) {
