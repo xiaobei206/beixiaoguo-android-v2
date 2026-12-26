@@ -6,20 +6,22 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.URI
 
-/**
- * Thin asynchronous Kotlin gateway over the actual Core V2 binding.
- * Native operations are synchronous at the binding boundary, so calls run off
- * the main thread. Raw Core JSON is preserved rather than guessed into DTOs.
- */
+/** Thin asynchronous gateway over the real Core V2 ABI v2 binding. */
 class CoreV2Gateway(
     private val clients: CoreV2ClientProvider,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    suspend fun discoverCatalog(channel: String = "推荐", cursor: String = ""): String =
+        runOnIo { clients.getClient().discoverCatalog(channel, cursor) }
+
     suspend fun searchCatalog(query: String, cursor: String = "", pageSize: Int = 20): String =
-        runOnIo { clients.getClient().searchCatalog(query, cursor, pageSize) }
+        runOnIo { clients.getClient().searchCatalog(query, cursor, pageSize.coerceIn(1, 100)) }
 
     suspend fun searchCatalogWithOptions(optionsJson: String): String =
         runOnIo { clients.getClient().searchCatalogWithOptions(optionsJson) }
+
+    suspend fun searchSuggestions(prefix: String): String =
+        runOnIo { clients.getClient().searchSuggestions(prefix) }
 
     suspend fun getSeriesDetail(seriesId: String): String {
         require(seriesId.isNotBlank()) { "seriesId must not be blank." }
@@ -40,19 +42,15 @@ class CoreV2Gateway(
         durationMs: Long = 0L,
     ): String = runOnIo {
         clients.getClient().listDanmaku(
-            seriesId,
-            episodeId,
-            cursor,
-            startMs.coerceAtLeast(0L),
-            pageSize.coerceIn(1, 1000),
-            durationMs.coerceAtLeast(0L),
+            seriesId, episodeId, cursor, startMs.coerceAtLeast(0L),
+            pageSize.coerceIn(1, 1000), durationMs.coerceAtLeast(0L),
         )
     }
 
     /**
-     * Register one HTTPS upstream URL in Core's concurrent proxy.
-     * A capability-bearing path URL remains in memory only and is never logged
-     * or persisted. Media3 uses this path because the capability header stays native.
+     * For protected MP4, resolvePlayback must run first: Rust associates CENC
+     * key material with the exact selected upstream URL before this registration.
+     * The capability URL returned here must remain memory-only.
      */
     suspend fun registerMediaProxyStream(
         upstreamHttpsUrl: String,
@@ -65,13 +63,12 @@ class CoreV2Gateway(
         return ProxyStreamRegistration.fromJson(response, requirePathTokenUrl = includePathTokenUrl)
     }
 
-    /** Unregistering a stream cancels its native upstream work without stopping other streams. */
     suspend fun unregisterMediaProxyStream(streamId: String): String {
         require(streamId.isNotBlank()) { "streamId must not be blank." }
         return runOnIo { clients.getClient().unregisterMediaProxyStream(streamId) }
     }
 
-    /** Opt-in diagnostics only; do not poll from the 250 ms position loop. */
+    /** Diagnostic-only; don't poll from a playback position loop. */
     suspend fun mediaProxyStatusJson(): String =
         runOnIo { clients.getClient().mediaProxyStatus() }
 
@@ -79,10 +76,7 @@ class CoreV2Gateway(
         runOnIo { clients.getClient().resetNetworkPool() }
     }
 
-    /**
-     * Core's exposed method cancels playback-resolution work on this client,
-     * not one arbitrary request. Do not use it as feed-page per-request cancel.
-     */
+    /** Cancels playback resolution on this Core client, not one arbitrary request handle. */
     suspend fun cancelPlaybackResolution() {
         runOnIo { clients.getClient().cancelPlayback() }
     }
@@ -100,23 +94,22 @@ class CoreV2Gateway(
         }
         require(
             uri.scheme.equals("https", ignoreCase = true) &&
-                !uri.host.isNullOrBlank() &&
-                uri.userInfo == null &&
-                uri.rawFragment == null,
-        ) {
-            "Media proxy accepts HTTPS URLs without user-info or fragments."
-        }
+                !uri.host.isNullOrBlank() && uri.userInfo == null && uri.rawFragment == null
+        ) { "Media proxy accepts HTTPS URLs without user-info or fragments." }
     }
 }
 
-/** No upstream URL, request headers or capability tokens are kept in this model. */
-data class ProxyStreamRegistration(
+/** The playbackUrl contains a local capability; never log or persist this object. */
+class ProxyStreamRegistration internal constructor(
     val streamId: String,
     val playbackUrl: String,
     val usesPathToken: Boolean,
     val reused: Boolean,
     val activeStreams: Int,
 ) {
+    override fun toString(): String =
+        "ProxyStreamRegistration(streamId=$streamId, capabilityUrl=[REDACTED], usesPathToken=$usesPathToken, reused=$reused, activeStreams=$activeStreams)"
+
     companion object {
         internal fun fromJson(raw: String, requirePathTokenUrl: Boolean): ProxyStreamRegistration {
             val json = JSONObject(raw)
@@ -129,11 +122,8 @@ data class ProxyStreamRegistration(
                 throw IllegalStateException("Core V2 omitted the requested path-token media URL.")
             }
             return ProxyStreamRegistration(
-                streamId = streamId,
-                playbackUrl = pathTokenUrl ?: plainUrl,
-                usesPathToken = pathTokenUrl != null,
-                reused = json.optBoolean("reused", false),
-                activeStreams = json.optInt("active_streams", 0).coerceAtLeast(0),
+                streamId, pathTokenUrl ?: plainUrl, pathTokenUrl != null,
+                json.optBoolean("reused", false), json.optInt("active_streams", 0).coerceAtLeast(0),
             )
         }
     }

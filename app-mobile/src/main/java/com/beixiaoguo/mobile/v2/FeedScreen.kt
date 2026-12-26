@@ -1,0 +1,180 @@
+package com.beixiaoguo.mobile.v2
+
+import android.net.Uri
+import android.view.TextureView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import coil.compose.AsyncImage
+import com.beixiaoguo.domain.v2.WorkCardV2
+
+@Composable
+fun FeedScreen(viewModel: FeedViewModel) {
+    val state by viewModel.state.collectAsState()
+    val pagerState = rememberPagerState(pageCount = { state.cards.size })
+
+    LaunchedEffect(state.cards.size) {
+        if (state.cards.isNotEmpty()) {
+            val target = state.currentIndex.coerceIn(0, state.cards.lastIndex)
+            if (pagerState.currentPage != target) pagerState.scrollToPage(target)
+        }
+    }
+    LaunchedEffect(pagerState.settledPage, state.cards.size) {
+        if (state.cards.isNotEmpty()) viewModel.onPageSettled(pagerState.settledPage)
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        when {
+            state.loading && state.cards.isEmpty() -> Text(
+                "正在加载推荐…",
+                modifier = Modifier.align(Alignment.Center),
+                color = Color.White,
+            )
+            state.cards.isEmpty() -> Column(
+                modifier = Modifier.align(Alignment.Center).padding(28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(state.error.ifBlank { "暂时没有内容" }, color = Color.White)
+                Button(onClick = viewModel::refresh) { Text("重试") }
+            }
+            else -> {
+                VerticalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    beyondViewportPageCount = 1,
+                    key = { page -> state.cards[page].hardKey },
+                ) { page ->
+                    val card = state.cards[page]
+                    val isCurrent = page == pagerState.settledPage
+                    val isNext = page == pagerState.settledPage + 1
+                    FeedVideoPage(
+                        card = card,
+                        isCurrent = isCurrent,
+                        isNext = isNext,
+                        firstFrameRendered = isCurrent && state.playerSnapshot.activeKey == card.hardKey &&
+                            state.playerSnapshot.activeFirstFrameRendered,
+                        playbackError = if (isCurrent) state.playbackError else "",
+                        onTexture = { view -> viewModel.onTextureAvailable(card, view, isCurrent, isNext) },
+                        onTextureReleased = { view -> viewModel.onTextureReleased(card, view) },
+                        onTogglePlayback = viewModel::togglePlayback,
+                        onRetry = viewModel::retrySelected,
+                    )
+                }
+                Column(
+                    modifier = Modifier.align(Alignment.TopStart).padding(top = 32.dp, start = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text("贝小果 V2", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                    Text("Rust Core ABI v2 · 双核预热", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                }
+                Button(
+                    onClick = viewModel::refresh,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 28.dp, end = 12.dp),
+                ) { Text("刷新") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeedVideoPage(
+    card: WorkCardV2,
+    isCurrent: Boolean,
+    isNext: Boolean,
+    firstFrameRendered: Boolean,
+    playbackError: String,
+    onTexture: (TextureView) -> Unit,
+    onTextureReleased: (TextureView) -> Unit,
+    onTogglePlayback: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    val coverUrl = remember(card.coverUrl) { secureArtworkUrl(card.coverUrl) }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (isCurrent || isNext) {
+            AndroidView(
+                factory = { context -> TextureView(context).apply { isOpaque = true } },
+                modifier = Modifier.fillMaxSize(),
+                update = onTexture,
+                onRelease = onTextureReleased,
+            )
+        }
+        if (coverUrl.isNotBlank() && (!isCurrent || !firstFrameRendered)) {
+            AsyncImage(model = coverUrl, contentDescription = card.title, modifier = Modifier.fillMaxSize())
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to Color.Transparent,
+                    0.54f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.88f),
+                )
+            )
+        )
+        Column(
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 18.dp, end = 92.dp, bottom = 42.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                card.title,
+                color = Color.White,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                card.episodeCount.takeIf { it > 0 }?.let { "全" + it + "集" } ?: "短剧",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 14.sp,
+            )
+            if (playbackError.isNotBlank()) {
+                Text(playbackError, color = Color(0xFFFFB4AB), fontSize = 13.sp)
+                Button(onClick = onRetry) { Text("重试播放") }
+            }
+        }
+        if (isCurrent) {
+            Column(
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp, bottom = 84.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Button(onClick = onTogglePlayback, modifier = Modifier.size(width = 74.dp, height = 44.dp)) {
+                    Text("播放/暂停", fontSize = 10.sp)
+                }
+            }
+        }
+    }
+}
+
+private fun secureArtworkUrl(raw: String): String {
+    val uri = runCatching { Uri.parse(raw.trim()) }.getOrNull() ?: return ""
+    return when (uri.scheme?.lowercase()) {
+        "https" -> raw
+        "http" -> runCatching { uri.buildUpon().scheme("https").build().toString() }.getOrDefault("")
+        else -> ""
+    }
+}

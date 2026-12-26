@@ -1,0 +1,76 @@
+package com.beixiaoguo.domain.v2
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CatalogPayloadParserV2Test {
+    @Test
+    fun parsesNestedDiscoverRowsAndCursor() {
+        val page = CatalogPayloadParserV2.parseCatalogPage(
+            """{"data":{"data":{"items":[{"series":{"series_id":"42","title":"伪人降临","cover_url":"https://img.example.invalid/cover.jpg","episode_count":24}},{"id":"42","title":"duplicate"}],"next_cursor":"next-7","has_more":true}}}"""
+        )
+        assertEquals(1, page.items.size)
+        assertEquals("42", page.items.single().id)
+        assertEquals("伪人降临", page.items.single().title)
+        assertEquals("next-7", page.cursor)
+        assertTrue(page.hasMore)
+    }
+
+    @Test
+    fun rejectsCatalogRowsWithoutStableIdentityAndTitle() {
+        val error = runCatching {
+            CatalogPayloadParserV2.parseCatalogPage("""{"items":[{"title":"missing id"}]}""")
+        }.exceptionOrNull()
+        assertTrue(error is IllegalStateException)
+    }
+
+    @Test
+    fun parsesEpisodesWithoutKeepingRawDetailJson() {
+        val detail = CatalogPayloadParserV2.parseSeriesDetail(
+            """{"data":{"series":{"id":"s-1","title":"短剧","episode_count":2},"episodes":[{"episode_id":"e1","title":"第1集","duration_seconds":55},{"episode":{"id":"e2","title":"第2集","duration_ms":62000}}]}}""",
+            fallback = WorkCardV2("s-1", "fallback"),
+        )
+        assertEquals("s-1", detail.card.id)
+        assertEquals(2, detail.episodes.size)
+        assertEquals(55_000L, detail.episodes[0].durationMs)
+        assertEquals(62_000L, detail.episodes[1].durationMs)
+    }
+
+    @Test
+    fun parsesPlaybackAndDoesNotExposeKeyMaterialInModels() {
+        val result = CatalogPayloadParserV2.parsePlaybackSource(
+            """{"success":true,"playback":{"episode_id":"e-1","duration_seconds":61},"selected_stream":{"url":"https://cdn.example.invalid/a.mp4","definition":"1080p","codec":"h264","width":1080,"height":1920,"protected":true,"key_material":"PRIVATE"},"protection":{"selected_stream_protected":true,"cenc_proxy_decryption_armed":true}}""",
+            "e-1",
+        )
+        assertEquals("e-1", result.episodeId)
+        assertTrue(result.isProtected)
+        assertEquals("h264", result.codec)
+        assertEquals(61_000L, result.durationMs)
+        assertFalse(result.toString().contains("cdn.example.invalid"))
+        assertFalse(result.toString().contains("PRIVATE"))
+    }
+
+    @Test
+    fun protectedStreamFailsClosedWhenCoreDidNotArmCencProxy() {
+        val error = runCatching {
+            CatalogPayloadParserV2.parsePlaybackSource(
+                """{"success":true,"selected_stream":{"url":"https://cdn.example.invalid/a.mp4","protected":true},"protection":{"selected_stream_protected":true,"cenc_proxy_decryption_armed":false}}""",
+                "e-1",
+            )
+        }.exceptionOrNull()
+        assertTrue(error is IllegalStateException)
+    }
+
+    @Test
+    fun rejectsCleartextUpstreamPlaybackUrls() {
+        val error = runCatching {
+            CatalogPayloadParserV2.parsePlaybackSource(
+                """{"success":true,"selected_stream":{"url":"http://cdn.example.invalid/a.mp4","protected":false}}""",
+                "e-1",
+            )
+        }.exceptionOrNull()
+        assertTrue(error is IllegalArgumentException)
+    }
+}

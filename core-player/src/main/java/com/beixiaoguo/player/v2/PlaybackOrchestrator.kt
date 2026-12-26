@@ -1,14 +1,19 @@
 package com.beixiaoguo.player.v2
 
+import com.beixiaoguo.domain.v2.CatalogPayloadParserV2
+import com.beixiaoguo.domain.v2.PlaybackSourceV2
 import com.beixiaoguo.ffi.v2.CoreV2Gateway
 import com.beixiaoguo.ffi.v2.ProxyStreamRegistration
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 /**
- * M1 playback coordination boundary. M2 adds Media3 player slots and surface
- * ownership here; this layer tracks each Core media stream by its real streamId.
+ * Core ABI v2 playback coordinator. ResolvePlayback registers protected-stream
+ * CENC keys inside Rust before this layer registers the same selected upstream URL.
  */
 class PlaybackOrchestrator(
     private val gateway: CoreV2Gateway,
@@ -20,45 +25,67 @@ class PlaybackOrchestrator(
     override val uiState = mutableUiState.asStateFlow()
     override val position = mutablePosition.asStateFlow()
 
-    suspend fun resolveEpisode(episodeId: String, optionsJson: String = "{}"): PlaybackResolution {
+    suspend fun prepareEpisode(episodeId: String, optionsJson: String = "{}"): PreparedMediaStream {
+        require(episodeId.isNotBlank()) { "episodeId must not be blank." }
         mutableUiState.value = mutableUiState.value.copy(
-            status = PlaybackStatus.RESOLVING,
-            episodeId = episodeId,
-            errorMessage = "",
+            status = PlaybackStatus.RESOLVING, episodeId = episodeId, errorMessage = "",
         )
+        var registration: ProxyStreamRegistration? = null
         return try {
-            val response = gateway.resolvePlayback(episodeId, optionsJson)
-            val resolution = PlaybackResolution(episodeId, response, nowMs())
-            mutablePosition.value = PlaybackPosition(episodeId = episodeId)
+            val raw = gateway.resolvePlayback(episodeId, optionsJson)
+            // Only selected metadata survives parsing. Raw JSON/key material never leaves this method.
+            val source: PlaybackSourceV2 = CatalogPayloadParserV2.parsePlaybackSource(raw, episodeId)
+            registration = gateway.registerMediaProxyStream(source.upstreamUrl, includePathTokenUrl = true)
+            val prepared = PreparedMediaStream(
+                episodeId = episodeId,
+                streamId = registration.streamId,
+                playbackUrl = registration.playbackUrl,
+                isProtected = source.isProtected,
+                definition = source.definition,
+                codec = source.codec,
+                width = source.width,
+                height = source.height,
+                durationMs = source.durationMs,
+                resolvedAtMs = nowMs(),
+            )
+            mutablePosition.value = PlaybackPosition(episodeId = episodeId, durationMs = source.durationMs)
             mutableUiState.value = mutableUiState.value.copy(
                 status = PlaybackStatus.READY,
                 episodeId = episodeId,
+                variantTitle = source.definition,
+                decoderName = source.codec,
+                videoWidth = source.width,
+                videoHeight = source.height,
                 errorMessage = "",
             )
-            resolution
+            prepared
         } catch (cancelled: CancellationException) {
-            mutableUiState.value = mutableUiState.value.copy(
-                status = PlaybackStatus.IDLE,
-                episodeId = episodeId,
-            )
+            cleanupRegistration(registration)
+            mutableUiState.value = mutableUiState.value.copy(status = PlaybackStatus.IDLE, episodeId = episodeId)
             throw cancelled
         } catch (error: Exception) {
+            cleanupRegistration(registration)
             mutableUiState.value = mutableUiState.value.copy(
                 status = PlaybackStatus.FAILED,
                 episodeId = episodeId,
-                errorMessage = error.javaClass.simpleName.take(80),
+                errorMessage = error.message.orEmpty().take(120).ifBlank { error.javaClass.simpleName },
             )
             throw error
         }
     }
 
-    suspend fun registerMediaStream(upstreamHttpsUrl: String): ProxyStreamRegistration =
-        gateway.registerMediaProxyStream(upstreamHttpsUrl, includePathTokenUrl = true)
+    private suspend fun cleanupRegistration(registration: ProxyStreamRegistration?) {
+        registration ?: return
+        withContext(NonCancellable + Dispatchers.IO) {
+            runCatching { gateway.unregisterMediaProxyStream(registration.streamId) }
+        }
+    }
 
     suspend fun releaseMediaStream(streamId: String) {
         gateway.unregisterMediaProxyStream(streamId)
     }
 
+    /** Don't use this for a stale prewarm: Core cancels playback resolutions on this client. */
     suspend fun cancelPlaybackResolution() {
         gateway.cancelPlaybackResolution()
     }
@@ -74,4 +101,22 @@ class PlaybackOrchestrator(
     fun updateUiState(transform: (PlaybackUiState) -> PlaybackUiState) {
         mutableUiState.value = transform(mutableUiState.value)
     }
+}
+
+/** Proxy capability URL is memory-only and always redacted from logs/toString(). */
+class PreparedMediaStream internal constructor(
+    val episodeId: String,
+    val streamId: String,
+    val playbackUrl: String,
+    val isProtected: Boolean,
+    val definition: String,
+    val codec: String,
+    val width: Int,
+    val height: Int,
+    val durationMs: Long,
+    val resolvedAtMs: Long,
+) {
+    override fun toString(): String =
+        "PreparedMediaStream(episodeId=$episodeId, streamId=$streamId, playbackUrl=[REDACTED], protected=$isProtected, definition=$definition, codec=$codec, size=" +
+            width + "x" + height + ", durationMs=$durationMs)"
 }
