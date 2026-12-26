@@ -179,15 +179,64 @@ object CatalogPayloadParserV2 {
             throw IllegalStateException("Protected stream is not armed for Core V2 CENC proxy decryption.")
         }
         val durationSeconds = playback?.optLong("duration_seconds", 0L)?.coerceAtLeast(0L) ?: 0L
+        val variants = parsePlaybackVariants(playback?.optJSONArray("streams"), selected)
         return PlaybackSourceV2(
-            requestedEpisodeId,
-            upstreamUrl,
-            protectedFlag,
-            nonNullString(selected, "definition").ifBlank { nonNullString(selected, "quality") }.take(80),
-            nonNullString(selected, "codec").take(40),
-            selected.optInt("width", 0).coerceIn(0, 16384),
-            selected.optInt("height", 0).coerceIn(0, 16384),
-            durationSeconds * 1000L,
+            episodeId = requestedEpisodeId,
+            upstreamUrl = upstreamUrl,
+            isProtected = protectedFlag,
+            definition = nonNullString(selected, "definition").ifBlank { nonNullString(selected, "quality") }.take(80),
+            codec = nonNullString(selected, "codec").take(40),
+            width = selected.optInt("width", 0).coerceIn(0, 16384),
+            height = selected.optInt("height", 0).coerceIn(0, 16384),
+            durationMs = durationSeconds * 1000L,
+            variants = variants,
+        )
+    }
+
+    /**
+     * Keeps only safe selection metadata. Variants are selected by asking Core to
+     * resolve again with the requested quality/codec; Android never proxies a
+     * candidate URL directly, so CENC key registration always follows Core selection.
+     */
+    private fun parsePlaybackVariants(
+        streamArray: JSONArray?,
+        selected: JSONObject,
+    ): List<PlaybackVariantV2> {
+        val result = mutableListOf<PlaybackVariantV2>()
+        val seen = HashSet<String>()
+        fun append(item: JSONObject) {
+            val url = nonNullString(item, "url")
+            val uri = runCatching { URI(url) }.getOrNull()
+            if (uri == null || !uri.scheme.equals("https", true) || uri.host.isNullOrBlank() ||
+                uri.userInfo != null || uri.rawFragment != null
+            ) return
+            val hls = item.optBoolean("hls", false)
+            val dash = item.optBoolean("dash", false)
+            val path = uri.path.orEmpty().lowercase()
+            val protected = item.optBoolean("protected", false)
+            // The Core V2 CENC MP4 proxy does not decrypt HLS/DASH manifests.
+            if (protected && (hls || dash || path.endsWith(".m3u8") || path.endsWith(".mpd"))) return
+            val definition = nonNullString(item, "definition").take(80)
+            val quality = nonNullString(item, "quality").take(80)
+            val codec = nonNullString(item, "codec").take(40)
+            val width = item.optInt("width", 0).coerceIn(0, 16384)
+            val height = item.optInt("height", 0).coerceIn(0, 16384)
+            val bitrate = item.optLong("bitrate", 0L).coerceAtLeast(0L)
+            val identity = listOf(definition, quality, codec, width.toString(), height.toString(), protected.toString()).joinToString("|")
+            if (identity.isBlank() || !seen.add(identity)) return
+            result += PlaybackVariantV2(definition, quality, codec, width, height, bitrate, protected, hls, dash)
+        }
+        if (streamArray != null) {
+            for (index in 0 until minOf(streamArray.length(), 32)) {
+                streamArray.optJSONObject(index)?.let(::append)
+            }
+        }
+        // Ensure the currently selected item is present, even if the backend omits it from streams[].
+        append(selected)
+        return result.sortedWith(
+            compareByDescending<PlaybackVariantV2> { maxOf(it.width, it.height) }
+                .thenByDescending { it.bitrate }
+                .thenBy { it.codec }
         )
     }
 

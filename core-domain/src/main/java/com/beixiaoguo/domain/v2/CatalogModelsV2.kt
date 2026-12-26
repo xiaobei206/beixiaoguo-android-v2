@@ -40,7 +40,38 @@ data class SeriesSeasonV2(
     val status: Int = 0,
 )
 
-/** Transient selected media variant. The upstream URL is always redacted from toString(). */
+/** Non-secret metadata only. The Core-owned URL and any CENC material are never copied into this model. */
+data class PlaybackVariantV2(
+    val definition: String,
+    val quality: String,
+    val codec: String,
+    val width: Int,
+    val height: Int,
+    val bitrate: Long,
+    val isProtected: Boolean,
+    val isHls: Boolean,
+    val isDash: Boolean,
+) {
+    val label: String
+        get() {
+            val qualityLabel = definition.ifBlank { quality }.ifBlank {
+                val maximumDimension = maxOf(width, height)
+                if (maximumDimension > 0) "${maximumDimension}p" else "自动"
+            }
+            val codecLabel = when (codec.lowercase()) {
+                "h264", "avc", "avc1" -> "AVC"
+                "h265", "hevc", "hev1", "hvc1" -> "HEVC"
+                "av1" -> "AV1"
+                "vp9" -> "VP9"
+                else -> codec.uppercase().takeIf { it.isNotBlank() }
+            }
+            val resolution = if (width > 0 && height > 0) "${width}×${height}" else ""
+            val rate = if (bitrate > 0L) " %.1f Mbps".format(java.util.Locale.ROOT, bitrate / 1_000_000.0) else ""
+            return listOf(qualityLabel, codecLabel, resolution).filter { !it.isNullOrBlank() }.joinToString(" · ") + rate
+        }
+}
+
+/** Transient selected media variant. URL is memory-only and always redacted from toString(). */
 class PlaybackSourceV2 internal constructor(
     val episodeId: String,
     val upstreamUrl: String,
@@ -50,8 +81,9 @@ class PlaybackSourceV2 internal constructor(
     val width: Int,
     val height: Int,
     val durationMs: Long,
+    val variants: List<PlaybackVariantV2>,
 ) {
     override fun toString(): String =
         "PlaybackSourceV2(episodeId=$episodeId, upstreamUrl=[REDACTED], protected=$isProtected, definition=$definition, codec=$codec, size=" +
-            width + "x" + height + ", durationMs=$durationMs)"
+            width + "x" + height + ", durationMs=$durationMs, variants=${variants.size})"
 }

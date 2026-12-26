@@ -66,6 +66,31 @@ class CatalogPayloadParserV2Test {
     }
 
     @Test
+    fun parsesAvailableVariantsAsMetadataOnlyAndRedactsAllSourceUrls() {
+        val result = CatalogPayloadParserV2.parsePlaybackSource(
+            """{
+                "success":true,
+                "playback":{
+                    "duration_seconds":61,
+                    "streams":[
+                        {"url":"https://cdn.example.invalid/hevc.mp4","definition":"1080p","quality":"1080p","codec":"hevc","width":1080,"height":1920,"bitrate":4200000,"protected":true},
+                        {"url":"https://cdn.example.invalid/avc.mp4","definition":"1080p","quality":"1080p","codec":"h264","width":1080,"height":1920,"bitrate":3200000,"protected":true}
+                    ]
+                },
+                "selected_stream":{"url":"https://cdn.example.invalid/hevc.mp4","definition":"1080p","quality":"1080p","codec":"hevc","width":1080,"height":1920,"protected":true},
+                "protection":{"selected_stream_protected":true,"cenc_proxy_decryption_armed":true}
+            }""",
+            "episode-variants",
+        )
+        assertEquals(2, result.variants.size)
+        assertTrue(result.variants.any { it.codec == "h264" })
+        assertTrue(result.variants.any { it.codec == "hevc" })
+        assertTrue(result.variants.all { !it.toString().contains("cdn.example.invalid") })
+        assertTrue(result.variants.first().label.contains("1080p"))
+        assertFalse(result.toString().contains("cdn.example.invalid"))
+    }
+
+    @Test
     fun protectedStreamFailsClosedWhenCoreDidNotArmCencProxy() {
         val error = runCatching {
             CatalogPayloadParserV2.parsePlaybackSource(

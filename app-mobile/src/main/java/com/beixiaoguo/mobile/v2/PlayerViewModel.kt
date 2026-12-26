@@ -11,6 +11,7 @@ import com.beixiaoguo.player.v2.PlaybackStatus
 import com.beixiaoguo.player.v2.PlaybackUiState
 import com.beixiaoguo.player.v2.PlayerPoolSnapshot
 import com.beixiaoguo.player.v2.PreparedMediaStream
+import com.beixiaoguo.domain.v2.PlaybackVariantV2
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -27,6 +28,7 @@ class PlayerViewModel(
     val snapshot: StateFlow<PlayerPoolSnapshot> = pool.snapshot
     val supportsWarmup: Boolean get() = pool.enableDualCore
     private val episodeByStreamId = ConcurrentHashMap<String, String>()
+    private val preparedByStreamId = ConcurrentHashMap<String, PreparedMediaStream>()
 
     init {
         viewModelScope.launch {
@@ -48,14 +50,18 @@ class PlayerViewModel(
         }
     }
 
-    suspend fun prepareEpisode(episodeId: String): PreparedMediaStream {
+    suspend fun prepareEpisode(
+        episodeId: String,
+        optionsJson: String = Media3CodecCapabilitiesV2.playbackOptionsJson(),
+    ): PreparedMediaStream {
         // Resolution may be a background warmup and must never mutate foreground UI/position.
         val prepared = playback.prepareEpisode(
             episodeId = episodeId,
-            optionsJson = Media3CodecCapabilitiesV2.playbackOptionsJson(),
+            optionsJson = optionsJson,
             updateForegroundState = false,
         )
         episodeByStreamId[prepared.streamId] = episodeId
+        preparedByStreamId[prepared.streamId] = prepared
         return prepared
     }
 
@@ -64,6 +70,7 @@ class PlayerViewModel(
             playback.releaseMediaStream(streamId)
         } finally {
             episodeByStreamId.remove(streamId)
+            preparedByStreamId.remove(streamId)
         }
     }
 
@@ -88,6 +95,7 @@ class PlayerViewModel(
                 decoderName = media.codec,
                 videoWidth = media.width,
                 videoHeight = media.height,
+                availableVariants = media.variants.map { it.label },
                 isPlaying = true,
                 errorMessage = "",
             )
@@ -105,6 +113,8 @@ class PlayerViewModel(
                 it.copy(
                     status = PlaybackStatus.PLAYING,
                     episodeId = episodeByStreamId[streamId].orEmpty(),
+                    availableVariants = preparedByStreamId[streamId]?.variants?.map { it.label }.orEmpty(),
+                    variantTitle = preparedByStreamId[streamId]?.definition.orEmpty(),
                     isPlaying = true,
                     errorMessage = "",
                 )

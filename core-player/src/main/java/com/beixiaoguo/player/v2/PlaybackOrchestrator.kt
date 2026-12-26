@@ -2,6 +2,7 @@ package com.beixiaoguo.player.v2
 
 import com.beixiaoguo.domain.v2.CatalogPayloadParserV2
 import com.beixiaoguo.domain.v2.PlaybackSourceV2
+import com.beixiaoguo.domain.v2.PlaybackVariantV2
 import com.beixiaoguo.ffi.v2.CoreV2Gateway
 import com.beixiaoguo.ffi.v2.ProxyStreamRegistration
 import kotlinx.coroutines.CancellationException
@@ -53,6 +54,7 @@ class PlaybackOrchestrator(
                 height = source.height,
                 durationMs = source.durationMs,
                 resolvedAtMs = nowMs(),
+                variants = source.variants,
             )
             if (updateForegroundState) {
                 mutablePosition.value = PlaybackPosition(episodeId = episodeId, durationMs = source.durationMs)
@@ -63,6 +65,7 @@ class PlaybackOrchestrator(
                     decoderName = source.codec,
                     videoWidth = source.width,
                     videoHeight = source.height,
+                    availableVariants = source.variants.map { it.label },
                     errorMessage = "",
                 )
             }
@@ -127,8 +130,9 @@ class PreparedMediaStream internal constructor(
     val height: Int,
     val durationMs: Long,
     val resolvedAtMs: Long,
+    val variants: List<PlaybackVariantV2> = emptyList(),
 ) {
     override fun toString(): String =
         "PreparedMediaStream(episodeId=$episodeId, streamId=$streamId, playbackUrl=[REDACTED], protected=$isProtected, definition=$definition, codec=$codec, size=" +
-            width + "x" + height + ", durationMs=$durationMs)"
+            width + "x" + height + ", durationMs=$durationMs, variants=${variants.size})"
 }
