@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
       ANDROID_NDK_VERSION: 27.2.12479018
     steps:
       - name: Checkout Android V2
@@ -35,20 +37,26 @@ jobs:
         with:
           targets: aarch64-linux-android,x86_64-linux-android
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install pinned Android SDK/NDK components
+      - name: Verify Android SDK and install missing components
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager --install \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0" \
-            "ndk;${ANDROID_NDK_VERSION}" \
-            "cmake;3.22.1"
-          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+          if [ -d "$ANDROID_HOME/platforms/android-35" ] && \
+             [ -d "$ANDROID_HOME/build-tools/35.0.0" ] && \
+             [ -d "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" ] && \
+             [ -d "$ANDROID_HOME/cmake/3.22.1" ]; then
+            echo "Android API 35, build-tools 35.0.0, NDK $ANDROID_NDK_VERSION and CMake 3.22.1 are already installed."
+            exit 0
+          fi
+          SDKMANAGER="$(find "$ANDROID_HOME" -path '*/bin/sdkmanager' -type f -print -quit)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager was not found under $ANDROID_HOME" >&2
+            exit 1
+          fi
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses
+          set -o pipefail
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;$ANDROID_NDK_VERSION" "cmake;3.22.1"
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
