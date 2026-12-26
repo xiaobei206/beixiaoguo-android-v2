@@ -12,15 +12,24 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as BeixiaoguoMobileApp
-        val factory = object : ViewModelProvider.Factory {
+        val playerFactory = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                if (modelClass.isAssignableFrom(FeedViewModel::class.java)) {
-                    return FeedViewModel(app.catalog, app.playbackOrchestrator, app.playerPool) as T
+                if (modelClass.isAssignableFrom(PlayerViewModel::class.java)) {
+                    return PlayerViewModel(app.playbackOrchestrator, app.playerPool) as T
                 }
-                throw IllegalArgumentException("Unknown ViewModel class: " + modelClass.name)
+                throw IllegalArgumentException("Unknown player ViewModel: " + modelClass.name)
             }
         }
-        val viewModel = ViewModelProvider(this, factory)[FeedViewModel::class.java]
-        setContent { MaterialTheme { FeedScreen(viewModel) } }
+        val playerViewModel = ViewModelProvider(this, playerFactory)[PlayerViewModel::class.java]
+        val feedFactory = object : ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                if (modelClass.isAssignableFrom(FeedViewModel::class.java)) {
+                    return FeedViewModel(app.catalog, playerViewModel) as T
+                }
+                throw IllegalArgumentException("Unknown feed ViewModel: " + modelClass.name)
+            }
+        }
+        val feedViewModel = ViewModelProvider(this, feedFactory)[FeedViewModel::class.java]
+        setContent { MaterialTheme { FeedScreen(feedViewModel) } }
     }
 }

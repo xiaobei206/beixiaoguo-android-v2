@@ -25,7 +25,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** Low-frequency lifecycle snapshot. High-frequency position is kept in PlaybackPosition separately. */
 data class PlayerPoolSnapshot(
     val activeKey: String = "",
     val warmupKey: String = "",
@@ -50,7 +49,7 @@ object Media3CodecCapabilitiesV2 {
                         else -> null
                     }
                 }.distinct()
-        }.getOrDefault(listOf("h264"))
+        }.getOrDefault(emptyList()).ifEmpty { listOf("h264") }
         val preferred = listOf("h264", "hevc", "av1", "vp9").filter { it in codecs }
         val capabilities = org.json.JSONObject()
             .put("supported_codecs", org.json.JSONArray(codecs))
@@ -59,10 +58,7 @@ object Media3CodecCapabilitiesV2 {
     }
 }
 
-/**
- * Phone Active + Warmup ExoPlayer pool. TV uses enableDualCore=false to stay
- * within older device decoder limits. Media bytes/ranges are cached only in Core.
- */
+/** Phone Active + Warmup pool. TV creates it with enableDualCore=false. */
 class DualPlayerPool(
     context: Context,
     val enableDualCore: Boolean,
@@ -113,24 +109,16 @@ class DualPlayerPool(
             .build()
         val slot = Slot(id, player).apply { isActiveRole = active }
         player.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                publishSnapshot()
-            }
-
+            override fun onPlaybackStateChanged(playbackState: Int) = publishSnapshot()
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 slot.errorClass = error.javaClass.simpleName.take(80)
                 publishSnapshot()
             }
         })
         player.addAnalyticsListener(object : AnalyticsListener {
-            override fun onRenderedFirstFrame(
-                eventTime: AnalyticsListener.EventTime,
-                output: Any,
-                renderTimeMs: Long,
-            ) {
+            override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
                 slot.firstFrameRendered = true
                 if (!slot.isActiveRole) {
-                    // Decode the adjacent page silently, then hold its TextureView frame.
                     player.volume = 0f
                     player.playWhenReady = false
                     player.pause()
@@ -140,6 +128,11 @@ class DualPlayerPool(
         })
         return slot
     }
+
+    fun activeKey(): String = activeSlot.boundKey
+
+    fun isActiveBinding(key: String, streamId: String): Boolean =
+        activeSlot.boundKey == key && activeSlot.boundStreamId == streamId
 
     fun attachActiveTexture(key: String, view: TextureView) = attach(activeSlot, view)
 
@@ -168,7 +161,6 @@ class DualPlayerPool(
     fun startActive(key: String, media: PreparedMediaStream, speed: Float = 1f): Boolean {
         val slot = activeSlot
         if (slot.boundKey == key && slot.boundStreamId == media.streamId) {
-            slot.texture?.let { runCatching { slot.player.setVideoTextureView(it) } }
             slot.player.volume = 1f
             slot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.25f, 3f)))
             slot.player.playWhenReady = true
@@ -186,7 +178,6 @@ class DualPlayerPool(
         return true
     }
 
-    /** Render the neighbor's first frame in silence. False means TV/single-player mode. */
     fun prepareWarmup(key: String, media: PreparedMediaStream): Boolean {
         val slot = warmupSlot ?: return false
         if (slot.boundKey == key && slot.boundStreamId == media.streamId) return true
@@ -216,7 +207,6 @@ class DualPlayerPool(
         slot.texture?.let { runCatching { slot.player.setVideoTextureView(it) } }
     }
 
-    /** Promote the prepared player without releasing its decoder, media source or TextureView. */
     fun promoteWarmupIfMatches(expectedKey: String, speed: Float = 1f): Boolean {
         val warm = warmupSlot ?: return false
         if (warm.boundKey != expectedKey) return false
@@ -236,7 +226,6 @@ class DualPlayerPool(
         return true
     }
 
-    /** Clear only a non-active slot; the caller unregisters its matching Core stream. */
     fun discardIfBound(key: String) {
         val slot = warmupSlot ?: return
         if (slot.boundKey == key) {
@@ -250,6 +239,20 @@ class DualPlayerPool(
             slot.errorClass = ""
             publishSnapshot()
         }
+    }
+
+    fun stopActiveIfBound(key: String) {
+        val slot = activeSlot
+        if (slot.boundKey != key) return
+        slot.player.playWhenReady = false
+        slot.player.pause()
+        slot.player.stop()
+        slot.player.clearMediaItems()
+        slot.boundKey = ""
+        slot.boundStreamId = ""
+        slot.firstFrameRendered = false
+        slot.errorClass = ""
+        publishSnapshot()
     }
 
     fun pauseOrResume() {
