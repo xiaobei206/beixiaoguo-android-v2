@@ -1,0 +1,13 @@
+# Gradle / Android
+.gradle/
+**/build/
+local.properties
+*.iml
+.idea/
+.externalNativeBuild/
+.cxx/
+
+# Generated Core V2 AAR and provenance
+core-ffi/libs/*.aar
+core-ffi/libs/*.aar.sha256
+.build/
