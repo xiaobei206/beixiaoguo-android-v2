@@ -67,6 +67,49 @@ object CatalogPayloadParserV2 {
         return CatalogPageV2(chosen.second, cursor.takeIf { hasMore && it.isNotBlank() }.orEmpty(), hasMore && cursor.isNotBlank())
     }
 
+    /** Parses the normalized array returned by Core V2's real SeriesSeasons ABI operation. */
+    fun parseSeriesSeasons(raw: String): List<SeriesSeasonV2> {
+        val rootArray = parseArray(raw)
+        val rootObject = parseObject(raw)
+        val arrays = buildList {
+            rootArray?.let(::add)
+            if (rootObject != null) {
+                val containers = collectContainers(rootObject)
+                for (container in containers) {
+                    for (key in listOf("data", "seasons", "series", "items", "list", "video_data", "videoData")) {
+                        container.optJSONArray(key)?.let(::add)
+                    }
+                }
+            }
+        }
+        val rows = arrays.maxByOrNull { it.length() } ?: return emptyList()
+        val result = buildList {
+            for (index in 0 until rows.length()) {
+                val item = rows.optJSONObject(index) ?: continue
+                val nestedRows = listOf(item) + listOfNotNull(
+                    item.optJSONObject("series"),
+                    item.optJSONObject("season"),
+                    item.optJSONObject("video_data"),
+                )
+                val id = firstText(nestedRows, "series_id", "series_id_str", "seriesID", "id", "video_id", "videoId")
+                val title = firstText(nestedRows, "title", "series_title", "seriesTitle", "name")
+                if (id.isBlank() || title.isBlank()) continue
+                add(
+                    SeriesSeasonV2(
+                        seriesId = id,
+                        title = title,
+                        index = firstInt(nestedRows, "index", "season_index", "seasonIndex", "series_index").takeIf { it > 0 }
+                            ?: index + 1,
+                        coverUrl = firstText(nestedRows, "cover_url", "cover", "series_cover", "image_url"),
+                        episodeCount = firstInt(nestedRows, "episode_count", "episode_cnt", "episodeCount"),
+                        status = firstInt(nestedRows, "status", "series_status"),
+                    )
+                )
+            }
+        }.distinctBy { it.seriesId }.sortedBy { it.index }
+        return result
+    }
+
     fun parseSeriesDetail(raw: String, fallback: WorkCardV2? = null): WorkDetailV2 {
         val root = parseObject(raw) ?: throw IllegalStateException("Core V2 detail response is not JSON.")
         throwIfFailure(root, "detail")

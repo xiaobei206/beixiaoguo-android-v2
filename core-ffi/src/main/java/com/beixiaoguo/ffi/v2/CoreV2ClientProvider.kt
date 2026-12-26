@@ -12,6 +12,9 @@ import org.json.JSONObject
 class CoreV2ClientProvider(context: Context) : AutoCloseable {
     private val appContext = context.applicationContext
     private var client: BeixiaoguoClient? = null
+    private val profilePreferences by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        appContext.getSharedPreferences(PROFILE_PREFERENCES, Context.MODE_PRIVATE)
+    }
 
     @Synchronized
     fun getClient(): BeixiaoguoClient {
@@ -19,11 +22,39 @@ class CoreV2ClientProvider(context: Context) : AutoCloseable {
         check(BeixiaoguoClient.ABI_VERSION == EXPECTED_ABI_VERSION) {
             "Unexpected Rust Core ABI version."
         }
-        return BeixiaoguoClient.newClient(
+        val profileJson = profilePreferences.getString(PROFILE_JSON_KEY, "").orEmpty()
+        val created = BeixiaoguoClient.newClient(
             buildDeviceJson(),
-            "",
+            profileJson,
             DEFAULT_CLIENT_CONFIG_JSON,
-        ).also { client = it }
+        )
+        try {
+            // Core owns activation and all network work; Kotlin only persists its opaque profile JSON.
+            created.ensureActiveDevice()
+            persistProfile(created.profileJSON())
+            client = created
+            created
+        } catch (error: Exception) {
+            runCatching { created.close() }
+            throw error
+        }
+    }
+
+    /** Replace the anonymous device profile using the Core's real ABI v2 operation. */
+    @Synchronized
+    fun replaceAnonymousDeviceProfile(): String {
+        val active = getClient()
+        val result = active.replaceDeviceProfile()
+        persistProfile(active.profileJSON())
+        return result
+    }
+
+    private fun persistProfile(raw: String) {
+        if (raw.isBlank()) return
+        // Keep the Core-owned profile opaque; reject malformed responses and never log the content.
+        if (runCatching { JSONObject(raw) }.isSuccess) {
+            profilePreferences.edit().putString(PROFILE_JSON_KEY, raw).apply()
+        }
     }
 
     @Synchronized
@@ -50,6 +81,8 @@ class CoreV2ClientProvider(context: Context) : AutoCloseable {
 
     companion object {
         const val EXPECTED_ABI_VERSION: Long = 2L
+        private const val PROFILE_PREFERENCES = "beixiaoguo-core-v2-private-profile"
+        private const val PROFILE_JSON_KEY = "profile_json"
 
         // These are real fields accepted by the pinned Core V2 ClientConfig.
         // Foreground playback + 2-3 prewarms do not need the native maximum of 64.

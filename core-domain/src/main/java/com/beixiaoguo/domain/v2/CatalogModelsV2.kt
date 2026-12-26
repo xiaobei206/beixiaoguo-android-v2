@@ -31,6 +31,15 @@ data class CatalogPageV2(
     val hasMore: Boolean = false,
 )
 
+data class SeriesSeasonV2(
+    val seriesId: String,
+    val title: String,
+    val index: Int,
+    val coverUrl: String = "",
+    val episodeCount: Int = 0,
+    val status: Int = 0,
+)
+
 /** Transient selected media variant. The upstream URL is always redacted from toString(). */
 class PlaybackSourceV2 internal constructor(
     val episodeId: String,

@@ -50,6 +50,11 @@ class CoreCatalogV2(
         return gateway.getSeriesDetail(seriesId)
     }
 
+    suspend fun getSeriesSeasons(seriesId: String): List<SeriesSeasonV2> {
+        require(seriesId.isNotBlank()) { "seriesId must not be blank." }
+        return CatalogPayloadParserV2.parseSeriesSeasons(gateway.seriesSeasons(seriesId))
+    }
+
     suspend fun getSeriesDetailModel(card: WorkCardV2, forceRefresh: Boolean = false): WorkDetailV2 {
         require(card.id.isNotBlank()) { "seriesId must not be blank." }
         val key = card.hardKey

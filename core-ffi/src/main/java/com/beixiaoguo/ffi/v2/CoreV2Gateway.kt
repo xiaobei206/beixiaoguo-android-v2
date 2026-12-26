@@ -28,6 +28,12 @@ class CoreV2Gateway(
         return runOnIo { clients.getClient().getSeriesDetail(seriesId) }
     }
 
+    /** Season lookup exists in the real ABI v2 binding as SeriesSeasons(seriesID). */
+    suspend fun seriesSeasons(seriesId: String): String {
+        require(seriesId.isNotBlank()) { "seriesId must not be blank." }
+        return runOnIo { clients.getClient().seriesSeasons(seriesId) }
+    }
+
     suspend fun resolvePlayback(episodeId: String, optionsJson: String = "{}"): String {
         require(episodeId.isNotBlank()) { "episodeId must not be blank." }
         return runOnIo { clients.getClient().resolvePlayback(episodeId, optionsJson) }
