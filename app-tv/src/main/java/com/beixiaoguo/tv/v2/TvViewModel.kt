@@ -102,6 +102,7 @@ class TvViewModel(
     }
 
     fun refresh() {
+        queryCursor = ""
         viewModelScope.launch {
             mutableState.value = mutableState.value.copy(loading = true, error = "")
             try {
@@ -145,7 +146,7 @@ class TvViewModel(
     fun loadMore() {
         val snapshot = mutableState.value
         val cursor = queryCursor
-        if (snapshot.loading || cursor.isBlank()) return
+        if (snapshot.loading || !snapshot.hasMore || cursor.isBlank()) return
         viewModelScope.launch {
             mutableState.value = mutableState.value.copy(loading = true)
             try {
@@ -174,10 +175,11 @@ class TvViewModel(
             selectedCard = if (append) old.selectedCard else null,
             detail = if (append) old.detail else null,
             selectedEpisodeIndex = if (append) old.selectedEpisodeIndex else -1,
+            hasMore = page.hasMore && queryCursor.isNotBlank(),
         )
     }
 
-    fun selectWork(card: WorkCardV2) {
+    fun selectWork(card: WorkCardV2, autoplay: Boolean = false) {
         detailJob?.cancel()
         mutableState.value = mutableState.value.copy(selectedCard = card, detail = null, selectedEpisodeIndex = -1, error = "")
         detailJob = viewModelScope.launch {
@@ -185,6 +187,10 @@ class TvViewModel(
                 val detail = catalog.getSeriesDetailModel(card)
                 if (mutableState.value.selectedCard?.hardKey == card.hardKey) {
                     mutableState.value = mutableState.value.copy(detail = detail, error = "")
+                    if (autoplay) {
+                        val firstPlayable = detail.episodes.indexOfFirst { it.playable }
+                        if (firstPlayable >= 0) playEpisode(firstPlayable)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

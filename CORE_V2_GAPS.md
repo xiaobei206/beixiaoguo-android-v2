@@ -13,5 +13,6 @@ Checked against Core V2 commit `8185e58c82f3ac9c073715667b7a333e1c97943e` on 202
 ## Missing finer-grained interfaces
 1. **Per-request cancellation token/handle for arbitrary catalog/API operations:** the binding exposes `cancel()` and `cancelPlayback()`, but no opaque operation handle for canceling one catalog request while preserving other requests. `cancelPlayback()` must not be represented as per-request cancellation. `unregisterMediaProxyStream(streamID)` cancels the corresponding media stream and is the supported stream-level lifecycle API.
 2. **Dynamic metadata Range-cache capacity control:** the 4 MiB limit is fixed in the native implementation and not configurable through `BeixiaoguoClient`.
+3. **Cross-season next-series resolution:** no `resolveNextSeason` method exists in the inspected ABI v2 Kotlin binding. TV auto-play can advance within the currently loaded season; cross-season continuation must use a separately verified Core operation or a new ABI addition, not a fabricated JNI call.
 
 Do not compensate for these gaps with a global mutex, `Thread.sleep`, or by killing unrelated catalog work. Add a Core ABI change only as a separate, tested Core V2 task.

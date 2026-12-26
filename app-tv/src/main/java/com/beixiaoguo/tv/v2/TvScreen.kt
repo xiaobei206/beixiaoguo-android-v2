@@ -125,11 +125,11 @@ fun TvScreen(viewModel: TvViewModel) {
                             card = card,
                             selected = card.hardKey == state.selectedCard?.hardKey,
                             onClick = { viewModel.selectWork(card) },
-                            onPlay = { viewModel.selectWork(card); viewModel.playFirstEpisode() },
+                            onPlay = { viewModel.selectWork(card, autoplay = true) },
                         )
                     }
                     item {
-                        Button(onClick = viewModel::loadMore, enabled = !state.loading) { Text("加载更多") }
+                        Button(onClick = viewModel::loadMore, enabled = !state.loading && state.hasMore) { Text("加载更多") }
                     }
                 }
                 Spacer(Modifier.height(8.dp))
