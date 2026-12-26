@@ -132,6 +132,13 @@ class PreparedMediaStream internal constructor(
     val resolvedAtMs: Long,
     val variants: List<PlaybackVariantV2> = emptyList(),
 ) {
+    val variantLabel: String
+        get() = variants.firstOrNull {
+            it.definition == definition && it.codec == codec &&
+                (it.width == 0 || width == 0 || it.width == width) &&
+                (it.height == 0 || height == 0 || it.height == height)
+        }?.label ?: definition.ifBlank { "自动" }
+
     override fun toString(): String =
         "PreparedMediaStream(episodeId=$episodeId, streamId=$streamId, playbackUrl=[REDACTED], protected=$isProtected, definition=$definition, codec=$codec, size=" +
             width + "x" + height + ", durationMs=$durationMs, variants=${variants.size})"

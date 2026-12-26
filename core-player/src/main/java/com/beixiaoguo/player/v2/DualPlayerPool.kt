@@ -38,14 +38,20 @@ data class PlayerPoolSnapshot(
     val warmupVideoWidth: Int = 0,
     val warmupVideoHeight: Int = 0,
     val errorClass: String = "",
+    val activeErrorCode: Int = 0,
 )
 
 object Media3CodecCapabilitiesV2 {
     @Volatile private var cachedOptionsJson: String? = null
 
-    fun playbackOptionsJson(): String {
-        cachedOptionsJson?.let { return it }
-        val codecs = runCatching {
+    fun playbackOptionsJson(
+        quality: String = "1080p",
+        preferredCodecs: List<String>? = null,
+    ): String {
+        if (preferredCodecs.isNullOrEmpty() && quality == "1080p") {
+            cachedOptionsJson?.let { return it }
+        }
+        val detectedCodecs = runCatching {
             MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
                 .filterNot { it.isEncoder }
                 .flatMap { it.supportedTypes.asList() }
@@ -59,12 +65,30 @@ object Media3CodecCapabilitiesV2 {
                     }
                 }.distinct()
         }.getOrDefault(emptyList()).ifEmpty { listOf("h264") }
-        val preferred = listOf("h264", "hevc", "av1", "vp9").filter { it in codecs }
-        val capabilities = org.json.JSONObject()
-            .put("supported_codecs", org.json.JSONArray(codecs))
-            .put("preferred_codecs", org.json.JSONArray(preferred))
-        return org.json.JSONObject().put("quality", "1080p").put("capabilities", capabilities).toString()
-            .also { cachedOptionsJson = it }
+
+        val requested = preferredCodecs.orEmpty().mapNotNull { value ->
+            when (value.trim().lowercase()) {
+                "h264", "avc", "avc1" -> "h264"
+                "hevc", "h265", "hev1", "hvc1" -> "hevc"
+                "av1" -> "av1"
+                "vp9" -> "vp9"
+                else -> null
+            }
+        }.distinct().take(4)
+        val supported = if (requested.isNotEmpty()) requested else detectedCodecs
+        val preferred = if (requested.isNotEmpty()) requested
+            else listOf("h264", "hevc", "av1", "vp9").filter { it in detectedCodecs }
+        val result = org.json.JSONObject()
+            .put("quality", quality.trim().take(80).ifBlank { "1080p" })
+            .put(
+                "capabilities",
+                org.json.JSONObject()
+                    .put("supported_codecs", org.json.JSONArray(supported))
+                    .put("preferred_codecs", org.json.JSONArray(preferred)),
+            )
+            .toString()
+        if (preferredCodecs.isNullOrEmpty() && quality == "1080p") cachedOptionsJson = result
+        return result
     }
 }
 
@@ -97,6 +121,8 @@ class DualPlayerPool(
         var isActiveRole: Boolean = false
             internal set
         var errorClass: String = ""
+            internal set
+        var errorCode: Int = 0
             internal set
         var videoWidth: Int = 0
             internal set
@@ -136,6 +162,7 @@ class DualPlayerPool(
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 slot.errorClass = error.javaClass.simpleName.take(80)
+                slot.errorCode = error.errorCode
                 publishSnapshot()
             }
         })
@@ -256,6 +283,7 @@ class DualPlayerPool(
         slot.boundStreamId = media.streamId
         slot.firstFrameRendered = false
         slot.errorClass = ""
+        slot.errorCode = 0
         slot.videoWidth = media.width
         slot.videoHeight = media.height
         slot.preparedAtElapsedMs = SystemClock.elapsedRealtime()
@@ -319,6 +347,7 @@ class DualPlayerPool(
             slot.boundStreamId = ""
             slot.firstFrameRendered = false
             slot.errorClass = ""
+            slot.errorCode = 0
             slot.videoWidth = 0
             slot.videoHeight = 0
             publishSnapshot()
@@ -336,6 +365,7 @@ class DualPlayerPool(
         slot.boundStreamId = ""
         slot.firstFrameRendered = false
         slot.errorClass = ""
+        slot.errorCode = 0
         slot.videoWidth = 0
         slot.videoHeight = 0
         publishSnapshot()
@@ -376,6 +406,7 @@ class DualPlayerPool(
             warmupVideoWidth = warmupSlot?.videoWidth ?: 0,
             warmupVideoHeight = warmupSlot?.videoHeight ?: 0,
             errorClass = activeSlot.errorClass.ifBlank { warmupSlot?.errorClass.orEmpty() },
+            activeErrorCode = activeSlot.errorCode,
         )
     }
 

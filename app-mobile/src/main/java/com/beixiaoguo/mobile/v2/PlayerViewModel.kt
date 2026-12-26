@@ -15,6 +15,8 @@ import com.beixiaoguo.domain.v2.PlaybackVariantV2
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.StateFlow
 
@@ -29,8 +31,13 @@ class PlayerViewModel(
     val supportsWarmup: Boolean get() = pool.enableDualCore
     private val episodeByStreamId = ConcurrentHashMap<String, String>()
     private val preparedByStreamId = ConcurrentHashMap<String, PreparedMediaStream>()
+    private var fallbackAttemptedKey: String? = null
+    private var fallbackInProgressKey: String? = null
 
     init {
+        viewModelScope.launch {
+            pool.snapshot.collect { snapshot -> maybeStartAvcFallback(snapshot) }
+        }
         viewModelScope.launch {
             while (isActive) {
                 delay(250L)
@@ -85,13 +92,21 @@ class PlayerViewModel(
         playback.updateUiState { it.copy(status = PlaybackStatus.PAUSED, isPlaying = false) }
     }
 
-    fun startActive(key: String, media: PreparedMediaStream, resumePositionMs: Long = 0L) {
+    fun startActive(
+        key: String,
+        media: PreparedMediaStream,
+        resumePositionMs: Long = 0L,
+        resetFallbackBudget: Boolean = true,
+    ) {
+        if (resetFallbackBudget && !pool.isActiveBinding(key, media.streamId) &&
+            !media.codec.isAvcCodec() && fallbackInProgressKey != key
+        ) fallbackAttemptedKey = null
         pool.startActive(key, media, startPositionMs = resumePositionMs)
         playback.updateUiState {
             it.copy(
                 status = PlaybackStatus.PLAYING,
                 episodeId = media.episodeId,
-                variantTitle = media.definition,
+                variantTitle = media.variantLabel,
                 decoderName = media.codec,
                 videoWidth = media.width,
                 videoHeight = media.height,
@@ -114,7 +129,10 @@ class PlayerViewModel(
                     status = PlaybackStatus.PLAYING,
                     episodeId = episodeByStreamId[streamId].orEmpty(),
                     availableVariants = preparedByStreamId[streamId]?.variants?.map { it.label }.orEmpty(),
-                    variantTitle = preparedByStreamId[streamId]?.definition.orEmpty(),
+                    variantTitle = preparedByStreamId[streamId]?.variantLabel.orEmpty(),
+                    decoderName = preparedByStreamId[streamId]?.codec.orEmpty(),
+                    videoWidth = preparedByStreamId[streamId]?.width ?: 0,
+                    videoHeight = preparedByStreamId[streamId]?.height ?: 0,
                     isPlaying = true,
                     errorMessage = "",
                 )
@@ -125,6 +143,87 @@ class PlayerViewModel(
 
     fun discardIfBound(key: String) = pool.discardIfBound(key)
     fun stopActiveIfBound(key: String) = pool.stopActiveIfBound(key)
+
+    /** Re-resolve through Core with a requested quality/codec; never proxy a candidate URL directly. */
+    fun switchVariant(label: String) {
+        val slot = pool.activeSlot
+        val key = slot.boundKey
+        val oldStreamId = slot.boundStreamId
+        val current = preparedByStreamId[oldStreamId] ?: return
+        val target = current.variants.firstOrNull { it.label == label } ?: return
+        if (target.label == current.variantLabel) return
+
+        viewModelScope.launch {
+            val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
+            val quality = target.definition.ifBlank { target.quality }.ifBlank { "1080p" }
+            val codecs = target.codec.takeIf { it.isNotBlank() }?.let(::listOf)
+            val replacement = try {
+                prepareEpisode(current.episodeId, Media3CodecCapabilitiesV2.playbackOptionsJson(quality, codecs))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                playback.updateUiState { it.copy(errorMessage = "清晰度切换失败（" + error.javaClass.simpleName + "）") }
+                return@launch
+            }
+            if (!pool.isActiveBinding(key, oldStreamId)) {
+                runCatching { releaseMediaStream(replacement.streamId) }
+                return@launch
+            }
+            fallbackAttemptedKey = null
+            pool.stopActiveIfBound(key)
+            startActive(key, replacement, resumePosition)
+            if (oldStreamId != replacement.streamId) runCatching { releaseMediaStream(oldStreamId) }
+        }
+    }
+
+    private fun maybeStartAvcFallback(snapshot: PlayerPoolSnapshot) {
+        val code = snapshot.activeErrorCode
+        val key = snapshot.activeKey
+        if (code !in 4000..4999 || key.isBlank() ||
+            fallbackAttemptedKey == key || fallbackInProgressKey == key
+        ) return
+        val slot = pool.activeSlot
+        if (slot.boundKey != key) return
+        val oldStreamId = slot.boundStreamId
+        val episodeId = episodeByStreamId[oldStreamId] ?: return
+        val previous = preparedByStreamId[oldStreamId] ?: return
+        if (previous.codec.isAvcCodec()) {
+            fallbackAttemptedKey = key
+            return
+        }
+        fallbackAttemptedKey = key
+        fallbackInProgressKey = key
+        viewModelScope.launch {
+            val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
+            try {
+                val quality = previous.definition.ifBlank { "1080p" }
+                val fallback = prepareEpisode(
+                    episodeId,
+                    Media3CodecCapabilitiesV2.playbackOptionsJson(quality, listOf("h264")),
+                )
+                if (!fallback.codec.isAvcCodec()) {
+                    if (fallback.streamId != oldStreamId) runCatching { releaseMediaStream(fallback.streamId) }
+                    playback.updateUiState { it.copy(errorMessage = "Core 未提供可用的 AVC 降级变体。") }
+                    return@launch
+                }
+                if (!pool.isActiveBinding(key, oldStreamId)) {
+                    if (fallback.streamId != oldStreamId) runCatching { releaseMediaStream(fallback.streamId) }
+                    return@launch
+                }
+                pool.stopActiveIfBound(key)
+                startActive(key, fallback, resumePosition, resetFallbackBudget = false)
+                if (oldStreamId != fallback.streamId) runCatching { releaseMediaStream(oldStreamId) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                playback.updateUiState { it.copy(errorMessage = "AVC 自动降级失败（" + error.javaClass.simpleName + "）") }
+            } finally {
+                fallbackInProgressKey = null
+            }
+        }
+    }
+
+    private fun String.isAvcCodec(): Boolean = lowercase() in setOf("h264", "avc", "avc1")
 
     fun togglePlayback() {
         val wasPlaying = pool.activeSlot.player.isPlaying
