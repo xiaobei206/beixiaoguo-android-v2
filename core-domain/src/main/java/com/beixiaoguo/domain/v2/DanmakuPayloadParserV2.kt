@@ -4,6 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Collections
 import java.util.IdentityHashMap
+import kotlin.math.roundToLong
 
 /** Converts Core danmaku JSON to a small, bounded UI model without retaining the raw payload. */
 data class DanmakuMessageV2(
@@ -47,9 +48,9 @@ object DanmakuPayloadParserV2 {
                 .map { key -> item.opt(key) }
                 .firstOrNull { it is String && it.isNotBlank() }
                 ?.toString()?.trim()?.take(240) ?: return@mapIndexedNotNull null
-            val timeMs = firstNumber(item, timeMsKeys)?.coerceAtLeast(0L)
-                ?: firstNumber(item, timeSecondsKeys)?.let { seconds ->
-                    if (seconds > 10_000_000L) seconds else seconds * 1000L
+            val timeMs = firstDouble(item, timeMsKeys)?.roundToLong()?.coerceAtLeast(0L)
+                ?: firstDouble(item, timeSecondsKeys)?.let { seconds ->
+                    if (seconds > 10_000_000.0) seconds.roundToLong() else (seconds * 1000.0).roundToLong()
                 }?.coerceAtLeast(0L)
                 ?: return@mapIndexedNotNull null
             val color = firstNumber(item, listOf("color_argb", "colorArgb", "color", "color_value"))
@@ -59,6 +60,16 @@ object DanmakuPayloadParserV2 {
                 ?: "d" + index + "-" + timeMs
             DanmakuMessageV2(id.take(96), text, timeMs, color)
         }.distinctBy { it.id }.sortedBy { it.timeMs }.take(cap)
+    }
+
+    private fun firstDouble(item: JSONObject, keys: List<String>): Double? {
+        for (key in keys) {
+            when (val value = item.opt(key)) {
+                is Number -> value.toDouble().takeIf { it.isFinite() }?.let { return it }
+                is String -> value.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { return it }
+            }
+        }
+        return null
     }
 
     private fun firstNumber(item: JSONObject, keys: List<String>): Long? {

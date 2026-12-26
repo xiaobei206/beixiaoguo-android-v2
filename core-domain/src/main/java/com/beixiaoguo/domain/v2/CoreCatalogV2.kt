@@ -5,18 +5,26 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import java.util.LinkedHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Catalog/detail facade; cached models contain no response blobs or playback URLs. */
 class CoreCatalogV2(
     private val gateway: CoreV2Gateway,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val detailTtlMs: Long = DEFAULT_DETAIL_TTL_MS,
+    private val maxCachedDetails: Int = DEFAULT_MAX_CACHED_DETAILS,
 ) {
     private data class CachedDetail(val detail: WorkDetailV2, val cachedAtMs: Long)
-    private val details = ConcurrentHashMap<String, CachedDetail>()
-    private val detailLocks = ConcurrentHashMap<String, Mutex>()
+    private data class LockEntry(val mutex: Mutex = Mutex(), val users: AtomicInteger = AtomicInteger(0))
+    private val cacheLock = Any()
+    private val details = LinkedHashMap<String, CachedDetail>(32, 0.75f, true)
+    private val detailLocks = ConcurrentHashMap<String, LockEntry>()
 
-    init { require(detailTtlMs > 0L) { "detailTtlMs must be positive." } }
+    init {
+        require(detailTtlMs > 0L) { "detailTtlMs must be positive." }
+        require(maxCachedDetails > 0) { "maxCachedDetails must be positive." }
+    }
 
     suspend fun discoverPage(channel: String = "推荐", cursor: String = ""): CatalogPageV2 {
         require(channel.isNotBlank()) { "channel must not be blank." }
@@ -45,27 +53,49 @@ class CoreCatalogV2(
     suspend fun getSeriesDetailModel(card: WorkCardV2, forceRefresh: Boolean = false): WorkDetailV2 {
         require(card.id.isNotBlank()) { "seriesId must not be blank." }
         val key = card.hardKey
-        val lock = detailLocks.getOrPut(key) { Mutex() }
-        return lock.withLock {
-            val now = nowMs()
-            if (!forceRefresh) {
-                details[key]?.let { cached ->
-                    if (now >= cached.cachedAtMs && now - cached.cachedAtMs < detailTtlMs) return@withLock cached.detail
+        val entry = detailLocks.compute(key) { _, existing ->
+            (existing ?: LockEntry()).also { it.users.incrementAndGet() }
+        } ?: error("Could not acquire detail cache lock.")
+        try {
+            entry.mutex.withLock {
+                val now = nowMs()
+                if (!forceRefresh) {
+                    val cached = synchronized(cacheLock) { details[key] }
+                    if (cached != null && now >= cached.cachedAtMs && now - cached.cachedAtMs < detailTtlMs) {
+                        return@withLock cached.detail
+                    }
                 }
+                CatalogPayloadParserV2.parseSeriesDetail(gateway.getSeriesDetail(card.id), fallback = card)
+                    .also { parsed ->
+                        synchronized(cacheLock) {
+                            details[key] = CachedDetail(parsed, nowMs())
+                            while (details.size > maxCachedDetails) {
+                                val iterator = details.entries.iterator()
+                                if (iterator.hasNext()) {
+                                    iterator.next()
+                                    iterator.remove()
+                                } else break
+                            }
+                        }
+                    }
             }
-            CatalogPayloadParserV2.parseSeriesDetail(gateway.getSeriesDetail(card.id), fallback = card)
-                .also { details[key] = CachedDetail(it, nowMs()) }
+        } finally {
+            detailLocks.computeIfPresent(key) { _, current ->
+                if (current === entry && current.users.decrementAndGet() == 0) null else current
+            }
         }
     }
 
     fun invalidateSeriesDetail(seriesId: String) {
-        details.keys.removeIf { it.endsWith(":$seriesId") }
+        synchronized(cacheLock) { details.keys.removeIf { it.endsWith(":$seriesId") } }
     }
 
     fun clearMemoryCaches() {
-        details.clear()
-        detailLocks.clear()
+        synchronized(cacheLock) { details.clear() }
     }
 
-    companion object { const val DEFAULT_DETAIL_TTL_MS: Long = 15L * 60L * 1000L }
+    companion object {
+        const val DEFAULT_DETAIL_TTL_MS: Long = 15L * 60L * 1000L
+        const val DEFAULT_MAX_CACHED_DETAILS: Int = 128
+    }
 }

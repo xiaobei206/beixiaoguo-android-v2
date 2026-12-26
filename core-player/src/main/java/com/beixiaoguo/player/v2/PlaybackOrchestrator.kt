@@ -25,11 +25,17 @@ class PlaybackOrchestrator(
     override val uiState = mutableUiState.asStateFlow()
     override val position = mutablePosition.asStateFlow()
 
-    suspend fun prepareEpisode(episodeId: String, optionsJson: String = "{}"): PreparedMediaStream {
+    suspend fun prepareEpisode(
+        episodeId: String,
+        optionsJson: String = "{}",
+        updateForegroundState: Boolean = true,
+    ): PreparedMediaStream {
         require(episodeId.isNotBlank()) { "episodeId must not be blank." }
-        mutableUiState.value = mutableUiState.value.copy(
-            status = PlaybackStatus.RESOLVING, episodeId = episodeId, errorMessage = "",
-        )
+        if (updateForegroundState) {
+            mutableUiState.value = mutableUiState.value.copy(
+                status = PlaybackStatus.RESOLVING, episodeId = episodeId, errorMessage = "",
+            )
+        }
         var registration: ProxyStreamRegistration? = null
         return try {
             val raw = gateway.resolvePlayback(episodeId, optionsJson)
@@ -48,28 +54,34 @@ class PlaybackOrchestrator(
                 durationMs = source.durationMs,
                 resolvedAtMs = nowMs(),
             )
-            mutablePosition.value = PlaybackPosition(episodeId = episodeId, durationMs = source.durationMs)
-            mutableUiState.value = mutableUiState.value.copy(
-                status = PlaybackStatus.READY,
-                episodeId = episodeId,
-                variantTitle = source.definition,
-                decoderName = source.codec,
-                videoWidth = source.width,
-                videoHeight = source.height,
-                errorMessage = "",
-            )
+            if (updateForegroundState) {
+                mutablePosition.value = PlaybackPosition(episodeId = episodeId, durationMs = source.durationMs)
+                mutableUiState.value = mutableUiState.value.copy(
+                    status = PlaybackStatus.READY,
+                    episodeId = episodeId,
+                    variantTitle = source.definition,
+                    decoderName = source.codec,
+                    videoWidth = source.width,
+                    videoHeight = source.height,
+                    errorMessage = "",
+                )
+            }
             prepared
         } catch (cancelled: CancellationException) {
             cleanupRegistration(registration)
-            mutableUiState.value = mutableUiState.value.copy(status = PlaybackStatus.IDLE, episodeId = episodeId)
+            if (updateForegroundState) {
+                mutableUiState.value = mutableUiState.value.copy(status = PlaybackStatus.IDLE, episodeId = episodeId)
+            }
             throw cancelled
         } catch (error: Exception) {
             cleanupRegistration(registration)
-            mutableUiState.value = mutableUiState.value.copy(
-                status = PlaybackStatus.FAILED,
-                episodeId = episodeId,
-                errorMessage = error.message.orEmpty().take(120).ifBlank { error.javaClass.simpleName },
-            )
+            if (updateForegroundState) {
+                mutableUiState.value = mutableUiState.value.copy(
+                    status = PlaybackStatus.FAILED,
+                    episodeId = episodeId,
+                    errorMessage = error.message.orEmpty().take(120).ifBlank { error.javaClass.simpleName },
+                )
+            }
             throw error
         }
     }

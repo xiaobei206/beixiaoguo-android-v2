@@ -12,11 +12,13 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
@@ -31,11 +33,18 @@ data class PlayerPoolSnapshot(
     val activeFirstFrameRendered: Boolean = false,
     val warmupFirstFrameRendered: Boolean = false,
     val activeState: Int = Player.STATE_IDLE,
+    val activeVideoWidth: Int = 0,
+    val activeVideoHeight: Int = 0,
+    val warmupVideoWidth: Int = 0,
+    val warmupVideoHeight: Int = 0,
     val errorClass: String = "",
 )
 
 object Media3CodecCapabilitiesV2 {
+    @Volatile private var cachedOptionsJson: String? = null
+
     fun playbackOptionsJson(): String {
+        cachedOptionsJson?.let { return it }
         val codecs = runCatching {
             MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
                 .filterNot { it.isEncoder }
@@ -54,11 +63,12 @@ object Media3CodecCapabilitiesV2 {
         val capabilities = org.json.JSONObject()
             .put("supported_codecs", org.json.JSONArray(codecs))
             .put("preferred_codecs", org.json.JSONArray(preferred))
-        return org.json.JSONObject().put("quality", "").put("capabilities", capabilities).toString()
+        return org.json.JSONObject().put("quality", "1080p").put("capabilities", capabilities).toString()
+            .also { cachedOptionsJson = it }
     }
 }
 
-/** Phone Active + Warmup pool. TV creates it with enableDualCore=false. */
+/** Phone Active + Warmup pool; TV uses a single ExoPlayer by setting enableDualCore=false. */
 class DualPlayerPool(
     context: Context,
     val enableDualCore: Boolean,
@@ -67,6 +77,11 @@ class DualPlayerPool(
     private val appContext = context.applicationContext
     private val mutableSnapshot = MutableStateFlow(PlayerPoolSnapshot())
     val snapshot: StateFlow<PlayerPoolSnapshot> = mutableSnapshot.asStateFlow()
+    private val texturesByKey = HashMap<String, TextureView>()
+    private val mediaAudioAttributes = AudioAttributes.Builder()
+        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+        .setUsage(C.USAGE_MEDIA)
+        .build()
 
     class Slot internal constructor(val id: String, val player: ExoPlayer) {
         var boundKey: String = ""
@@ -83,6 +98,10 @@ class DualPlayerPool(
             internal set
         var errorClass: String = ""
             internal set
+        var videoWidth: Int = 0
+            internal set
+        var videoHeight: Int = 0
+            internal set
     }
 
     var activeSlot: Slot = createSlot("slot-A", true)
@@ -98,31 +117,35 @@ class DualPlayerPool(
             .setBufferDurationsMs(15_000, 60_000, 250, 1_000)
             .setBackBuffer(15_000, true)
             .build()
-        val audio = AudioAttributes.Builder()
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-            .setUsage(C.USAGE_MEDIA)
-            .build()
         val player = ExoPlayer.Builder(appContext, renderers)
             .setLoadControl(loadControl)
-            .setAudioAttributes(audio, true)
+            .setAudioAttributes(mediaAudioAttributes, active)
             .setHandleAudioBecomingNoisy(true)
             .build()
         val slot = Slot(id, player).apply { isActiveRole = active }
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) = publishSnapshot()
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    slot.videoWidth = videoSize.width
+                    slot.videoHeight = videoSize.height
+                    publishSnapshot()
+                }
+            }
+
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 slot.errorClass = error.javaClass.simpleName.take(80)
                 publishSnapshot()
             }
         })
         player.addAnalyticsListener(object : AnalyticsListener {
-            override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
+            override fun onRenderedFirstFrame(
+                eventTime: AnalyticsListener.EventTime,
+                output: Any,
+                renderTimeMs: Long,
+            ) {
                 slot.firstFrameRendered = true
-                if (!slot.isActiveRole) {
-                    player.volume = 0f
-                    player.playWhenReady = false
-                    player.pause()
-                }
                 publishSnapshot()
             }
         })
@@ -134,26 +157,41 @@ class DualPlayerPool(
     fun isActiveBinding(key: String, streamId: String): Boolean =
         activeSlot.boundKey == key && activeSlot.boundStreamId == streamId
 
-    fun attachActiveTexture(key: String, view: TextureView) = attach(activeSlot, view)
-
-    fun attachWarmupTexture(key: String, view: TextureView) {
-        warmupSlot?.let { attach(it, view) }
+    /** Register TextureView ownership by feed key, never by transient current/next index. */
+    fun bindTextureForKey(key: String, view: TextureView) {
+        if (key.isBlank()) return
+        texturesByKey[key] = view
+        val owner = listOfNotNull(activeSlot, warmupSlot).firstOrNull { it.boundKey == key }
+        if (owner != null) attachExclusively(owner, view)
     }
 
-    private fun attach(slot: Slot, view: TextureView) {
+    fun attachActiveTexture(key: String, view: TextureView) = bindTextureForKey(key, view)
+
+    fun attachWarmupTexture(key: String, view: TextureView) = bindTextureForKey(key, view)
+
+    private fun attachExclusively(slot: Slot, view: TextureView) {
         if (slot.texture === view) return
+        listOfNotNull(activeSlot, warmupSlot).forEach { other ->
+            if (other !== slot && other.texture === view) {
+                runCatching { other.player.clearVideoTextureView(view) }
+                other.texture = null
+            }
+        }
         slot.texture?.let { old -> runCatching { slot.player.clearVideoTextureView(old) } }
         slot.texture = view
         runCatching { slot.player.setVideoTextureView(view) }
         publishSnapshot()
     }
 
+    private fun detachSlotTexture(slot: Slot) {
+        slot.texture?.let { view -> runCatching { slot.player.clearVideoTextureView(view) } }
+        slot.texture = null
+    }
+
     fun detachTexture(view: TextureView) {
+        texturesByKey.entries.removeIf { it.value === view }
         listOfNotNull(activeSlot, warmupSlot).forEach { slot ->
-            if (slot.texture === view) {
-                runCatching { slot.player.clearVideoTextureView(view) }
-                slot.texture = null
-            }
+            if (slot.texture === view) detachSlotTexture(slot)
         }
         publishSnapshot()
     }
@@ -161,16 +199,19 @@ class DualPlayerPool(
     fun startActive(key: String, media: PreparedMediaStream, speed: Float = 1f): Boolean {
         val slot = activeSlot
         if (slot.boundKey == key && slot.boundStreamId == media.streamId) {
+            texturesByKey[key]?.let { attachExclusively(slot, it) }
+            slot.player.setAudioAttributes(mediaAudioAttributes, true)
             slot.player.volume = 1f
-            slot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.25f, 3f)))
+            slot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.5f, 5f)))
             slot.player.playWhenReady = true
             slot.player.play()
             publishSnapshot()
             return true
         }
         resetSlot(slot, key, media)
+        slot.player.setAudioAttributes(mediaAudioAttributes, true)
         slot.player.volume = 1f
-        slot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.25f, 3f)))
+        slot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.5f, 5f)))
         slot.player.playWhenReady = true
         slot.player.prepare()
         slot.player.play()
@@ -178,14 +219,18 @@ class DualPlayerPool(
         return true
     }
 
+    /** Prepares silently without play() or requesting audio focus from the active slot. */
     fun prepareWarmup(key: String, media: PreparedMediaStream): Boolean {
         val slot = warmupSlot ?: return false
-        if (slot.boundKey == key && slot.boundStreamId == media.streamId) return true
+        if (slot.boundKey == key && slot.boundStreamId == media.streamId) {
+            texturesByKey[key]?.let { attachExclusively(slot, it) }
+            return true
+        }
         resetSlot(slot, key, media)
+        slot.player.setAudioAttributes(mediaAudioAttributes, false)
         slot.player.volume = 0f
-        slot.player.playWhenReady = true
+        slot.player.playWhenReady = false
         slot.player.prepare()
-        slot.player.play()
         publishSnapshot()
         return true
     }
@@ -195,16 +240,26 @@ class DualPlayerPool(
         slot.player.pause()
         slot.player.stop()
         slot.player.clearMediaItems()
+        detachSlotTexture(slot)
         slot.boundKey = key
         slot.boundStreamId = media.streamId
         slot.firstFrameRendered = false
         slot.errorClass = ""
+        slot.videoWidth = media.width
+        slot.videoHeight = media.height
         slot.preparedAtElapsedMs = SystemClock.elapsedRealtime()
         val item = MediaItem.Builder().setMediaId(key).setUri(media.playbackUrl).build()
         val dataSource = DefaultDataSource.Factory(appContext, OkHttpDataSource.Factory(httpClient))
         val source: MediaSource = DefaultMediaSourceFactory(dataSource).createMediaSource(item)
         slot.player.setMediaSource(source)
-        slot.texture?.let { runCatching { slot.player.setVideoTextureView(it) } }
+        texturesByKey[key]?.let { attachExclusively(slot, it) }
+    }
+
+    fun enqueueNextOnActive(mediaIdTag: String, media: PreparedMediaStream) {
+        val item = MediaItem.Builder().setMediaId(mediaIdTag).setUri(media.playbackUrl).build()
+        val dataSource = DefaultDataSource.Factory(appContext, OkHttpDataSource.Factory(httpClient))
+        val source: MediaSource = DefaultMediaSourceFactory(dataSource).createMediaSource(item)
+        activeSlot.player.addMediaSource(source)
     }
 
     fun promoteWarmupIfMatches(expectedKey: String, speed: Float = 1f): Boolean {
@@ -214,12 +269,15 @@ class DualPlayerPool(
         oldActive.player.playWhenReady = false
         oldActive.player.pause()
         oldActive.player.volume = 0f
+        oldActive.player.setAudioAttributes(mediaAudioAttributes, false)
         oldActive.isActiveRole = false
         warm.isActiveRole = true
         activeSlot = warm
         warmupSlot = oldActive
+        texturesByKey[expectedKey]?.let { attachExclusively(activeSlot, it) }
+        activeSlot.player.setAudioAttributes(mediaAudioAttributes, true)
         activeSlot.player.volume = 1f
-        activeSlot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.25f, 3f)))
+        activeSlot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.5f, 5f)))
         activeSlot.player.playWhenReady = true
         activeSlot.player.play()
         publishSnapshot()
@@ -233,10 +291,13 @@ class DualPlayerPool(
             slot.player.pause()
             slot.player.stop()
             slot.player.clearMediaItems()
+            detachSlotTexture(slot)
             slot.boundKey = ""
             slot.boundStreamId = ""
             slot.firstFrameRendered = false
             slot.errorClass = ""
+            slot.videoWidth = 0
+            slot.videoHeight = 0
             publishSnapshot()
         }
     }
@@ -252,6 +313,18 @@ class DualPlayerPool(
         slot.boundStreamId = ""
         slot.firstFrameRendered = false
         slot.errorClass = ""
+        slot.videoWidth = 0
+        slot.videoHeight = 0
+        publishSnapshot()
+    }
+
+    fun pauseAll() {
+        activeSlot.player.playWhenReady = false
+        activeSlot.player.pause()
+        warmupSlot?.player?.apply {
+            playWhenReady = false
+            pause()
+        }
         publishSnapshot()
     }
 
@@ -261,7 +334,11 @@ class DualPlayerPool(
     }
 
     fun setSpeed(speed: Float) {
-        activeSlot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.25f, 3f)))
+        activeSlot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.5f, 5f)))
+    }
+
+    fun setScrubbingSeekMode(scrubbing: Boolean) {
+        activeSlot.player.setSeekParameters(if (scrubbing) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT)
     }
 
     private fun publishSnapshot() {
@@ -271,6 +348,10 @@ class DualPlayerPool(
             activeFirstFrameRendered = activeSlot.firstFrameRendered,
             warmupFirstFrameRendered = warmupSlot?.firstFrameRendered ?: false,
             activeState = activeSlot.player.playbackState,
+            activeVideoWidth = activeSlot.videoWidth,
+            activeVideoHeight = activeSlot.videoHeight,
+            warmupVideoWidth = warmupSlot?.videoWidth ?: 0,
+            warmupVideoHeight = warmupSlot?.videoHeight ?: 0,
             errorClass = activeSlot.errorClass.ifBlank { warmupSlot?.errorClass.orEmpty() },
         )
     }
