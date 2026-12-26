@@ -168,8 +168,7 @@ class FeedViewModel(
                 val detail = catalog.getSeriesDetailModel(card)
                 val episode = detail.episodes.firstOrNull { it.playable }
                     ?: throw IllegalStateException("该短剧暂时没有可播放分集。")
-                val isForeground = mutableState.value.cards.getOrNull(mutableState.value.currentIndex)?.hardKey == key
-                val media = player.prepareEpisode(episode.id, forForeground = isForeground)
+                val media = player.prepareEpisode(episode.id)
                 val prepared = PreparedFeedEpisode(card, episode, media)
                 if (!isWithinWindow(key)) {
                     player.discardIfBound(key)
@@ -264,6 +263,7 @@ class FeedViewModel(
         val activeKey = player.activeKey()
         if (activeKey.isNotBlank()) player.stopActiveIfBound(activeKey)
         preparedByKey.keys.forEach { player.discardIfBound(it) }
+        textureByKey.values.distinct().forEach { texture -> player.detachTexture(texture) }
         val streamIds = preparedByKey.values.map { it.media.streamId }.distinct()
         preparedByKey.clear()
         textureByKey.clear()

@@ -170,12 +170,16 @@ class DualPlayerPool(
     fun attachWarmupTexture(key: String, view: TextureView) = bindTextureForKey(key, view)
 
     private fun attachExclusively(slot: Slot, view: TextureView) {
-        if (slot.texture === view) return
+        // Remove any stale cross-slot ownership before the same-slot fast path.
         listOfNotNull(activeSlot, warmupSlot).forEach { other ->
             if (other !== slot && other.texture === view) {
                 runCatching { other.player.clearVideoTextureView(view) }
                 other.texture = null
             }
+        }
+        if (slot.texture === view) {
+            publishSnapshot()
+            return
         }
         slot.texture?.let { old -> runCatching { slot.player.clearVideoTextureView(old) } }
         slot.texture = view

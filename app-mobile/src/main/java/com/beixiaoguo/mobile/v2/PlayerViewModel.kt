@@ -48,11 +48,12 @@ class PlayerViewModel(
         }
     }
 
-    suspend fun prepareEpisode(episodeId: String, forForeground: Boolean = false): PreparedMediaStream {
+    suspend fun prepareEpisode(episodeId: String): PreparedMediaStream {
+        // Resolution may be a background warmup and must never mutate foreground UI/position.
         val prepared = playback.prepareEpisode(
             episodeId = episodeId,
             optionsJson = Media3CodecCapabilitiesV2.playbackOptionsJson(),
-            updateForegroundState = forForeground,
+            updateForegroundState = false,
         )
         episodeByStreamId[prepared.streamId] = episodeId
         return prepared
