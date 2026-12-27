@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
                         libraryStore = app.libraryStore,
                         onCheckUpdate = { checkForUpdates(manual = true) },
                         handoffEnabled = handoffEnabled,
-                        onHandoffEnabledChange = ::setHandoffEnabled,
+                        onHandoffEnabledChange = ::updateHandoffEnabled,
                         handoffNetwork = handoffNetwork,
                     )
                     updateUiState?.let { state ->
@@ -171,7 +171,7 @@ class MainActivity : ComponentActivity() {
         else lifecycleScope.launch(Dispatchers.IO) { runCatching { app.flushLibrary() } }
     }
 
-    private fun setHandoffEnabled(enabled: Boolean) {
+    private fun updateHandoffEnabled(enabled: Boolean) {
         handoffEnabled = enabled
         getSharedPreferences("beixiaoguo-v2-handoff", MODE_PRIVATE).edit()
             .putBoolean("enabled", enabled)
