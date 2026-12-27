@@ -1,6 +1,7 @@
 package com.beixiaoguo.tv.v2
 
 import android.view.TextureView
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.beixiaoguo.domain.v2.CatalogPageV2
@@ -630,7 +631,7 @@ class TvViewModel(
 
     fun currentPlaybackPositionMs(): Long = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
 
-    fun buildDiagnosticsReport() = kotlinx.coroutines.runBlocking {
+    suspend fun buildDiagnosticsReport(): String {
         val proxy = runCatching { gateway.mediaProxyStatusJson() }
             .getOrElse { "{\"unavailable\":\"" + it.javaClass.simpleName + "\"}" }
         JSONObject()
@@ -643,6 +644,7 @@ class TvViewModel(
             .put("positionMs", currentPlaybackPositionMs())
             .put("speed", mutableState.value.speed.toDouble())
             .put("mediaProxyStatus", runCatching { JSONObject(proxy) }.getOrElse { JSONObject().put("status", "unparsed") })
+            .toString()
             .toString()
             .take(48 * 1024)
     }

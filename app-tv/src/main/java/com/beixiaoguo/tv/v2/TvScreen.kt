@@ -1,7 +1,16 @@
 package com.beixiaoguo.tv.v2
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.TextureView
+import android.view.View
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,7 +18,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,153 +26,234 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.nativeKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import com.beixiaoguo.domain.v2.WorkCardV2
+import com.beixiaoguo.player.v2.HandoffDeviceV2
+import com.beixiaoguo.player.v2.LanHandoffNetworkV2
+import com.beixiaoguo.player.v2.SmoothDanmakuLayer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
-fun TvScreen(viewModel: TvViewModel) {
+fun TvScreen(viewModel: TvViewModel, handoffNetwork: LanHandoffNetworkV2? = null) {
     val state by viewModel.state.collectAsState()
-    val playerSnapshot by viewModel.playerSnapshot.collectAsState()
-    val videoAspectRatio = if (playerSnapshot.activeVideoWidth > 0 && playerSnapshot.activeVideoHeight > 0) {
-        playerSnapshot.activeVideoWidth.toFloat() / playerSnapshot.activeVideoHeight.toFloat()
-    } else null
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var immersive by remember { mutableStateOf(false) }
+    var diagnostics by remember { mutableStateOf("") }
+    var diagnosticsVisible by remember { mutableStateOf(false) }
+    var handoffMessage by remember { mutableStateOf("") }
+
+    LaunchedEffect(state.playing) {
+        if (state.playing) immersive = true
+    }
+
     MaterialTheme {
-        Row(
-            modifier = Modifier.fillMaxSize().background(Color(0xFF101114)).padding(20.dp),
-            horizontalArrangement = Arrangement.spacedBy(22.dp),
+        if (immersive) {
+            TvImmersivePlayerOverlay(
+                viewModel = viewModel,
+                handoffNetwork = handoffNetwork,
+                onExitFullscreen = {
+                    viewModel.pauseForBackground()
+                    immersive = false
+                },
+                onBuildDiagnostics = {
+                    diagnostics = viewModel.buildDiagnosticsReport()
+                    diagnosticsVisible = true
+                },
+                onHandoffMessage = { handoffMessage = it },
+            )
+        } else {
+            TvHomeScreen(
+                viewModel = viewModel,
+                onShowDiagnostics = {
+                    scope.launch {
+                        diagnostics = runCatching { viewModel.buildDiagnosticsReport() }
+                            .getOrElse { "{\"error\":\"" + it.javaClass.simpleName + "\"}" }
+                        diagnosticsVisible = true
+                    }
+                },
+                onOpenFullscreen = { card ->
+                    viewModel.selectWork(card, autoplay = true)
+                    immersive = true
+                },
+            )
+        }
+        if (handoffMessage.isNotBlank() && !immersive) {
+            Text(
+                handoffMessage,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(20.dp)
+                    .background(Color(0xEE20242B), RoundedCornerShape(8.dp)).padding(12.dp),
+            )
+        }
+        if (diagnosticsVisible) {
+            TvDiagnosticsOverlay(
+                text = diagnostics,
+                onDismiss = { diagnosticsVisible = false },
+                onCopy = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Beixiaoguo TV diagnostics", diagnostics))
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvHomeScreen(
+    viewModel: TvViewModel,
+    onShowDiagnostics: () -> Unit,
+    onOpenFullscreen: (WorkCardV2) -> Unit,
+) {
+    val state by viewModel.state.collectAsState()
+    Column(
+        Modifier.fillMaxSize().background(Color(0xFF101114)).padding(horizontal = 28.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text("贝小果 TV V2", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+                Text("继续观看 · 为你精选 · 榜单 · 新剧 · 收藏与追更", color = Color.LightGray, fontSize = 13.sp)
+            }
+            OutlinedTextField(
+                value = state.query,
+                onValueChange = viewModel::setQuery,
+                modifier = Modifier.width(250.dp),
+                label = { Text("搜索短剧") },
+                singleLine = true,
+            )
+            Button(onClick = viewModel::search) { Text("搜索") }
+            OutlinedButton(onClick = viewModel::refresh) { Text("刷新") }
+            OutlinedButton(onClick = onShowDiagnostics) { Text("诊断") }
+        }
+        if (state.error.isNotBlank()) Text(state.error, color = Color(0xFFFFD180))
+        if (state.loading) Text("加载中…", color = Color.LightGray)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(modifier = Modifier.weight(1.2f).fillMaxHeight()) {
-                Text("贝小果 TV V2", color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
-                Box(
-                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black, RoundedCornerShape(8.dp)),
-                ) {
-                    val videoModifier = if (videoAspectRatio != null && videoAspectRatio > 0f) {
-                        Modifier.align(Alignment.Center).aspectRatio(
-                            videoAspectRatio,
-                            matchHeightConstraintsFirst = videoAspectRatio < 1f,
-                        )
-                    } else {
-                        Modifier.fillMaxSize()
-                    }
-                    AndroidView(
-                        factory = { context -> TextureView(context).apply { isOpaque = true } },
-                        modifier = videoModifier,
-                        update = viewModel::attachTexture,
-                        onRelease = viewModel::detachTexture,
-                    )
-                    TvDanmakuLayer(
-                        messages = state.danmaku,
-                        positionMsProvider = viewModel::currentPlaybackPositionMs,
-                        isPlaying = state.playing,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    if (!state.playing) {
-                        Text(
-                            state.playbackError.ifBlank { "选择短剧后开始播放" },
-                            modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.58f)).padding(12.dp),
-                            color = Color.White,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = viewModel::togglePlayback) { Text(if (state.playing) "暂停" else "播放") }
-                    Button(onClick = viewModel::playPrevious, enabled = state.selectedEpisodeIndex > 0) { Text("上一集") }
-                    Button(onClick = viewModel::playNext, enabled = state.detail?.episodes?.let { state.selectedEpisodeIndex in 0 until it.lastIndex } == true) { Text("下一集") }
-                    Button(onClick = viewModel::toggleAutoNext) { Text(if (state.autoPlayNext) "自动连播：开" else "自动连播：关") }
-                    if (state.availableVariants.size > 1) {
-                        Button(onClick = viewModel::cycleQuality) {
-                            Text(state.selectedVariantLabel.substringBefore(" · ").ifBlank { "画质" })
-                        }
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(listOf(0.5f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 5f)) { speed ->
-                        Button(onClick = { viewModel.setSpeed(speed) }) {
-                            Text(if (state.speed == speed) "✓ " + speed + "x" else speed.toString() + "x")
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    state.selectedCard?.title ?: "尚未选择短剧",
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    state.detail?.synopsis.orEmpty(),
-                    color = Color.LightGray,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
+            item {
+                TvShelfV2(
+                    title = "继续观看",
+                    cards = state.continueWatchingCards,
+                    viewModel = viewModel,
+                    onOpen = viewModel::selectWork,
+                    onPlay = { viewModel.selectWork(it, autoplay = true) },
                 )
             }
-
-            Column(modifier = Modifier.weight(0.88f).fillMaxHeight()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = state.query,
-                        onValueChange = viewModel::setQuery,
-                        modifier = Modifier.weight(1f),
-                        label = { Text("搜索短剧") },
-                        singleLine = true,
-                    )
-                    Button(onClick = viewModel::search) { Text("搜索") }
-                    Button(onClick = viewModel::refresh) { Text("推荐") }
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(state.error.ifBlank { if (state.loading) "加载中…" else "选择剧集" }, color = Color(0xFFFFD180))
-                LazyColumn(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    items(state.cards, key = { it.hardKey }) { card ->
-                        TvWorkRow(
-                            card = card,
-                            selected = card.hardKey == state.selectedCard?.hardKey,
-                            isFavorite = card.hardKey in state.favoriteKeys,
-                            onToggleFavorite = { viewModel.toggleFavorite(card) },
-                            onClick = { viewModel.selectWork(card) },
-                            onPlay = { viewModel.selectWork(card, autoplay = true) },
-                        )
-                    }
-                    item {
-                        Button(onClick = viewModel::loadMore, enabled = !state.loading && state.hasMore) { Text("加载更多") }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Text("分集", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(state.detail?.episodes.orEmpty(), key = { it.id }) { episode ->
-                        val index = state.detail?.episodes?.indexOfFirst { it.id == episode.id } ?: -1
-                        Button(
-                            onClick = { if (index >= 0) viewModel.playEpisode(index) },
-                            enabled = episode.playable,
-                        ) {
-                            Text(
-                                (index + 1).toString(),
-                                maxLines = 1,
-                            )
+            item {
+                TvShelfV2(
+                    title = "为你精选",
+                    cards = state.cards,
+                    viewModel = viewModel,
+                    onOpen = viewModel::selectWork,
+                    onPlay = onOpenFullscreen,
+                )
+            }
+            item {
+                TvShelfV2(
+                    title = "短剧榜单",
+                    cards = state.rankCards,
+                    viewModel = viewModel,
+                    onOpen = viewModel::selectWork,
+                    onPlay = onOpenFullscreen,
+                )
+            }
+            item {
+                TvShelfV2(
+                    title = "新剧上线",
+                    cards = state.newReleaseCards,
+                    viewModel = viewModel,
+                    onOpen = viewModel::selectWork,
+                    onPlay = onOpenFullscreen,
+                )
+            }
+            item {
+                TvShelfV2(
+                    title = "我的收藏",
+                    cards = state.favoriteCards,
+                    viewModel = viewModel,
+                    onOpen = viewModel::selectWork,
+                    onPlay = { viewModel.selectWork(it, autoplay = true) },
+                )
+            }
+            item {
+                TvShelfV2(
+                    title = "追更",
+                    cards = state.followingCards,
+                    viewModel = viewModel,
+                    onOpen = viewModel::selectWork,
+                    onPlay = { viewModel.selectWork(it, autoplay = true) },
+                )
+            }
+            val detail = state.detail
+            val card = state.selectedCard
+            if (detail != null && card != null) {
+                item {
+                    Column(
+                        Modifier.fillMaxWidth().background(Color(0xFF20232A), RoundedCornerShape(12.dp)).padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(card.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Text(detail.synopsis.take(400), color = Color.LightGray, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { onOpenFullscreen(card) }) { Text("从头 / 续播") }
+                            OutlinedButton(onClick = { viewModel.toggleFavorite(card) }) {
+                                Text(if (card.hardKey in state.favoriteKeys) "取消收藏" else "收藏")
+                            }
+                            OutlinedButton(onClick = { viewModel.toggleFollowing(card) }) {
+                                Text(if (card.hardKey in state.followingKeys) "取消追更" else "追更")
+                            }
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(detail.episodes, key = { it.id }) { episode ->
+                                val index = detail.episodes.indexOfFirst { it.id == episode.id }
+                                OutlinedButton(
+                                    onClick = { if (index >= 0) viewModel.playEpisode(index) },
+                                    enabled = episode.playable,
+                                ) { Text((index + 1).toString() + " 集") }
+                            }
                         }
                     }
                 }
@@ -174,35 +263,270 @@ fun TvScreen(viewModel: TvViewModel) {
 }
 
 @Composable
-private fun TvWorkRow(
-    card: WorkCardV2,
-    selected: Boolean,
-    isFavorite: Boolean,
-    onToggleFavorite: () -> Unit,
-    onClick: () -> Unit,
-    onPlay: () -> Unit,
+private fun TvShelfV2(
+    title: String,
+    cards: List<WorkCardV2>,
+    viewModel: TvViewModel,
+    onOpen: (WorkCardV2) -> Unit,
+    onPlay: (WorkCardV2) -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth().focusable(),
-        shape = RoundedCornerShape(8.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().background(if (selected) Color(0xFF343943) else Color(0xFF202228)).padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AsyncImage(
-                model = secureArtworkUrlTv(card.coverUrl),
-                contentDescription = card.title,
-                modifier = Modifier.width(92.dp).height(64.dp),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(card.title, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(card.episodeCount.takeIf { it > 0 }?.let { "全" + it + "集" } ?: "短剧", color = Color.LightGray)
+    if (cards.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(cards.take(24), key = { it.hardKey }) { card ->
+                TvShelfCardV2(
+                    card = card,
+                    favorite = card.hardKey in viewModel.state.collectAsState().value.favoriteKeys,
+                    following = card.hardKey in viewModel.state.collectAsState().value.followingKeys,
+                    onOpen = { onOpen(card) },
+                    onPlay = { onPlay(card) },
+                    onToggleFavorite = { viewModel.toggleFavorite(card) },
+                    onToggleFollowing = { viewModel.toggleFollowing(card) },
+                )
             }
-            Button(onClick = onToggleFavorite) { Text(if (isFavorite) "★" else "☆") }
-            Button(onClick = onClick) { Text("详情") }
+        }
+    }
+}
+
+@Composable
+private fun TvShelfCardV2(
+    card: WorkCardV2,
+    favorite: Boolean,
+    following: Boolean,
+    onOpen: () -> Unit,
+    onPlay: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleFollowing: () -> Unit,
+) {
+    var focused by remember(card.hardKey) { mutableStateOf(false) }
+    Column(
+        Modifier.width(210.dp)
+            .onFocusChanged { focused = it.isFocused }
+            .border(
+                width = if (focused) 3.dp else 1.dp,
+                color = if (focused) Color(0xFF8DD7FF) else Color(0xFF393D46),
+                shape = RoundedCornerShape(10.dp),
+            )
+            .focusable()
+            .clickable(onClick = onOpen)
+            .background(Color(0xFF20232A), RoundedCornerShape(10.dp))
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        AsyncImage(
+            model = secureArtworkUrlTv(card.coverUrl),
+            contentDescription = card.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxWidth().height(116.dp).background(Color.Black, RoundedCornerShape(6.dp)),
+        )
+        Text(card.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(card.episodeCount.takeIf { it > 0 }?.let { "全${it}集" } ?: "短剧", color = Color.LightGray, fontSize = 12.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Button(onClick = onPlay) { Text("播放") }
+            OutlinedButton(onClick = onToggleFavorite) { Text(if (favorite) "★" else "☆") }
+            OutlinedButton(onClick = onToggleFollowing) { Text(if (following) "已追" else "追") }
+        }
+    }
+}
+
+@Composable
+private fun TvImmersivePlayerOverlay(
+    viewModel: TvViewModel,
+    handoffNetwork: LanHandoffNetworkV2?,
+    onExitFullscreen: () -> Unit,
+    onBuildDiagnostics: () -> Unit,
+    onHandoffMessage: (String) -> Unit,
+) {
+    val state by viewModel.state.collectAsState()
+    val snapshot by viewModel.playerSnapshot.collectAsState()
+    val devices = handoffNetwork?.devices?.collectAsState()?.value.orEmpty()
+    val scope = rememberCoroutineScope()
+    val focusRequester = remember { FocusRequester() }
+    var controlsVisible by remember { mutableStateOf(true) }
+    var episodesVisible by remember { mutableStateOf(false) }
+    var lastInteractionMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    var sendBusy by remember { mutableStateOf(false) }
+
+    fun touch() {
+        controlsVisible = true
+        lastInteractionMs = SystemClock.elapsedRealtime()
+    }
+
+    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+    LaunchedEffect(controlsVisible, lastInteractionMs, state.playing, episodesVisible) {
+        if (controlsVisible && state.playing) {
+            delay(5_000L)
+            controlsVisible = false
+            episodesVisible = false
+        }
+    }
+    DisposableEffect(Unit) {
+        val decor = (LocalContext.current as? android.app.Activity)?.window?.decorView
+        val old = decor?.systemUiVisibility ?: 0
+        decor?.systemUiVisibility = old or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        decor?.keepScreenOn = true
+        onDispose {
+            decor?.systemUiVisibility = old
+            decor?.keepScreenOn = false
+        }
+    }
+    BackHandler {
+        if (controlsVisible && state.playing) {
+            controlsVisible = false
+            episodesVisible = false
+        } else onExitFullscreen()
+    }
+
+    val ratio = if (snapshot.activeVideoWidth > 0 && snapshot.activeVideoHeight > 0) {
+        snapshot.activeVideoWidth.toFloat() / snapshot.activeVideoHeight.toFloat()
+    } else null
+    Box(
+        Modifier.fillMaxSize().background(Color.Black)
+            .focusRequester(focusRequester)
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.nativeKeyEvent.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> if (!controlsVisible) { viewModel.seekBy(-15_000L); touch(); true } else false
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> if (!controlsVisible) { viewModel.seekBy(15_000L); touch(); true } else false
+                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { viewModel.togglePlayback(); touch(); true }
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        if (!controlsVisible) {
+                            touch()
+                            episodesVisible = true
+                            true
+                        } else {
+                            lastInteractionMs = SystemClock.elapsedRealtime()
+                            false
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if (!controlsVisible) {
+                        touch()
+                        true
+                    } else {
+                        lastInteractionMs = SystemClock.elapsedRealtime()
+                        false
+                    }
+                    else -> false
+                }
+            }
+            .focusable(),
+    ) {
+        val videoModifier = if (ratio != null && ratio > 0f) {
+            Modifier.align(Alignment.Center).aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 1f)
+        } else Modifier.fillMaxSize()
+        AndroidView(
+            factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
+            modifier = videoModifier,
+            update = { it.keepScreenOn = state.playing; viewModel.attachTexture(it) },
+            onRelease = viewModel::detachTexture,
+        )
+        TvDanmakuLayer(
+            messages = state.danmaku,
+            positionMsProvider = viewModel::currentPlaybackPositionMs,
+            isPlaying = state.playing && state.danmakuEnabled,
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (controlsVisible || !state.playing || state.playbackError.isNotBlank()) {
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent, Color(0xCC000000)))
+                )
+            )
+            Column(Modifier.align(Alignment.TopStart).padding(30.dp)) {
+                Text(state.selectedCard?.title.orEmpty(), color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+                Text("第 ${state.selectedEpisodeIndex + 1} 集", color = Color.LightGray, fontSize = 16.sp)
+                if (state.playbackError.isNotBlank()) Text(state.playbackError, color = Color(0xFFFFB4AB))
+            }
+            Column(
+                Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 30.dp, vertical = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { touch(); viewModel.playPrevious() }) { Text("上一集") }
+                    OutlinedButton(onClick = { touch(); viewModel.seekBy(-15_000L) }) { Text("−15 秒") }
+                    Button(onClick = { touch(); viewModel.togglePlayback() }) { Text(if (state.playing) "暂停" else "播放") }
+                    OutlinedButton(onClick = { touch(); viewModel.seekBy(15_000L) }) { Text("+15 秒") }
+                    OutlinedButton(onClick = { touch(); viewModel.playNext() }) { Text("下一集") }
+                    if (state.availableVariants.size > 1) {
+                        OutlinedButton(onClick = { touch(); viewModel.cycleQuality() }) { Text(state.selectedVariantLabel.substringBefore(" · ")) }
+                    }
+                    OutlinedButton(onClick = { touch(); viewModel.toggleAutoNext() }) { Text(if (state.autoPlayNext) "连播开" else "连播关") }
+                    OutlinedButton(onClick = { touch(); viewModel.toggleDanmaku() }) { Text(if (state.danmakuEnabled) "弹幕开" else "弹幕关") }
+                    OutlinedButton(onClick = { touch(); onBuildDiagnostics() }) { Text("诊断") }
+                    OutlinedButton(onClick = { touch(); onExitFullscreen() }) { Text("返回首页") }
+                }
+                if (episodesVisible) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(state.detail?.episodes.orEmpty(), key = { it.id }) { episode ->
+                            val index = state.detail?.episodes?.indexOfFirst { it.id == episode.id } ?: -1
+                            OutlinedButton(
+                                onClick = { if (index >= 0) { viewModel.playEpisode(index); touch() } },
+                                enabled = episode.playable,
+                            ) { Text((index + 1).toString()) }
+                        }
+                    }
+                }
+                val phoneTargets = devices.filter { it.deviceType == "phone" || it.deviceType == "tablet" }
+                if (phoneTargets.isNotEmpty()) {
+                    Text("接力到手机", color = Color.White, fontSize = 12.sp)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(phoneTargets, key = { it.deviceId }) { target ->
+                            OutlinedButton(
+                                enabled = !sendBusy,
+                                onClick = {
+                                    val card = state.selectedCard ?: return@OutlinedButton
+                                    val episode = state.selectedEpisodeIndex + 1
+                                    sendBusy = true
+                                    scope.launch {
+                                        val result = runCatching {
+                                            withContext(Dispatchers.IO) {
+                                                handoffNetwork?.sendPlay(
+                                                    target, card.id, episode,
+                                                    viewModel.currentPlaybackPositionMs(), card.title,
+                                                )
+                                            }
+                                        }.getOrNull()
+                                        onHandoffMessage(
+                                            if (result?.accepted == true) "已接力到 ${target.displayName}"
+                                            else "接力失败：${result?.message ?: "网络不可用"}",
+                                        )
+                                        sendBusy = false
+                                        touch()
+                                    }
+                                },
+                            ) { Text("${target.displayName} · ${target.shortCode}") }
+                        }
+                    }
+                }
+                if (state.selectedCard != null) {
+                    Text(
+                        "播放进度 ${formatTvTime(viewModel.currentPlaybackPositionMs())} · ${state.speed}×",
+                        color = Color.LightGray,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvDiagnosticsOverlay(text: String, onDismiss: () -> Unit, onCopy: () -> Unit) {
+    Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.fillMaxWidth(0.82f).background(Color(0xFF1D2026), RoundedCornerShape(12.dp)).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text("TV 诊断报告（按需生成）", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(text, color = Color.LightGray, fontSize = 11.sp, modifier = Modifier.fillMaxWidth().height(300.dp).verticalScroll(rememberScrollState()))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onCopy) { Text("复制报告") }
+                OutlinedButton(onClick = onDismiss) { Text("关闭") }
+            }
         }
     }
 }
@@ -214,4 +538,9 @@ private fun secureArtworkUrlTv(raw: String): String {
         "http" -> runCatching { uri.buildUpon().scheme("https").build().toString() }.getOrDefault("")
         else -> ""
     }
+}
+
+private fun formatTvTime(ms: Long): String {
+    val seconds = (ms.coerceAtLeast(0L) / 1000L).toInt()
+    return "%02d:%02d".format(seconds / 60, seconds % 60)
 }
