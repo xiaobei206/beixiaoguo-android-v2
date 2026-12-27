@@ -1,0 +1,460 @@
+package com.beixiaoguo.player.v2
+
+import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
+import android.os.Build
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.LinkedHashMap
+import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+data class HandoffDeviceV2(
+    val deviceId: String,
+    val displayName: String,
+    val shortCode: String,
+    val host: InetAddress,
+    val port: Int,
+    val serviceType: String,
+    val deviceType: String,
+)
+
+data class HandoffPlayRequestV2(
+    val transferId: String,
+    val seriesId: String,
+    /** Protocol v1 uses a 1-based episode number. */
+    val episode: Int,
+    val positionMs: Long,
+    val seriesTitle: String,
+    val senderName: String,
+)
+
+data class HandoffPlayReplyV2(
+    val accepted: Boolean,
+    val state: String,
+    val message: String = "",
+)
+
+data class HandoffSendResultV2(
+    val accepted: Boolean,
+    val state: String,
+    val message: String,
+)
+
+ /**
+  * Bidirectional protocol-v1 LAN handoff shared by the phone and TV apps.
+  * Only work/episode IDs, title and position cross the socket; media URLs and keys never do.
+  */
+class LanHandoffNetworkV2(
+    context: Context,
+    private val advertisedServiceType: String,
+    private val discoveredServiceTypes: Set<String>,
+    private val displayName: String,
+    private val deviceType: String,
+    private val appVersion: String,
+) : AutoCloseable {
+    companion object {
+        const val TV_SERVICE_TYPE = "_hongguotv._tcp."
+        const val PHONE_SERVICE_TYPE = "_kaixinguo-handoff._tcp."
+        private const val DEDUPE_CAPACITY = 128
+        private const val DEDUPE_TTL_MS = 5 * 60 * 1000L
+    }
+
+    private val app = context.applicationContext
+    private val nsd = app.getSystemService(Context.NSD_SERVICE) as NsdManager
+    private val wifi = app.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+    private val preferences = app.getSharedPreferences("beixiaoguo_v2_handoff_identity", Context.MODE_PRIVATE)
+    val deviceId: String = preferences.getString("device_id", null)?.takeIf { it.isNotBlank() }
+        ?: UUID.randomUUID().toString().also { preferences.edit().putString("device_id", it).apply() }
+
+    private val mutableDevices = MutableStateFlow<List<HandoffDeviceV2>>(emptyList())
+    val devices: StateFlow<List<HandoffDeviceV2>> = mutableDevices.asStateFlow()
+    private val started = AtomicBoolean(false)
+    private val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val acceptExecutor = Executors.newSingleThreadExecutor { Thread(it, "bxg-v2-handoff-accept").apply { isDaemon = true } }
+    private val clientExecutor = ThreadPoolExecutor(
+        2, 4, 30L, TimeUnit.SECONDS, ArrayBlockingQueue(16),
+        { Thread(it, "bxg-v2-handoff-client").apply { isDaemon = true } },
+        ThreadPoolExecutor.AbortPolicy(),
+    )
+    private val sockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val discoveryListeners = ConcurrentHashMap<String, NsdManager.DiscoveryListener>()
+    private val transferLock = Any()
+    private val handledTransfers = LinkedHashMap<String, Long>()
+    @Volatile private var server: ServerSocket? = null
+    @Volatile private var registrationListener: NsdManager.RegistrationListener? = null
+    @Volatile private var onPlay: (suspend (HandoffPlayRequestV2) -> HandoffPlayReplyV2)? = null
+    @Volatile private var multicastLock: WifiManager.MulticastLock? = null
+
+    init {
+        require(advertisedServiceType in setOf(TV_SERVICE_TYPE, PHONE_SERVICE_TYPE)) { "Unsupported advertised service type." }
+        require(discoveredServiceTypes.isNotEmpty()) { "At least one handoff service type must be discovered." }
+        require(deviceType in setOf("phone", "tablet", "tv")) { "Unsupported device type." }
+    }
+
+    fun start(handler: suspend (HandoffPlayRequestV2) -> HandoffPlayReplyV2) {
+        if (!started.compareAndSet(false, true)) return
+        onPlay = handler
+        acquireMulticastLock()
+        discoveredServiceTypes.forEach(::startDiscovery)
+        acceptExecutor.execute {
+            try {
+                val listener = ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(0))
+                }
+                server = listener
+                registerNsd(listener.localPort)
+                while (started.get() && !listener.isClosed) {
+                    val client = try {
+                        listener.accept()
+                    } catch (_: Exception) {
+                        break
+                    }
+                    sockets += client
+                    try {
+                        clientExecutor.execute { handleClient(client) }
+                    } catch (_: RejectedExecutionException) {
+                        sockets.remove(client)
+                        runCatching { client.close() }
+                    }
+                }
+            } catch (_: Exception) {
+                // The listener is closed during a normal shutdown.
+            }
+        }
+    }
+
+    fun sendPlay(
+        target: HandoffDeviceV2,
+        seriesId: String,
+        episode: Int,
+        positionMs: Long,
+        seriesTitle: String,
+    ): HandoffSendResultV2 = kotlinx.coroutines.runBlocking {
+        withContext(Dispatchers.IO) {
+            require(seriesId.isNotBlank() && seriesId.length <= 256)
+            require(episode in 1..100_000)
+            require(positionMs in 0L..HandoffProtocolV2.MAX_POSITION_MS)
+            val request = JSONObject()
+                .put("protocol", HandoffProtocolV2.VERSION)
+                .put("type", "play")
+                .put("transferId", UUID.randomUUID().toString())
+                .put("targetDeviceId", target.deviceId)
+                .put("senderDeviceId", deviceId)
+                .put("seriesId", seriesId)
+                .put("episode", episode)
+                .put("positionMs", positionMs)
+                .put("seriesTitle", seriesTitle.take(120))
+                .put("senderName", displayName.take(60))
+            val response = exchange(target.host, target.port, request)
+            HandoffSendResultV2(
+                accepted = HandoffProtocolV2.acceptedPlaying(response.optBoolean("accepted"), response.optString("state")),
+                state = response.optString("state", "failed").take(40),
+                message = response.optString("message", "接力请求未确认").take(240),
+            )
+        }
+    }
+
+    override fun close() {
+        if (!started.compareAndSet(true, false)) return
+        onPlay = null
+        discoveryListeners.entries.toList().forEach { (type, listener) ->
+            runCatching { nsd.stopServiceDiscovery(listener) }
+            discoveryListeners.remove(type, listener)
+        }
+        registrationListener?.let { runCatching { nsd.unregisterService(it) } }
+        registrationListener = null
+        runCatching { server?.close() }
+        server = null
+        sockets.toList().forEach { socket -> runCatching { socket.close() } }
+        sockets.clear()
+        clientExecutor.shutdownNow()
+        acceptExecutor.shutdownNow()
+        workerScope.cancel()
+        runCatching { multicastLock?.let { if (it.isHeld) it.release() } }
+        multicastLock = null
+        mutableDevices.value = emptyList()
+    }
+
+    private fun acquireMulticastLock() {
+        val lock = runCatching { wifi?.createMulticastLock("beixiaoguo-v2-handoff") }.getOrNull() ?: return
+        runCatching {
+            lock.setReferenceCounted(false)
+            lock.acquire()
+            multicastLock = lock
+        }
+    }
+
+    private fun startDiscovery(serviceType: String) {
+        if (!started.get()) return
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(type: String) = Unit
+            override fun onDiscoveryStopped(type: String) = Unit
+            override fun onStartDiscoveryFailed(type: String, errorCode: Int) {
+                runCatching { nsd.stopServiceDiscovery(this) }
+                discoveryListeners.remove(type, this)
+            }
+            override fun onStopDiscoveryFailed(type: String, errorCode: Int) {
+                runCatching { nsd.stopServiceDiscovery(this) }
+            }
+            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                if (!started.get() || normalizeType(serviceInfo.serviceType) != normalizeType(serviceType)) return
+                runCatching {
+                    nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
+                        override fun onServiceResolved(info: NsdServiceInfo) {
+                            if (!started.get()) return
+                            val host = info.host ?: return
+                            if (host.isLoopbackAddress || host.isAnyLocalAddress) return
+                            val resolvedType = info.serviceType.ifBlank { serviceType }
+                            val attributes = info.attributes
+                            fun attr(key: String): String = attributes[key]?.toString(Charsets.UTF_8).orEmpty().take(120)
+                            val foundId = attr("deviceid").ifBlank { info.serviceName.take(120) }
+                            if (foundId == deviceId) return
+                            val inferred = when (normalizeType(resolvedType)) {
+                                normalizeType(TV_SERVICE_TYPE) -> "tv"
+                                normalizeType(PHONE_SERVICE_TYPE) -> "phone"
+                                else -> attr("device_type").ifBlank { "phone" }
+                            }
+                            val device = HandoffDeviceV2(
+                                deviceId = foundId,
+                                displayName = attr("label").ifBlank { attr("model") }.ifBlank { info.serviceName }.take(120),
+                                shortCode = attr("code").ifBlank { foundId.takeLast(6) }.take(12),
+                                host = host,
+                                port = info.port,
+                                serviceType = resolvedType,
+                                deviceType = inferred,
+                            )
+                            updateDevice(device)
+                            workerScope.launch {
+                                val enriched = runCatching { queryDeviceInfo(device) }.getOrNull()
+                                if (enriched != null) updateDevice(enriched)
+                            }
+                        }
+                    })
+                }
+            }
+            override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                val name = serviceInfo.serviceName
+                mutableDevices.value = mutableDevices.value.filterNot {
+                    it.serviceType == serviceInfo.serviceType && (it.displayName == name || it.deviceId == name)
+                }
+            }
+        }
+        if (discoveryListeners.putIfAbsent(serviceType, listener) != null) return
+        runCatching { nsd.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener) }
+            .onFailure { discoveryListeners.remove(serviceType, listener) }
+    }
+
+    private fun updateDevice(device: HandoffDeviceV2) {
+        mutableDevices.value = (mutableDevices.value.filterNot {
+            it.deviceId == device.deviceId || (it.host == device.host && it.port == device.port)
+        } + device).takeLast(32)
+    }
+
+    private fun registerNsd(port: Int) {
+        if (!started.get()) return
+        val info = NsdServiceInfo().apply {
+            serviceName = "bxgv2-" + deviceId.replace("-", "").take(8)
+            serviceType = advertisedServiceType
+            this.port = port
+            setAttribute("label", displayName.take(60))
+            setAttribute("deviceid", deviceId.take(120))
+            setAttribute("manufacturer", Build.MANUFACTURER.take(60))
+            setAttribute("model", Build.MODEL.take(60))
+            setAttribute("code", deviceId.takeLast(6))
+            setAttribute("device_type", deviceType)
+            setAttribute("protocol", HandoffProtocolV2.VERSION.toString())
+        }
+        val listener = object : NsdManager.RegistrationListener {
+            override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
+                if (!started.get()) runCatching { nsd.unregisterService(this) }
+            }
+            override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = Unit
+            override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) = Unit
+            override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = Unit
+        }
+        registrationListener = listener
+        runCatching { nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener) }
+    }
+
+    private fun handleClient(socket: Socket) {
+        socket.use { client ->
+            var transferId = ""
+            try {
+                client.soTimeout = 35_000
+                val line = HandoffProtocolV2.readLineBounded(BufferedInputStream(client.getInputStream(), 4096))
+                    ?: throw IllegalArgumentException("请求为空")
+                val json = JSONObject(line)
+                transferId = json.optString("transferId").ifBlank { json.optString("transfer_id") }.trim().take(80)
+                val type = json.optString("type")
+                if (json.optInt("protocol", -1) != HandoffProtocolV2.VERSION || transferId.isBlank()) {
+                    writePlayAck(client, transferId, false, "rejected", "协议版本或编号无效")
+                    return
+                }
+                if (type == "device_info") {
+                    writeDeviceInfoAck(client, transferId)
+                    return
+                }
+                val target = json.optString("targetDeviceId").ifBlank { json.optString("target_device_id") }.trim()
+                val seriesId = json.optString("seriesId").ifBlank { json.optString("series_id") }.trim()
+                val episode = json.optInt("episode", json.optInt("episodeNumber", -1))
+                val positionMs = json.optLong("positionMs", json.optLong("position_ms", -1L))
+                val invalid = HandoffProtocolV2.validatePlayRequest(
+                    json.optInt("protocol", -1), type, transferId, target, deviceId, seriesId, episode, positionMs,
+                )
+                if (invalid != null) {
+                    writePlayAck(client, transferId, false, "rejected", invalid)
+                    return
+                }
+                if (isDuplicateAndClaim(transferId)) {
+                    writePlayAck(client, transferId, false, "duplicate", "重复请求已忽略")
+                    return
+                }
+                val handler = onPlay ?: run {
+                    writePlayAck(client, transferId, false, "rejected", "接收端已关闭")
+                    return
+                }
+                val request = HandoffPlayRequestV2(
+                    transferId = transferId,
+                    seriesId = seriesId,
+                    episode = episode,
+                    positionMs = positionMs,
+                    seriesTitle = json.optString("seriesTitle").replace('\n', ' ').take(120),
+                    senderName = json.optString("senderName").replace('\n', ' ').take(60),
+                )
+                val latch = CountDownLatch(1)
+                val done = AtomicBoolean(false)
+                val outcome = AtomicReference(HandoffPlayReplyV2(false, "failed", "播放确认超时"))
+                workerScope.launch {
+                    val reply = try {
+                        handler(request)
+                    } catch (error: Exception) {
+                        HandoffPlayReplyV2(false, "failed", (error.message ?: error.javaClass.simpleName).take(240))
+                    }
+                    if (done.compareAndSet(false, true)) {
+                        outcome.set(reply)
+                        latch.countDown()
+                    }
+                }
+                latch.await(32, TimeUnit.SECONDS)
+                val reply = outcome.get()
+                writePlayAck(client, transferId, HandoffProtocolV2.acceptedPlaying(reply.accepted, reply.state),
+                    if (reply.accepted && reply.state == "playing") "playing" else reply.state.take(40), reply.message.take(240))
+            } catch (error: Exception) {
+                runCatching { writePlayAck(client, transferId, false, "failed", (error.message ?: "接力请求处理异常").take(240)) }
+            } finally {
+                sockets.remove(client)
+            }
+        }
+    }
+
+    private fun queryDeviceInfo(target: HandoffDeviceV2): HandoffDeviceV2? {
+        val reply = exchange(target.host, target.port, JSONObject()
+            .put("protocol", HandoffProtocolV2.VERSION)
+            .put("type", "device_info")
+            .put("transferId", UUID.randomUUID().toString()))
+        if (reply.optString("type") != "device_info_ack" || !reply.optBoolean("accepted")) return null
+        return target.copy(
+            deviceId = reply.optString("deviceId").ifBlank { target.deviceId }.take(120),
+            displayName = reply.optString("displayName").ifBlank { target.displayName }.take(120),
+            shortCode = reply.optString("shortCode").ifBlank { target.shortCode }.take(12),
+            deviceType = reply.optString("deviceType").ifBlank { target.deviceType }.take(20),
+        )
+    }
+
+    private fun exchange(host: InetAddress, port: Int, request: JSONObject): JSONObject {
+        val bytes = (request.toString() + "\n").toByteArray(Charsets.UTF_8)
+        require(bytes.size <= HandoffProtocolV2.MAX_LINE_BYTES) { "Handoff request exceeds 8 KiB." }
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress(host, port), 4_000)
+            socket.soTimeout = 35_000
+            socket.getOutputStream().write(bytes)
+            socket.getOutputStream().flush()
+            val line = HandoffProtocolV2.readLineBounded(BufferedInputStream(socket.getInputStream(), 4096))
+                ?: throw IllegalStateException("接力设备没有返回回执")
+            return JSONObject(line)
+        }
+    }
+
+    private fun writeDeviceInfoAck(socket: Socket, transferId: String) {
+        val response = JSONObject()
+            .put("protocol", HandoffProtocolV2.VERSION)
+            .put("type", "device_info_ack")
+            .put("transferId", transferId)
+            .put("accepted", started.get())
+            .put("deviceId", deviceId)
+            .put("shortCode", deviceId.takeLast(6))
+            .put("displayName", displayName.take(60))
+            .put("manufacturer", Build.MANUFACTURER.take(60))
+            .put("model", Build.MODEL.take(60))
+            .put("deviceType", deviceType)
+            .put("platform", "android")
+            .put("appName", if (deviceType == "tv") "贝小果 TV V2" else "贝小果 V2")
+            .put("appVersion", appVersion.take(40))
+            .put("capabilities", JSONArray(listOf("device_info", "play", "play_ack")))
+        socket.getOutputStream().write((response.toString() + "\n").toByteArray(Charsets.UTF_8))
+        socket.getOutputStream().flush()
+    }
+
+    private fun writePlayAck(socket: Socket, transferId: String, accepted: Boolean, state: String, message: String) {
+        val response = JSONObject()
+            .put("protocol", HandoffProtocolV2.VERSION)
+            .put("type", "play_ack")
+            .put("transferId", transferId)
+            .put("deviceId", deviceId)
+            .put("accepted", accepted && state == "playing")
+            .put("state", state.take(40))
+            .put("message", message.take(240))
+            .put("displayName", displayName.take(60))
+            .put("deviceType", deviceType)
+            .put("platform", "android")
+        socket.getOutputStream().write((response.toString() + "\n").toByteArray(Charsets.UTF_8))
+        socket.getOutputStream().flush()
+    }
+
+    private fun isDuplicateAndClaim(transferId: String): Boolean = synchronized(transferLock) {
+        val now = System.currentTimeMillis()
+        handledTransfers.entries.removeIf { now - it.value > DEDUPE_TTL_MS }
+        if (handledTransfers.containsKey(transferId)) return@synchronized true
+        handledTransfers[transferId] = now
+        while (handledTransfers.size > DEDUPE_CAPACITY) {
+            val iterator = handledTransfers.entries.iterator()
+            if (iterator.hasNext()) {
+                iterator.next()
+                iterator.remove()
+            } else break
+        }
+        false
+    }
+
+    private fun normalizeType(type: String): String = type.trim().removeSuffix(".").lowercase() + "."
+
+}
