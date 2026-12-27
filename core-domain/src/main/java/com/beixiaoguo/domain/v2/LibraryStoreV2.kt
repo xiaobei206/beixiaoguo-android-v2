@@ -32,6 +32,26 @@ data class LibraryRecord(
     val coverUrl: String = "",
 )
 
+/**
+ * Merge playback progress without erasing existing library metadata such as following,
+ * favorites, watched episodes, artwork, or the known episode count.
+ */
+fun LibraryRecord.withPlaybackProgress(
+    title: String,
+    episodeId: String,
+    positionMs: Long,
+    coverUrl: String,
+    episodeCount: Int,
+    updatedAtMs: Long = System.currentTimeMillis(),
+): LibraryRecord = copy(
+    title = title,
+    lastEpisodeId = episodeId,
+    positionMs = positionMs.coerceAtLeast(0L),
+    coverUrl = coverUrl.ifBlank { this.coverUrl },
+    episodeCount = episodeCount.takeIf { it > 0 } ?: this.episodeCount,
+    updatedAtMs = updatedAtMs,
+)
+
 data class LibraryPlaybackSettingsV2(
     val speed: Float = 1.0f,
     val autoplay: Boolean = true,
