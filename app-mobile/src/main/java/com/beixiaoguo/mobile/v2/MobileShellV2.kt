@@ -708,9 +708,7 @@ private fun MineScreenV2(
                     } catch (_: Exception) {
                         -1
                     }
-                    if (index >= 0) {
-                        historyEpisodeNumbers = historyEpisodeNumbers + (record.workId to (index + 1))
-                    }
+                    historyEpisodeNumbers = historyEpisodeNumbers + (record.workId to if (index >= 0) index + 1 else 0)
                 }
             }
         }
@@ -730,7 +728,8 @@ private fun MineScreenV2(
                 subtitle = when {
                     record.lastEpisodeId.isBlank() && record.isFollowing -> "追更中"
                     record.lastEpisodeId.isBlank() -> "本地收藏"
-                    episodeNumber != null -> "最近观看：第 ${episodeNumber} 集"
+                    episodeNumber != null && episodeNumber > 0 -> "最近观看：第 ${episodeNumber} 集"
+                    episodeNumber != null -> "有观看记录"
                     section == "历史" -> "正在读取分集信息…"
                     else -> "有观看记录 · 点击继续"
                 },
