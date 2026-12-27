@@ -4,12 +4,13 @@
 
 ## 当前阶段
 
-- [x] Milestone 1（代码实现）：Core V2 ABI v2 接入、目录与本地库持久化、播放协调器、CI 构建
-- [x] Milestone 2（代码实现）：手机端 Active/Warmup 双播放器池、分层 Compose 状态、全屏正片、连续播放与观看进度保存
-- [x] Milestone 3（主要代码实现）：TV 播放、诊断、排行榜/选集界面、局域网双向接力
+- [x] Milestone 1（审计基线 100%）：Core V2 ABI v2 接入、目录与本地库持久化、播放协调器、CI 基础构建
+- [ ] Milestone 2（审计基线 88%）：手机端 Active/Warmup 双播放器池、分层 Compose 状态、全屏正片、连续播放与观看进度保存
+- [ ] Milestone 3（审计基线 82%）：TV 播放、诊断、排行榜/选集界面、局域网双向接力
 - [ ] 发布闭环：手机/TV 真机验收、首个签名 Release、应用内更新验证
 
-当前 CI 已覆盖 Core AAR 校验、单元测试、手机 Debug/Release 构建及 TV Debug 构建。CI 通过不等于真实上游播放或实体设备验收通过；发布前仍需完成手机与 TV 真机门禁。
+88% / 82% 为本轮全仓审计给出的 M2/M3 基线。本轮已修复其中列出的 P0/P1 缺陷，但尚未对所有里程碑重新量化，因此不把 M2/M3 标记为完成。
+CI 覆盖 Core AAR 校验、单元测试、手机 Debug/Release 构建及 TV Debug 构建；CI 通过不等于真实上游播放或实体设备验收通过。
 
 ## Core V2 契约
 
