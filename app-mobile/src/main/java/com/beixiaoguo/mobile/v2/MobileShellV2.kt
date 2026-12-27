@@ -769,7 +769,7 @@ private fun FullscreenPlayerScreenV2(
                         onDragCancel = { gestureLabel = "" },
                     ) { change, dragAmount ->
                         if (adjustBrightness) {
-                            brightness = (brightness - dragAmount.y / size.height.coerceAtLeast(1f)).coerceIn(0.05f, 1f)
+                            brightness = (brightness - dragAmount.y / size.height.coerceAtLeast(1)).coerceIn(0.05f, 1f)
                             activity?.window?.let { window ->
                                 val attrs = window.attributes
                                 attrs.screenBrightness = brightness
@@ -779,7 +779,7 @@ private fun FullscreenPlayerScreenV2(
                         } else {
                             val duration = position.durationMs.takeIf { it > 0L } ?: session.media.durationMs
                             if (duration > 0L) {
-                                viewModel.seekFullscreenBy((-dragAmount.x / size.width.coerceAtLeast(1f) * duration).toLong())
+                                viewModel.seekFullscreenBy((-dragAmount.x / size.width.coerceAtLeast(1) * duration).toLong())
                                 gestureLabel = "进度 " + formatTimeV2(viewModel.currentPlaybackPositionMs())
                             }
                         }
