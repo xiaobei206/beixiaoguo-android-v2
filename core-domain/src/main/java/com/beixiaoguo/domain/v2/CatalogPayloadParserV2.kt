@@ -67,7 +67,24 @@ object CatalogPayloadParserV2 {
         val cursor = firstText(containers, "cursor", "next_cursor", "nextCursor", "next_offset",
             "nextOffset", "page_token", "pageToken", "page_cursor", "pageCursor", "next")
         val hasMore = firstBoolean(containers, "has_more", "hasMore") ?: cursor.isNotBlank()
-        return CatalogPageV2(chosen.second, cursor.takeIf { hasMore && it.isNotBlank() }.orEmpty(), hasMore && cursor.isNotBlank())
+        val dateRows = firstArray(containers, "dates", "date_list", "dateList", "available_dates",
+            "availableDates", "release_dates", "releaseDates")
+        val dates = buildList {
+            for (index in 0 until minOf(dateRows?.length() ?: 0, 128)) {
+                val item = dateRows?.opt(index)
+                val rawDate = if (item is JSONObject) {
+                    firstText(listOf(item), "date", "value", "day", "publish_at", "publishAt")
+                } else item?.toString().orEmpty()
+                val normalized = rawDate.trim().replace("-", "").replace("/", "")
+                if (normalized.matches(Regex("\\d{8}"))) add(normalized)
+            }
+        }.distinct().sortedDescending()
+        return CatalogPageV2(
+            chosen.second,
+            cursor.takeIf { hasMore && it.isNotBlank() }.orEmpty(),
+            hasMore && cursor.isNotBlank(),
+            dates,
+        )
     }
 
     /** Parses the normalized array returned by Core V2's real SeriesSeasons ABI operation. */

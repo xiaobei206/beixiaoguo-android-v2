@@ -114,7 +114,7 @@ fun SmoothDanmakuLayer(
                         )
                     )
                 }
-            }
+            }.sortedBy { it.enterMs }
         }
     }
 
@@ -130,7 +130,7 @@ fun SmoothDanmakuLayer(
         val currentMs = nowMs
         if (width <= 0f || currentMs < 0L) return@Canvas
         for (flight in flights) {
-            if (flight.enterMs > currentMs) continue
+            if (flight.enterMs > currentMs) break
             if (currentMs >= flight.leaveMs) continue
             val duration = (flight.leaveMs - flight.enterMs).coerceAtLeast(1L)
             val progress = (currentMs - flight.enterMs).toFloat() / duration.toFloat()

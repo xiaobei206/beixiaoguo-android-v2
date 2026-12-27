@@ -439,6 +439,7 @@ private fun NewReleaseScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2
     val scope = rememberCoroutineScope()
     var date by rememberSaveable { mutableStateOf(SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date())) }
     var page by remember { mutableStateOf(CatalogPageV2(emptyList())) }
+    var availableDates by remember { mutableStateOf(emptyList<String>()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var cursor by remember { mutableStateOf("") }
@@ -449,6 +450,7 @@ private fun NewReleaseScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2
         try {
             page = catalog.newReleasePage(date)
             cursor = page.cursor
+            if (page.dates.isNotEmpty()) availableDates = page.dates
         } catch (failure: Exception) {
             page = CatalogPageV2(emptyList())
             error = "新剧日历加载失败（" + failure.javaClass.simpleName + "）"
@@ -462,6 +464,15 @@ private fun NewReleaseScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2
             OutlinedButton(onClick = { date = shiftDate(date, -1) }) { Text("前一天") }
             Text(date.take(4) + "-" + date.substring(4, 6) + "-" + date.substring(6, 8), color = Color.White, modifier = Modifier.weight(1f))
             OutlinedButton(onClick = { date = shiftDate(date, 1) }) { Text("后一天") }
+        }
+        if (availableDates.isNotEmpty()) {
+            LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(availableDates, key = { it }) { option ->
+                    OutlinedButton(onClick = { date = option }) {
+                        Text((if (date == option) "• " else "") + option.take(4) + "-" + option.substring(4, 6) + "-" + option.substring(6, 8))
+                    }
+                }
+            }
         }
         when {
             loading -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(24.dp))
@@ -486,7 +497,12 @@ private fun NewReleaseScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2
                         scope.launch {
                             runCatching { catalog.newReleasePage(date, oldCursor) }
                                 .onSuccess { next ->
-                                    page = CatalogPageV2(page.items + next.items.filterNot { row -> page.items.any { it.hardKey == row.hardKey } }, next.cursor, next.hasMore)
+                                    page = CatalogPageV2(
+                                        page.items + next.items.filterNot { row -> page.items.any { it.hardKey == row.hardKey } },
+                                        next.cursor,
+                                        next.hasMore,
+                                        next.dates.ifEmpty { page.dates },
+                                    )
                                     cursor = next.cursor
                                 }
                                 .onFailure { error = "继续加载失败（" + it.javaClass.simpleName + "）" }

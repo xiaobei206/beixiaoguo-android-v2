@@ -32,6 +32,8 @@ data class CatalogPageV2(
     val items: List<WorkCardV2>,
     val cursor: String = "",
     val hasMore: Boolean = false,
+    /** Dates advertised by the release-calendar endpoint, normalized to yyyyMMdd. */
+    val dates: List<String> = emptyList(),
 )
 
 data class SeriesSeasonV2(
