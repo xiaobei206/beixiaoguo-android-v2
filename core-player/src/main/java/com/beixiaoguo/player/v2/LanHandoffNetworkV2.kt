@@ -469,6 +469,7 @@ class LanHandoffNetworkV2(
         false
     }
 
-    private fun normalizeType(type: String): String = type.trim().removeSuffix(".").lowercase() + "."
+    private fun normalizeType(type: String): String =
+        type.trim().lowercase().removeSuffix(".local.").removeSuffix(".") + "."
 
 }

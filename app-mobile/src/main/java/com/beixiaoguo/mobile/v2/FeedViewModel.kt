@@ -433,6 +433,8 @@ class FeedViewModel(
     fun startFullscreenPlayback(card: WorkCardV2, detail: WorkDetailV2, episodeIndex: Int, resumePositionMs: Long = 0L) {
         val episode = detail.episodes.getOrNull(episodeIndex) ?: return
         if (!episode.playable) return
+        endedFullscreenKey = ""
+        player.pauseForBackground()
         if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
         fullscreenJob?.cancel()
         val generation = ++fullscreenGeneration
@@ -616,6 +618,8 @@ class FeedViewModel(
     }
 
     fun loadDetailAndStartFullscreen(card: WorkCardV2) {
+        // Pause recommendation playback while Core detail/stream resolution is in flight.
+        player.pauseForBackground()
         viewModelScope.launch {
             try {
                 val detail = catalog.getSeriesDetailModel(card)

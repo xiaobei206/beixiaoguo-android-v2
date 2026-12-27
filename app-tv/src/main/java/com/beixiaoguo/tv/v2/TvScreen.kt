@@ -402,7 +402,7 @@ private fun TvImmersivePlayerOverlay(
                     Key.DirectionRight -> if (!controlsVisible) { viewModel.seekBy(15_000L); touch(); true } else false
                     Key.MediaPlayPause -> { viewModel.togglePlayback(); touch(); true }
                     Key.DirectionUp, Key.DirectionDown -> {
-                        if (!controlsVisible) {
+                        if (!episodesVisible) {
                             touch()
                             episodesVisible = true
                             true
