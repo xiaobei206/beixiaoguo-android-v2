@@ -46,6 +46,18 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Leaderboard
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Leaderboard
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -171,12 +183,8 @@ private fun parseRankContentGroupsV2(raw: String): List<RankContentGroupV2> {
     return output.values.toList()
 }
 
-private enum class MobileTabV2(val label: String, val glyph: String) {
-    FEED("推荐", "推"),
-    RANK("排行榜", "榜"),
-    NEW("新剧", "新"),
-    SEARCH("搜索", "搜"),
-    MINE("我的", "我"),
+private enum class MobileTabV2(val label: String) {
+    FEED("推荐"), RANK("排行榜"), NEW("新剧"), SEARCH("搜索"), MINE("我的"),
 }
 
 @Composable
@@ -243,7 +251,17 @@ fun MobileShellV2(
                         NavigationBarItem(
                             selected = tab == item,
                             onClick = { tab = item },
-                            icon = { Text(item.glyph, fontWeight = FontWeight.Bold) },
+                            icon = {
+                                val selected = tab == item
+                                val image = when (item) {
+                                    MobileTabV2.FEED -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
+                                    MobileTabV2.RANK -> if (selected) Icons.Filled.Leaderboard else Icons.Outlined.Leaderboard
+                                    MobileTabV2.NEW -> if (selected) Icons.Filled.CalendarMonth else Icons.Outlined.CalendarMonth
+                                    MobileTabV2.SEARCH -> if (selected) Icons.Filled.Search else Icons.Outlined.Search
+                                    MobileTabV2.MINE -> if (selected) Icons.Filled.Star else Icons.Outlined.Star
+                                }
+                                Icon(image, contentDescription = item.label)
+                            },
                             label = { Text(item.label, fontSize = 10.sp) },
                         )
                     }

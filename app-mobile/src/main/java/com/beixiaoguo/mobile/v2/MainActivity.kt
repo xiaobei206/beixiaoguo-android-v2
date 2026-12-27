@@ -11,6 +11,7 @@ import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,7 +26,7 @@ import com.beixiaoguo.mobile.v2.update.UpdateDialog
 import com.beixiaoguo.mobile.v2.update.UpdateInfo
 import com.beixiaoguo.mobile.v2.update.UpdateUiState
 import com.beixiaoguo.player.v2.LanHandoffNetworkV2
-import androidx.compose.material3.MaterialTheme
+import com.beixiaoguo.mobile.v2.ui.BeixiaoguoTheme
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -74,6 +75,7 @@ class MainActivity : ComponentActivity() {
     @Suppress("UNCHECKED_CAST")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val app = application as BeixiaoguoMobileApp
         handoffEnabled = getSharedPreferences("beixiaoguo-v2-handoff", MODE_PRIVATE)
             .getBoolean("enabled", false)
@@ -98,7 +100,7 @@ class MainActivity : ComponentActivity() {
         val feedViewModel = ViewModelProvider(this, feedFactory)[FeedViewModel::class.java]
         this.feedViewModel = feedViewModel
         setContent {
-            MaterialTheme {
+            BeixiaoguoTheme {
                 Box(Modifier.fillMaxSize()) {
                     MobileShellV2(
                         viewModel = feedViewModel,
