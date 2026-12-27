@@ -4,14 +4,21 @@ import android.view.TextureView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.beixiaoguo.domain.v2.CoreCatalogV2
+import com.beixiaoguo.domain.v2.DanmakuMessageV2
+import com.beixiaoguo.domain.v2.DanmakuPayloadParserV2
 import com.beixiaoguo.domain.v2.EpisodeV2
+import com.beixiaoguo.domain.v2.LibraryPlaybackSettingsV2
 import com.beixiaoguo.domain.v2.LibraryRecord
 import com.beixiaoguo.domain.v2.LibraryStoreV2
 import com.beixiaoguo.domain.v2.WorkCardV2
+import com.beixiaoguo.domain.v2.WorkDetailV2
+import com.beixiaoguo.ffi.v2.CoreV2Gateway
 import com.beixiaoguo.player.v2.PlayerPoolSnapshot
 import com.beixiaoguo.player.v2.PreparedMediaStream
 import com.beixiaoguo.player.v2.PlaybackStatus
+import com.beixiaoguo.player.v2.SeamlessEpisodeQueueController
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,6 +40,10 @@ data class FeedUiState(
     val cursor: String = "",
     val hasMore: Boolean = false,
     val favoriteKeys: Set<String> = emptySet(),
+    val followingKeys: Set<String> = emptySet(),
+    val danmaku: List<DanmakuMessageV2> = emptyList(),
+    val selectedChannel: String = "推荐",
+    val playbackSettings: LibraryPlaybackSettingsV2 = LibraryPlaybackSettingsV2(),
     val availableVariants: List<String> = emptyList(),
     val selectedVariantLabel: String = "",
     val playerSnapshot: PlayerPoolSnapshot = PlayerPoolSnapshot(),
@@ -45,39 +56,61 @@ private data class PreparedFeedEpisode(
     val resumePositionMs: Long = 0L,
 )
 
+data class MobileEpisodeSessionV2(
+    val card: WorkCardV2,
+    val detail: WorkDetailV2,
+    val episodeIndex: Int,
+    val logicalKey: String,
+    val media: PreparedMediaStream,
+    val resumePositionMs: Long = 0L,
+) {
+    val episode: EpisodeV2 get() = detail.episodes[episodeIndex]
+}
+
 /** Low-frequency catalog/feed state. PlayerViewModel owns playback and position flows. */
 class FeedViewModel(
     private val catalog: CoreCatalogV2,
     private val player: PlayerViewModel,
+    private val gateway: CoreV2Gateway,
     private val libraryStore: LibraryStoreV2,
     private val awaitLibraryReady: suspend () -> Unit,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(FeedUiState(loading = true))
     val state: StateFlow<FeedUiState> = mutableState.asStateFlow()
+    val position = player.position
+    val playbackUiState = player.uiState
+    private val mutableFullscreenPlayback = MutableStateFlow<MobileEpisodeSessionV2?>(null)
+    val fullscreenPlayback: StateFlow<MobileEpisodeSessionV2?> = mutableFullscreenPlayback.asStateFlow()
     private val preparedByKey = linkedMapOf<String, PreparedFeedEpisode>()
     private val preparingByKey = linkedMapOf<String, kotlinx.coroutines.Job>()
     private val textureByKey = linkedMapOf<String, TextureView>()
     private var selectedChannel = "推荐"
     private var refreshInProgress = false
     private var loadMoreInProgress = false
+    private var fullscreenJob: Job? = null
+    private var fullscreenGeneration = 0L
+    private val requestedDanmakuStreams = LinkedHashSet<String>()
+    private val mobileQueueLazy = lazy(LazyThreadSafetyMode.NONE) {
+        SeamlessEpisodeQueueController(
+            scope = viewModelScope,
+            orchestrator = player.playback,
+            pool = player.pool,
+            keyPrefix = "mobile:",
+            onAutoAdvanced = ::onMobileQueueAdvanced,
+        )
+    }
+    private val mobileQueue by mobileQueueLazy
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
-        player.onActiveMediaReplaced = { key, replacement ->
-            val existing = preparedByKey[key]
-            if (existing != null) preparedByKey[key] = existing.copy(media = replacement)
-            if (mutableState.value.cards.getOrNull(mutableState.value.currentIndex)?.hardKey == key &&
-                player.activeKey() == key
-            ) {
-                mutableState.value = mutableState.value.copy(playbackError = "")
-            }
-        }
+        player.onActiveMediaReplaced = { key, replacement -> onActiveMediaReplaced(key, replacement) }
         refresh()
         viewModelScope.launch {
             awaitLibraryReady()
             libraryStore.records.collect { records ->
                 val favoriteKeys = records.values.asSequence().filter { it.isFavorite }.map { it.workId }.toSet()
-                mutableState.value = mutableState.value.copy(favoriteKeys = favoriteKeys)
+                val followingKeys = records.values.asSequence().filter { it.isFollowing }.map { it.workId }.toSet()
+                mutableState.value = mutableState.value.copy(favoriteKeys = favoriteKeys, followingKeys = followingKeys)
             }
         }
         viewModelScope.launch {
@@ -93,16 +126,13 @@ class FeedViewModel(
                 val existing = libraryStore.records.value[card.hardKey]
                 val sameEpisode = existing?.lastEpisodeId == prepared.episode.id
                 if (sameEpisode && kotlin.math.abs(position.positionMs - (existing?.positionMs ?: 0L)) < 8_000L) continue
-                libraryStore.upsert(
-                    LibraryRecord(
-                        workId = card.hardKey,
-                        title = card.title,
-                        lastEpisodeId = prepared.episode.id,
-                        positionMs = position.positionMs.coerceAtLeast(0L),
-                        isFavorite = existing?.isFavorite ?: false,
-                        updatedAtMs = System.currentTimeMillis(),
-                    )
-                )
+                persistProgress(card, prepared.episode, position.positionMs, existing)
+
+            }
+        }
+        viewModelScope.launch {
+            libraryStore.playbackSettings.collect { settings ->
+                mutableState.value = mutableState.value.copy(playbackSettings = settings)
             }
         }
         viewModelScope.launch {
@@ -137,14 +167,16 @@ class FeedViewModel(
             try {
                 awaitLibraryReady()
                 val page = catalog.discoverPage(selectedChannel)
+                val visibleItems = page.items.filter { it.hardKey !in libraryStore.notInterestedWorkIds.value }
                 val activeKey = player.activeKey()
                 if (activeKey.isNotBlank()) player.stopActiveIfBound(activeKey)
                 releaseEverythingExcept(emptySet())
                 mutableState.value = mutableState.value.copy(
-                    cards = page.items,
+                    cards = visibleItems,
+                    selectedChannel = selectedChannel,
                     currentIndex = 0,
                     loading = false,
-                    error = if (page.items.isEmpty()) "当前频道暂无可展示的短剧。" else "",
+                    error = if (visibleItems.isEmpty()) "当前频道暂无可展示的短剧。" else "",
                     playbackError = "",
                     cursor = page.cursor,
                     hasMore = page.hasMore && page.cursor.isNotBlank(),
@@ -163,6 +195,54 @@ class FeedViewModel(
         }
     }
 
+    fun setChannel(channel: String) {
+        val normalized = channel.trim().takeIf { it in setOf("推荐", "真人剧", "漫剧", "找剧") } ?: "推荐"
+        if (normalized == selectedChannel) return
+        selectedChannel = normalized
+        mutableState.value = mutableState.value.copy(selectedChannel = normalized)
+        refresh()
+    }
+
+    fun loadDifferentBatch() {
+        val snapshot = mutableState.value
+        if (refreshInProgress) return
+        val cursor = snapshot.cursor
+        if (!snapshot.hasMore || cursor.isBlank()) {
+            refresh()
+            return
+        }
+        refreshInProgress = true
+        viewModelScope.launch {
+            try {
+                awaitLibraryReady()
+                val page = catalog.discoverPage(selectedChannel, cursor)
+                val visibleItems = page.items.filter { it.hardKey !in libraryStore.notInterestedWorkIds.value }
+                val activeKey = player.activeKey()
+                if (activeKey.isNotBlank()) player.stopActiveIfBound(activeKey)
+                releaseEverythingExcept(emptySet())
+                mutableState.value = mutableState.value.copy(
+                    cards = visibleItems,
+                    currentIndex = 0,
+                    loading = false,
+                    error = if (visibleItems.isEmpty()) "没有更多内容，刷新试试。" else "",
+                    playbackError = "",
+                    cursor = page.cursor,
+                    hasMore = page.hasMore && page.cursor.isNotBlank(),
+                )
+                ensureWindow()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.value = mutableState.value.copy(
+                    loading = false,
+                    error = "换一批失败（" + error.javaClass.simpleName + "）",
+                )
+            } finally {
+                refreshInProgress = false
+            }
+        }
+    }
+
     fun onPageSettled(index: Int) {
         val snapshot = mutableState.value
         if (snapshot.cards.isEmpty()) return
@@ -170,6 +250,7 @@ class FeedViewModel(
         val card = snapshot.cards[nextIndex]
         val wasPromoted = player.promoteWarmupIfMatches(card.hardKey)
         mutableState.value = snapshot.copy(currentIndex = nextIndex, playbackError = "")
+        preparedByKey[card.hardKey]?.let { loadDanmakuForMedia(card, it.media) }
         if (!wasPromoted) {
             preparedByKey[card.hardKey]?.let { prepared ->
                 textureByKey[card.hardKey]?.let { texture ->
@@ -223,17 +304,65 @@ class FeedViewModel(
             awaitLibraryReady()
             val existing = libraryStore.records.value[card.hardKey]
             libraryStore.upsert(
-                LibraryRecord(
-                    workId = card.hardKey,
+                (existing ?: LibraryRecord(workId = card.hardKey, title = card.title)).copy(
                     title = card.title,
-                    lastEpisodeId = existing?.lastEpisodeId.orEmpty(),
-                    positionMs = existing?.positionMs ?: 0L,
+                    coverUrl = card.coverUrl,
+                    episodeCount = card.episodeCount,
                     isFavorite = !(existing?.isFavorite ?: false),
                     updatedAtMs = System.currentTimeMillis(),
                 )
             )
         }
     }
+
+    fun toggleFollowing(card: WorkCardV2) {
+        viewModelScope.launch {
+            awaitLibraryReady()
+            val existing = libraryStore.records.value[card.hardKey]
+            libraryStore.setFollowing(
+                workId = card.hardKey,
+                title = card.title,
+                following = !(existing?.isFollowing ?: false),
+                coverUrl = card.coverUrl,
+                episodeCount = card.episodeCount,
+            )
+        }
+    }
+
+    fun markNotInterested(card: WorkCardV2) {
+        viewModelScope.launch {
+            awaitLibraryReady()
+            libraryStore.setNotInterested(card.hardKey, true)
+            val snapshot = mutableState.value
+            val remaining = snapshot.cards.filterNot { it.hardKey == card.hardKey }
+            val nextIndex = snapshot.currentIndex.coerceAtMost((remaining.size - 1).coerceAtLeast(0))
+            mutableState.value = snapshot.copy(cards = remaining, currentIndex = nextIndex, playbackError = "")
+            preparedByKey.remove(card.hardKey)?.let { prepared ->
+                player.stopActiveIfBound(card.hardKey)
+                player.discardIfBound(card.hardKey)
+                viewModelScope.launch { runCatching { player.releaseMediaStream(prepared.media.streamId) } }
+            }
+            ensureWindow()
+        }
+    }
+
+    fun toggleEpisodeWatched(card: WorkCardV2, index: Int, watched: Boolean) {
+        viewModelScope.launch {
+            awaitLibraryReady()
+            libraryStore.setEpisodeWatched(card.hardKey, card.title, index, watched, card.coverUrl, card.episodeCount)
+        }
+    }
+
+    fun addSearchHistory(query: String) {
+        viewModelScope.launch { libraryStore.addSearchHistory(query) }
+    }
+
+    fun toggleFavoriteFromSaved(card: WorkCardV2) = toggleFavorite(card)
+
+    fun seekFeed(positionMs: Long) = player.seekTo(positionMs)
+    fun setFeedScrubbing(scrubbing: Boolean) = player.setScrubbingSeekMode(scrubbing)
+    fun currentPlaybackPositionMs(): Long = player.currentPositionMs()
+    fun isPlayingFeed(cardKey: String): Boolean = player.activeKey() == cardKey && player.uiState.value.isPlaying
 
     fun retrySelected() {
         val card = mutableState.value.cards.getOrNull(mutableState.value.currentIndex) ?: return
@@ -259,29 +388,270 @@ class FeedViewModel(
         viewModelScope.launch {
             runCatching {
                 awaitLibraryReady()
-                val snapshot = mutableState.value
-                val card = snapshot.cards.getOrNull(snapshot.currentIndex)
-                val prepared = card?.let { preparedByKey[it.hardKey] }
-                val position = player.position.value
-                if (card != null && prepared != null &&
-                    player.isActiveBinding(card.hardKey, prepared.media.streamId) &&
-                    position.episodeId == prepared.episode.id && position.positionMs > 0L
+                val full = mutableFullscreenPlayback.value
+                val currentPosition = player.position.value
+                if (full != null && player.isActiveBinding(full.logicalKey, full.media.streamId) &&
+                    currentPosition.episodeId == full.media.episodeId && currentPosition.positionMs > 0L
                 ) {
-                    val existing = libraryStore.records.value[card.hardKey]
-                    libraryStore.upsert(
-                        LibraryRecord(
-                            workId = card.hardKey,
-                            title = card.title,
-                            lastEpisodeId = prepared.episode.id,
-                            positionMs = position.positionMs.coerceAtLeast(0L),
-                            isFavorite = existing?.isFavorite ?: false,
-                            updatedAtMs = System.currentTimeMillis(),
-                        )
-                    )
+                    persistProgress(full.card, full.episode, currentPosition.positionMs)
+                } else {
+                    val snapshot = mutableState.value
+                    val card = snapshot.cards.getOrNull(snapshot.currentIndex)
+                    val prepared = card?.let { preparedByKey[it.hardKey] }
+                    if (card != null && prepared != null &&
+                        player.isActiveBinding(card.hardKey, prepared.media.streamId) &&
+                        currentPosition.episodeId == prepared.episode.id && currentPosition.positionMs > 0L
+                    ) {
+                        persistProgress(card, prepared.episode, currentPosition.positionMs)
+                    }
                 }
                 libraryStore.flushNow()
             }
         }
+    }
+
+    fun startFullscreenPlayback(card: WorkCardV2, detail: WorkDetailV2, episodeIndex: Int, resumePositionMs: Long = 0L) {
+        val episode = detail.episodes.getOrNull(episodeIndex) ?: return
+        if (!episode.playable) return
+        if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
+        fullscreenJob?.cancel()
+        val generation = ++fullscreenGeneration
+        fullscreenJob = viewModelScope.launch {
+            var resolved: PreparedMediaStream? = null
+            try {
+                awaitLibraryReady()
+                val media = player.prepareEpisode(episode.id)
+                resolved = media
+                if (generation != fullscreenGeneration) {
+                    runCatching { player.releaseMediaStream(media.streamId) }
+                    return@launch
+                }
+                val previous = mutableFullscreenPlayback.value
+                val previousActiveKey = player.activeKey()
+                if (previousActiveKey.isNotBlank()) player.stopActiveIfBound(previousActiveKey)
+                val logicalKey = "mobile:" + card.hardKey + "#" + episode.id
+                player.setSpeed(libraryStore.playbackSettings.value.speed)
+                player.startActive(logicalKey, media, resumePositionMs.coerceAtLeast(0L))
+                val session = MobileEpisodeSessionV2(card, detail, episodeIndex, logicalKey, media, resumePositionMs.coerceAtLeast(0L))
+                mutableFullscreenPlayback.value = session
+                if (previous != null && previous.media.streamId != media.streamId) {
+                    player.forgetMediaStreamRecord(previous.media.streamId)
+                    runCatching { player.releaseMediaStream(previous.media.streamId) }
+                }
+                resolved = null
+                loadDanmakuForMedia(card, media)
+                mobileQueue.startTracking(
+                    card, detail, episodeIndex, logicalKey, media,
+                    enabled = libraryStore.playbackSettings.value.autoplay,
+                )
+            } catch (cancelled: CancellationException) {
+                resolved?.let { runCatching { player.releaseMediaStream(it.streamId) } }
+                throw cancelled
+            } catch (error: Exception) {
+                resolved?.let { runCatching { player.releaseMediaStream(it.streamId) } }
+                if (generation == fullscreenGeneration) {
+                    mutableState.value = mutableState.value.copy(
+                        playbackError = "正片起播失败（" + error.javaClass.simpleName + "）",
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeFullscreenPlayback() {
+        fullscreenJob?.cancel()
+        fullscreenGeneration += 1L
+        if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
+        val session = mutableFullscreenPlayback.value ?: return
+        mutableFullscreenPlayback.value = null
+        player.stopActiveIfBound(session.logicalKey)
+        player.forgetMediaStreamRecord(session.media.streamId)
+        viewModelScope.launch {
+            runCatching { player.releaseMediaStream(session.media.streamId) }
+            ensureWindow()
+        }
+    }
+
+    fun attachFullscreenTexture(session: MobileEpisodeSessionV2, texture: TextureView) {
+        player.bindTextureForKey(session.logicalKey, texture)
+        if (!player.isActiveBinding(session.logicalKey, session.media.streamId)) {
+            player.startActive(session.logicalKey, session.media, session.resumePositionMs)
+            player.bindTextureForKey(session.logicalKey, texture)
+        }
+    }
+
+    fun detachFullscreenTexture(texture: TextureView) = player.detachTexture(texture)
+
+    fun toggleFullscreenPlayback() = player.togglePlayback()
+    fun pauseFullscreenPlayback() = player.pausePlayback()
+
+    fun setFullscreenSpeed(speed: Float) {
+        val next = speed.coerceIn(0.5f, 5.0f)
+        player.setSpeed(next)
+        viewModelScope.launch {
+            libraryStore.updatePlaybackSettings(libraryStore.playbackSettings.value.copy(speed = next))
+        }
+    }
+
+    fun seekFullscreen(positionMs: Long) = player.seekTo(positionMs)
+    fun seekFullscreenBy(deltaMs: Long) = player.seekBy(deltaMs)
+    fun setScrubbingSeekMode(scrubbing: Boolean) = player.setScrubbingSeekMode(scrubbing)
+    fun currentPlaybackPositionMs(): Long = player.currentPositionMs()
+
+    fun toggleFullscreenAutoplay() {
+        viewModelScope.launch {
+            val settings = libraryStore.playbackSettings.value
+            val updated = settings.copy(autoplay = !settings.autoplay)
+            libraryStore.updatePlaybackSettings(updated)
+            val session = mutableFullscreenPlayback.value
+            if (!updated.autoplay) {
+                if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
+            } else if (session != null) {
+                mobileQueue.startTracking(session.card, session.detail, session.episodeIndex, session.logicalKey, session.media, enabled = true)
+            }
+        }
+    }
+
+    fun toggleDanmaku() {
+        viewModelScope.launch {
+            val settings = libraryStore.playbackSettings.value
+            libraryStore.updatePlaybackSettings(settings.copy(danmakuEnabled = !settings.danmakuEnabled))
+        }
+    }
+
+    fun cycleFullscreenQuality() {
+        val session = mutableFullscreenPlayback.value ?: return
+        val variants = session.media.variants
+        if (variants.size < 2) return
+        val index = variants.indexOfFirst { it.label == session.media.variantLabel }.coerceAtLeast(0)
+        player.switchVariant(variants[(index + 1) % variants.size].label)
+    }
+
+    fun playEpisodeFromFullscreen(index: Int) {
+        val session = mutableFullscreenPlayback.value ?: return
+        val episode = session.detail.episodes.getOrNull(index) ?: return
+        if (!episode.playable) return
+        val saved = libraryStore.records.value[session.card.hardKey]
+        val savedPosition = if (saved?.lastEpisodeId == episode.id) saved.positionMs else 0L
+        val resume = if (savedPosition > 5_000L &&
+            (episode.durationMs <= 0L || savedPosition < episode.durationMs - 10_000L)
+        ) (savedPosition - 3_000L).coerceAtLeast(0L) else 0L
+        startFullscreenPlayback(session.card, session.detail, index, resume)
+    }
+
+    fun loadDetailAndStartFullscreen(card: WorkCardV2) {
+        viewModelScope.launch {
+            try {
+                val detail = catalog.getSeriesDetailModel(card)
+                val record = libraryStore.records.value[card.hardKey]
+                val index = detail.episodes.indexOfFirst { it.playable && it.id == record?.lastEpisodeId }
+                    .takeIf { it >= 0 } ?: detail.episodes.indexOfFirst { it.playable }
+                if (index >= 0) {
+                    val episode = detail.episodes[index]
+                    val savedPosition = if (record?.lastEpisodeId == episode.id) record.positionMs else 0L
+                    val resume = if (savedPosition > 5_000L &&
+                        (episode.durationMs <= 0L || savedPosition < episode.durationMs - 10_000L)
+                    ) (savedPosition - 3_000L).coerceAtLeast(0L) else 0L
+                    startFullscreenPlayback(card, detail, index, resume)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.value = mutableState.value.copy(playbackError = "详情加载失败（" + error.javaClass.simpleName + "）")
+            }
+        }
+    }
+
+    suspend fun buildDiagnosticsReport(): String {
+        val proxyStatus = runCatching { gateway.mediaProxyStatusJson() }
+            .getOrElse { "{\"unavailable\":\"" + it.javaClass.simpleName + "\"}" }
+        val session = mutableFullscreenPlayback.value
+        return org.json.JSONObject()
+            .put("app", "beixiaoguo-android-v2")
+            .put("createdAtMs", System.currentTimeMillis())
+            .put("playing", player.uiState.value.isPlaying)
+            .put("episodeId", player.position.value.episodeId.take(256))
+            .put("positionMs", player.position.value.positionMs.coerceAtLeast(0L))
+            .put("durationMs", player.position.value.durationMs.coerceAtLeast(0L))
+            .put("decoder", player.uiState.value.decoderName.take(80))
+            .put("codec", session?.media?.codec.orEmpty().take(80))
+            .put("mediaProxyStatus", runCatching { org.json.JSONObject(proxyStatus) }
+                .getOrElse { org.json.JSONObject().put("status", "unparsed") })
+            .toString()
+            .take(48 * 1024)
+    }
+
+    private fun onActiveMediaReplaced(key: String, replacement: PreparedMediaStream) {
+        val session = mutableFullscreenPlayback.value
+        if (session != null && session.logicalKey == key) {
+            if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
+            val updated = session.copy(media = replacement)
+            mutableFullscreenPlayback.value = updated
+            if (libraryStore.playbackSettings.value.autoplay) {
+                mobileQueue.startTracking(updated.card, updated.detail, updated.episodeIndex, key, replacement, enabled = true)
+            }
+        } else {
+            val existing = preparedByKey[key]
+            if (existing != null) preparedByKey[key] = existing.copy(media = replacement)
+            if (mutableState.value.cards.getOrNull(mutableState.value.currentIndex)?.hardKey == key &&
+                player.activeKey() == key
+            ) mutableState.value = mutableState.value.copy(playbackError = "")
+        }
+    }
+
+    private fun onMobileQueueAdvanced(card: WorkCardV2, detail: WorkDetailV2, index: Int, logicalKey: String, media: PreparedMediaStream) {
+        val previous = mutableFullscreenPlayback.value
+        if (previous != null && previous.media.streamId != media.streamId) player.forgetMediaStreamRecord(previous.media.streamId)
+        if (index !in detail.episodes.indices) return
+        val session = MobileEpisodeSessionV2(card, detail, index, logicalKey, media)
+        mutableFullscreenPlayback.value = session
+        player.playback.updateUiState {
+            it.copy(
+                status = PlaybackStatus.PLAYING,
+                episodeId = media.episodeId,
+                variantTitle = media.variantLabel,
+                decoderName = media.codec,
+                videoWidth = media.width,
+                videoHeight = media.height,
+                availableVariants = media.variants.map { variant -> variant.label },
+                isPlaying = true,
+                errorMessage = "",
+            )
+        }
+        loadDanmakuForMedia(card, media)
+    }
+
+    private fun loadDanmakuForMedia(card: WorkCardV2, media: PreparedMediaStream) {
+        if (!requestedDanmakuStreams.add(media.streamId)) return
+        while (requestedDanmakuStreams.size > 32) requestedDanmakuStreams.remove(requestedDanmakuStreams.first())
+        viewModelScope.launch {
+            try {
+                val raw = gateway.listDanmaku(card.id, media.episodeId, pageSize = 500, durationMs = media.durationMs)
+                val parsed = DanmakuPayloadParserV2.parse(raw)
+                val session = mutableFullscreenPlayback.value
+                val currentCard = mutableState.value.cards.getOrNull(mutableState.value.currentIndex)
+                if (session?.media?.streamId == media.streamId ||
+                    (currentCard?.hardKey == card.hardKey && preparedByKey[card.hardKey]?.media?.streamId == media.streamId)
+                ) mutableState.value = mutableState.value.copy(danmaku = parsed)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Comments are optional and must not break playback.
+            }
+        }
+    }
+
+    private suspend fun persistProgress(card: WorkCardV2, episode: EpisodeV2, positionMs: Long, existing: LibraryRecord? = libraryStore.records.value[card.hardKey]) {
+        libraryStore.upsert(
+            (existing ?: LibraryRecord(workId = card.hardKey, title = card.title)).copy(
+                title = card.title,
+                coverUrl = card.coverUrl,
+                episodeCount = card.episodeCount,
+                lastEpisodeId = episode.id,
+                positionMs = positionMs.coerceAtLeast(0L),
+                updatedAtMs = System.currentTimeMillis(),
+            )
+        )
     }
 
     private fun ensureWindow() {
@@ -345,6 +715,7 @@ class FeedViewModel(
         if (key == currentKey && texture != null) {
             player.bindTextureForKey(key, texture)
             if (!player.isActiveBinding(key, prepared.media.streamId)) player.startActive(key, prepared.media, prepared.resumePositionMs)
+            loadDanmakuForMedia(prepared.card, prepared.media)
             mutableState.value = mutableState.value.copy(playbackError = "")
             cleanupOutsideWindow()
         } else if (key == nextKey && player.supportsWarmup && texture != null) {
@@ -400,6 +771,9 @@ class FeedViewModel(
     }
 
     override fun onCleared() {
+        player.onActiveMediaReplaced = null
+        fullscreenJob?.cancel()
+        if (mobileQueueLazy.isInitialized()) runCatching { mobileQueue.close() }
         preparingByKey.values.forEach { it.cancel() }
         preparingByKey.clear()
         player.pauseForBackground()

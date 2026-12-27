@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
         val feedFactory = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 if (modelClass.isAssignableFrom(FeedViewModel::class.java)) {
-                    return FeedViewModel(app.catalog, playerViewModel, app.libraryStore, app::awaitLibraryReady) as T
+                    return FeedViewModel(app.catalog, playerViewModel, app.coreGateway, app.libraryStore, app::awaitLibraryReady) as T
                 }
                 throw IllegalArgumentException("Unknown feed ViewModel: " + modelClass.name)
             }
@@ -93,7 +93,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Box(Modifier.fillMaxSize()) {
-                    FeedScreen(feedViewModel, onCheckUpdate = { checkForUpdates(manual = true) })
+                    MobileShellV2(
+                        viewModel = feedViewModel,
+                        catalog = app.catalog,
+                        gateway = app.coreGateway,
+                        libraryStore = app.libraryStore,
+                        onCheckUpdate = { checkForUpdates(manual = true) },
+                    )
                     updateUiState?.let { state ->
                         UpdateDialog(
                             state = state,

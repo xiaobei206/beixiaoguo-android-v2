@@ -23,8 +23,8 @@ import kotlinx.coroutines.flow.StateFlow
 
 /** Owns player controls and flows; the feed observes only low-frequency state. */
 class PlayerViewModel(
-    private val playback: PlaybackOrchestrator,
-    private val pool: DualPlayerPool,
+    internal val playback: PlaybackOrchestrator,
+    internal val pool: DualPlayerPool,
 ) : ViewModel() {
     val uiState: StateFlow<PlaybackUiState> = playback.uiState
     val position: StateFlow<PlaybackPosition> = playback.position
@@ -250,4 +250,34 @@ class PlayerViewModel(
             it.copy(status = if (wasPlaying) PlaybackStatus.PAUSED else PlaybackStatus.PLAYING, isPlaying = !wasPlaying)
         }
     }
+
+    fun setSpeed(speed: Float) = pool.setSpeed(speed.coerceIn(0.5f, 5.0f))
+
+    fun seekTo(positionMs: Long) {
+        pool.activeSlot.player.seekTo(positionMs.coerceAtLeast(0L))
+    }
+
+    fun seekBy(deltaMs: Long) {
+        val targetPlayer = pool.activeSlot.player
+        val duration = targetPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+        targetPlayer.seekTo((targetPlayer.currentPosition + deltaMs).coerceIn(0L, duration))
+    }
+
+    fun setScrubbingSeekMode(scrubbing: Boolean) = pool.setScrubbingSeekMode(scrubbing)
+
+    fun currentPositionMs(): Long = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
+
+    fun pausePlayback() {
+        pool.activeSlot.player.pause()
+        playback.updateUiState { it.copy(status = PlaybackStatus.PAUSED, isPlaying = false) }
+    }
+
+    fun forgetMediaStreamRecord(streamId: String) {
+        episodeByStreamId.remove(streamId)
+        preparedByStreamId.remove(streamId)
+    }
+
+    fun activeStreamId(): String = pool.activeSlot.boundStreamId
+
+    fun currentDecoderName(): String = uiState.value.decoderName.take(80)
 }

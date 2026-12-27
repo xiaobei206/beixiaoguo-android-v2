@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,11 +34,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
+import com.beixiaoguo.domain.v2.DanmakuMessageV2
 import com.beixiaoguo.domain.v2.WorkCardV2
+import com.beixiaoguo.player.v2.SmoothDanmakuLayer
+import kotlin.math.roundToLong
 
 @Composable
-fun FeedScreen(viewModel: FeedViewModel, onCheckUpdate: () -> Unit = {}) {
+fun FeedScreen(
+    viewModel: FeedViewModel,
+    onCheckUpdate: () -> Unit = {},
+    onOpenSeries: (WorkCardV2) -> Unit = {},
+    onOpenFullscreen: (WorkCardV2) -> Unit = {},
+) {
     val state by viewModel.state.collectAsState()
+    val position by viewModel.position.collectAsState()
+    val playbackState by viewModel.playbackUiState.collectAsState()
     val pagerState = rememberPagerState(pageCount = { state.cards.size })
 
     LaunchedEffect(state.cards.size) {
@@ -88,6 +100,8 @@ fun FeedScreen(viewModel: FeedViewModel, onCheckUpdate: () -> Unit = {}) {
                         isNext && snapshot.warmupKey == card.hardKey -> snapshot.warmupVideoHeight
                         else -> 0
                     }
+                    val playingCard = isCurrent && viewModel.isPlayingFeed(card.hardKey)
+                    val positionMs = if (playingCard) viewModel.currentPlaybackPositionMs() else position.positionMs
                     FeedVideoPage(
                         card = card,
                         isCurrent = isCurrent,
@@ -96,10 +110,23 @@ fun FeedScreen(viewModel: FeedViewModel, onCheckUpdate: () -> Unit = {}) {
                         videoAspectRatio = if (videoWidth > 0 && videoHeight > 0) videoWidth.toFloat() / videoHeight.toFloat() else null,
                         playbackError = if (isCurrent) state.playbackError.ifBlank { snapshot.activeErrorClass } else "",
                         isFavorite = card.hardKey in state.favoriteKeys,
+                        isFollowing = card.hardKey in state.followingKeys,
                         availableVariants = state.availableVariants,
                         selectedVariantLabel = state.selectedVariantLabel,
+                        danmaku = state.danmaku,
+                        danmakuEnabled = state.playbackSettings.danmakuEnabled,
+                        positionMs = positionMs,
+                        durationMs = playbackState.durationMs.takeIf { it > 0L } ?: position.durationMs,
+                        isPlaying = playingCard,
                         onSwitchQuality = viewModel::cycleQuality,
                         onToggleFavorite = { viewModel.toggleFavorite(card) },
+                        onToggleFollowing = { viewModel.toggleFollowing(card) },
+                        onOpenSeries = { onOpenSeries(card) },
+                        onOpenFullscreen = { onOpenFullscreen(card) },
+                        onNotInterested = { viewModel.markNotInterested(card) },
+                        onSeek = viewModel::seekFeed,
+                        onScrubbing = viewModel::setFeedScrubbing,
+                        onPositionNow = viewModel::currentPlaybackPositionMs,
                         onTexture = { view -> viewModel.onTextureAvailable(card, view, isCurrent, isNext) },
                         onTextureReleased = { view -> viewModel.onTextureReleased(card, view) },
                         onTogglePlayback = viewModel::togglePlayback,
@@ -117,8 +144,19 @@ fun FeedScreen(viewModel: FeedViewModel, onCheckUpdate: () -> Unit = {}) {
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = 28.dp, end = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(onClick = onCheckUpdate) { Text("检查更新") }
-                    Button(onClick = viewModel::refresh) { Text("刷新") }
+                    Button(onClick = onCheckUpdate) { Text("更新", fontSize = 11.sp) }
+                    Button(onClick = viewModel::loadDifferentBatch) { Text("换一批", fontSize = 11.sp) }
+                    Button(onClick = viewModel::refresh) { Text("刷新", fontSize = 11.sp) }
+                }
+                Row(
+                    modifier = Modifier.align(Alignment.TopStart).padding(top = 74.dp, start = 8.dp, end = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    listOf("推荐", "真人剧", "漫剧", "找剧").forEach { channel ->
+                        Button(onClick = { viewModel.setChannel(channel) }, modifier = Modifier.weight(1f)) {
+                            Text(if (state.selectedChannel == channel) "• " + channel else channel, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
             }
         }
@@ -134,14 +172,27 @@ private fun FeedVideoPage(
     videoAspectRatio: Float?,
     playbackError: String,
     isFavorite: Boolean,
+    isFollowing: Boolean,
     availableVariants: List<String>,
     selectedVariantLabel: String,
+    danmaku: List<DanmakuMessageV2>,
+    danmakuEnabled: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    isPlaying: Boolean,
     onSwitchQuality: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onToggleFollowing: () -> Unit,
+    onOpenSeries: () -> Unit,
+    onOpenFullscreen: () -> Unit,
+    onNotInterested: () -> Unit,
     onTexture: (TextureView) -> Unit,
     onTextureReleased: (TextureView) -> Unit,
     onTogglePlayback: () -> Unit,
     onRetry: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onScrubbing: (Boolean) -> Unit,
+    onPositionNow: () -> Long,
 ) {
     val coverUrl = remember(card.coverUrl) { secureArtworkUrl(card.coverUrl) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -169,6 +220,17 @@ private fun FeedVideoPage(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+        if (isCurrent && danmakuEnabled && danmaku.isNotEmpty()) {
+            SmoothDanmakuLayer(
+                messages = danmaku,
+                enabled = true,
+                isPlaying = isPlaying,
+                positionMsProvider = onPositionNow,
+                modifier = Modifier.fillMaxSize(),
+                laneCount = 5,
+                fontSize = 16.sp,
+            )
+        }
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
@@ -179,7 +241,7 @@ private fun FeedVideoPage(
             )
         )
         Column(
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 18.dp, end = 92.dp, bottom = 42.dp),
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 90.dp, bottom = 76.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
@@ -200,9 +262,31 @@ private fun FeedVideoPage(
                 Button(onClick = onRetry) { Text("重试播放") }
             }
         }
+        if (isCurrent && durationMs > 0L) {
+            Column(
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                Slider(
+                    value = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
+                    onValueChange = { fraction ->
+                        onScrubbing(true)
+                        onSeek((durationMs.toDouble() * fraction.toDouble()).roundToLong())
+                    },
+                    onValueChangeFinished = { onScrubbing(false) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    formatFeedPosition(positionMs) + " / " + formatFeedPosition(durationMs),
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 10.sp,
+                    modifier = Modifier.align(Alignment.End),
+                )
+            }
+        }
         if (isCurrent) {
             Column(
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp, bottom = 84.dp),
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 7.dp, bottom = 72.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -219,15 +303,32 @@ private fun FeedVideoPage(
                         )
                     }
                 }
-                Button(onClick = onToggleFavorite, modifier = Modifier.size(width = 82.dp, height = 44.dp)) {
-                    Text(if (isFavorite) "已收藏" else "收藏", fontSize = 11.sp)
+                Button(onClick = onOpenFullscreen, modifier = Modifier.size(width = 80.dp, height = 40.dp)) {
+                    Text("正片全屏", fontSize = 10.sp)
                 }
-                Button(onClick = onTogglePlayback, modifier = Modifier.size(width = 82.dp, height = 44.dp)) {
-                    Text("播放/暂停", fontSize = 10.sp)
+                Button(onClick = onOpenSeries, modifier = Modifier.size(width = 80.dp, height = 40.dp)) {
+                    Text("选集详情", fontSize = 10.sp)
+                }
+                Button(onClick = onToggleFollowing, modifier = Modifier.size(width = 80.dp, height = 40.dp)) {
+                    Text(if (isFollowing) "已追更" else "追更", fontSize = 10.sp)
+                }
+                Button(onClick = onToggleFavorite, modifier = Modifier.size(width = 80.dp, height = 40.dp)) {
+                    Text(if (isFavorite) "已收藏" else "收藏", fontSize = 10.sp)
+                }
+                Button(onClick = onNotInterested, modifier = Modifier.size(width = 80.dp, height = 40.dp)) {
+                    Text("不感兴趣", fontSize = 10.sp)
+                }
+                Button(onClick = onTogglePlayback, modifier = Modifier.size(width = 80.dp, height = 40.dp)) {
+                    Text(if (isPlaying) "暂停" else "播放", fontSize = 10.sp)
                 }
             }
         }
     }
+}
+
+private fun formatFeedPosition(ms: Long): String {
+    val totalSeconds = (ms.coerceAtLeast(0L) / 1000L).toInt()
+    return "%02d:%02d".format(totalSeconds / 60, totalSeconds % 60)
 }
 
 private fun secureArtworkUrl(raw: String): String {
