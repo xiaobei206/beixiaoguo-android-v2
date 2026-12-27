@@ -25,6 +25,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
@@ -53,6 +54,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.NavigationBar
@@ -498,8 +501,8 @@ private fun NewReleaseScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(page.items, key = { it.hardKey }) { card ->
-                    PosterGridCardV2(card, if (card.publishAt.isNotBlank()) card.publishAt else if (card.episodeCount > 0) "全" + card.episodeCount + "集" else "短剧", onClick = { onOpenSeries(card) })
+                gridItems(page.items, key = { it.hardKey }) { card ->
+                    PosterGridCardV2(card, if (card.episodeCount > 0) "全" + card.episodeCount + "集" else "短剧", onClick = { onOpenSeries(card) })
                 }
                 if (page.hasMore && cursor.isNotBlank()) item {
                     Button(onClick = {
@@ -597,7 +600,7 @@ private fun SearchScreenV2(catalog: CoreCatalogV2, libraryStore: LibraryStoreV2,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(results.items, key = { it.hardKey }) { card -> PosterGridCardV2(card, onClick = { onOpenSeries(card) }) }
+            gridItems(results.items, key = { it.hardKey }) { card -> PosterGridCardV2(card, onClick = { onOpenSeries(card) }) }
             if (cursor.isNotBlank()) item {
                 Button(onClick = {
                     val old = cursor; loading = true
@@ -1330,10 +1333,6 @@ private fun FullscreenPlayerScreenV2(
     }
 }
 
-       }
-        }
-    }
-}
 
 @Composable
 private fun CatalogRowV2(
