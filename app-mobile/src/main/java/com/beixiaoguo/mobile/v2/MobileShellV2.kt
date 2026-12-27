@@ -89,10 +89,14 @@ import com.beixiaoguo.player.v2.LanHandoffNetworkV2
 import com.beixiaoguo.player.v2.PlaybackPosition
 import com.beixiaoguo.player.v2.SmoothDanmakuLayer
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -683,6 +687,33 @@ private fun MineScreenV2(
         "历史" -> records.values.filter { it.lastEpisodeId.isNotBlank() }
         "不感兴趣" -> ignoredKeys.mapNotNull { records[it] }
         else -> emptyList()
+    }.sortedByDescending { it.updatedAtMs }
+    var historyEpisodeNumbers by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    val visibleRecords = filtered.take(50)
+    LaunchedEffect(section, visibleRecords.map { it.workId to it.lastEpisodeId }) {
+        historyEpisodeNumbers = emptyMap()
+        if (section != "历史") return@LaunchedEffect
+        val candidates = visibleRecords.filter { it.lastEpisodeId.isNotBlank() }
+        val semaphore = Semaphore(3)
+        coroutineScope {
+            candidates.forEach { record ->
+                launch {
+                    val index = try {
+                        semaphore.withPermit {
+                            catalog.getSeriesDetailModel(cardFromRecord(record)).episodes
+                                .indexOfFirst { episode -> episode.id == record.lastEpisodeId }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        -1
+                    }
+                    if (index >= 0) {
+                        historyEpisodeNumbers = historyEpisodeNumbers + (record.workId to (index + 1))
+                    }
+                }
+            }
+        }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Text("我的", modifier = Modifier.padding(16.dp), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
@@ -691,11 +722,18 @@ private fun MineScreenV2(
                 OutlinedButton(onClick = { section = label }) { Text(if (section == label) "• " + label else label, fontSize = 10.sp) }
             }
         }
-        filtered.take(50).forEach { record ->
+        visibleRecords.forEach { record ->
             val card = cardFromRecord(record)
+            val episodeNumber = historyEpisodeNumbers[record.workId]
             CatalogRowV2(
                 card = card,
-                subtitle = if (record.lastEpisodeId.isNotBlank()) "有观看记录 · 点击继续" else if (record.isFollowing) "追更中" else "本地收藏",
+                subtitle = when {
+                    record.lastEpisodeId.isBlank() && record.isFollowing -> "追更中"
+                    record.lastEpisodeId.isBlank() -> "本地收藏"
+                    episodeNumber != null -> "最近观看：第 ${episodeNumber} 集"
+                    section == "历史" -> "正在读取分集信息…"
+                    else -> "有观看记录 · 点击继续"
+                },
                 onClick = { onOpenSeries(card) },
             )
         }
