@@ -34,6 +34,7 @@ class PlayerViewModel(
     private val preparedByStreamId = ConcurrentHashMap<String, PreparedMediaStream>()
     private var fallbackAttemptedKey: String? = null
     private var fallbackInProgressKey: String? = null
+    @Volatile private var currentSpeed: Float = 1.0f
     private var mediaReplacementJob: Job? = null
     private var replacementGeneration = 0L
 
@@ -74,9 +75,14 @@ class PlayerViewModel(
             optionsJson = optionsJson,
             updateForegroundState = false,
         )
-        episodeByStreamId[prepared.streamId] = episodeId
-        preparedByStreamId[prepared.streamId] = prepared
+        registerPreparedStream(prepared)
         return prepared
+    }
+
+    /** Register stream metadata resolved by Core or inserted into the seamless queue. */
+    fun registerPreparedStream(media: PreparedMediaStream) {
+        episodeByStreamId[media.streamId] = media.episodeId
+        preparedByStreamId[media.streamId] = media
     }
 
     suspend fun releaseMediaStream(streamId: String) {
@@ -108,7 +114,7 @@ class PlayerViewModel(
         if (resetFallbackBudget && !pool.isActiveBinding(key, media.streamId) &&
             !media.codec.isAvcCodec() && fallbackInProgressKey != key
         ) fallbackAttemptedKey = null
-        pool.startActive(key, media, startPositionMs = resumePositionMs)
+        pool.startActive(key, media, speed = currentSpeed, startPositionMs = resumePositionMs)
         playback.updateUiState {
             it.copy(
                 status = PlaybackStatus.PLAYING,
@@ -128,7 +134,7 @@ class PlayerViewModel(
         pool.prepareWarmup(key, media, startPositionMs = resumePositionMs)
 
     fun promoteWarmupIfMatches(key: String): Boolean {
-        val promoted = pool.promoteWarmupIfMatches(key)
+        val promoted = pool.promoteWarmupIfMatches(key, speed = currentSpeed)
         if (promoted) {
             val streamId = pool.activeSlot.boundStreamId
             playback.updateUiState {
@@ -251,7 +257,25 @@ class PlayerViewModel(
         }
     }
 
-    fun setSpeed(speed: Float) = pool.setSpeed(speed.coerceIn(0.5f, 5.0f))
+    fun setSpeed(speed: Float) {
+        val normalized = speed.coerceIn(0.5f, 5.0f)
+        currentSpeed = normalized
+        pool.setSpeed(normalized)
+    }
+
+    /** Temporary gesture speed; must not overwrite the persisted user preference. */
+    fun setTemporarySpeed(speed: Float) = pool.setSpeed(speed.coerceIn(0.5f, 5.0f))
+
+    fun resumePlayback() {
+        val slot = pool.activeSlot
+        if (slot.boundKey.isBlank()) return
+        slot.player.setPlaybackParameters(androidx.media3.common.PlaybackParameters(currentSpeed))
+        slot.player.playWhenReady = true
+        slot.player.play()
+        playback.updateUiState { it.copy(status = PlaybackStatus.PLAYING, isPlaying = true) }
+    }
+
+    fun isActuallyPlaying(): Boolean = pool.activeSlot.player.isPlaying
 
     fun seekTo(positionMs: Long) {
         pool.activeSlot.player.seekTo(positionMs.coerceAtLeast(0L))

@@ -136,6 +136,9 @@ class DualPlayerPool(
     var warmupSlot: Slot? = if (enableDualCore) createSlot("slot-B", false) else null
         private set
 
+    /** Both persistent ExoPlayer instances, independent of which one currently owns the active role. */
+    val allPlayers: List<ExoPlayer> get() = listOfNotNull(activeSlot.player, warmupSlot?.player)
+
     private fun createSlot(id: String, active: Boolean): Slot {
         val renderers = DefaultRenderersFactory(appContext)
             .forceEnableMediaCodecAsynchronousQueueing()

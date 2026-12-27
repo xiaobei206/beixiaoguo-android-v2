@@ -145,7 +145,7 @@ jobs:
           cp .build/CORE_V2_PROVENANCE.txt release-assets/CORE_V2_PROVENANCE.txt
           (
             cd release-assets
-            sha256sum ./*.apk CORE_V2_LICENSE.txt CORE_V2_PROVENANCE.txt | sed 's| \\./| |' > SHA256SUMS.txt
+            sha256sum *.apk CORE_V2_LICENSE.txt CORE_V2_PROVENANCE.txt > SHA256SUMS.txt
           )
           mobile_name="beixiaoguo-android-mobile-v${RELEASE_VERSION_NAME}.apk"
           tv_name="beixiaoguo-android-TV-v${RELEASE_VERSION_NAME}.apk"

@@ -45,6 +45,8 @@ class SeamlessEpisodeQueueController(
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val next = queued ?: return
             if (mediaItem?.mediaId != next.itemId) return
+            val activePlayer = pool.activeSlot.player
+            if (!QueueTransitionGuardV2.shouldAdopt(activePlayer.currentMediaItem?.mediaId, next.itemId)) return
 
             // Clear the pending marker before playlist trimming to ignore any follow-up events.
             queued = null
@@ -54,7 +56,7 @@ class SeamlessEpisodeQueueController(
             activeLogicalKey = next.logicalKey
             pool.adoptQueuedMedia(next.logicalKey, next.media)
 
-            val player = pool.activeSlot.player
+            val player = activePlayer
             val currentIndex = player.currentMediaItemIndex
             if (currentIndex > 0) {
                 runCatching { player.removeMediaItems(0, currentIndex) }
@@ -68,7 +70,7 @@ class SeamlessEpisodeQueueController(
 
     init {
         require(leadBeforeEndMs >= 1_000L) { "leadBeforeEndMs must be at least one second." }
-        pool.activeSlot.player.addListener(transitionListener)
+        pool.allPlayers.forEach { it.addListener(transitionListener) }
     }
 
     fun startTracking(
@@ -152,6 +154,13 @@ class SeamlessEpisodeQueueController(
 
     override fun close() {
         cancelPendingQueue()
-        pool.activeSlot.player.removeListener(transitionListener)
+        pool.allPlayers.forEach { it.removeListener(transitionListener) }
     }
+}
+
+
+/** Pure guard also exercised by unit tests: warmup-slot transitions must never advance the active queue. */
+internal object QueueTransitionGuardV2 {
+    fun shouldAdopt(activeMediaItemId: String?, queuedItemId: String?): Boolean =
+        !queuedItemId.isNullOrBlank() && activeMediaItemId == queuedItemId
 }

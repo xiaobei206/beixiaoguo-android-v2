@@ -131,13 +131,18 @@ class FeedViewModel(
             }
         }
         viewModelScope.launch {
+            awaitLibraryReady()
             libraryStore.playbackSettings.collect { settings ->
+                player.setSpeed(settings.speed)
                 mutableState.value = mutableState.value.copy(playbackSettings = settings)
             }
         }
         viewModelScope.launch {
             player.snapshot.collect { snapshot ->
                 mutableState.value = mutableState.value.copy(playerSnapshot = snapshot)
+                if (snapshot.activeState == androidx.media3.common.Player.STATE_ENDED) {
+                    maybeAdvanceFullscreenOnEnded(snapshot.activeKey)
+                }
             }
         }
         viewModelScope.launch {
@@ -469,6 +474,16 @@ class FeedViewModel(
         }
     }
 
+    /** Stop the home feed whenever another tab or the detail/player surface owns the UI. */
+    fun onFeedVisibilityChanged(visible: Boolean) {
+        if (mutableFullscreenPlayback.value != null) return
+        if (!visible) {
+            player.pauseForBackground()
+        } else if (player.activeKey().isNotBlank()) {
+            player.resumePlayback()
+        }
+    }
+
     fun closeFullscreenPlayback() {
         fullscreenJob?.cancel()
         fullscreenGeneration += 1L
@@ -503,6 +518,8 @@ class FeedViewModel(
             libraryStore.updatePlaybackSettings(libraryStore.playbackSettings.value.copy(speed = next))
         }
     }
+
+    fun setTemporaryFullscreenSpeed(speed: Float) = player.setTemporarySpeed(speed)
 
     fun seekFullscreen(positionMs: Long) = player.seekTo(positionMs)
     fun seekFullscreenBy(deltaMs: Long) = player.seekBy(deltaMs)
@@ -613,6 +630,7 @@ class FeedViewModel(
         val previous = mutableFullscreenPlayback.value
         if (previous != null && previous.media.streamId != media.streamId) player.forgetMediaStreamRecord(previous.media.streamId)
         if (index !in detail.episodes.indices) return
+        player.registerPreparedStream(media)
         val session = MobileEpisodeSessionV2(card, detail, index, logicalKey, media)
         mutableFullscreenPlayback.value = session
         player.playback.updateUiState {
@@ -629,6 +647,42 @@ class FeedViewModel(
             )
         }
         loadDanmakuForMedia(card, media)
+        if (libraryStore.playbackSettings.value.autoplay) {
+            mobileQueue.startTracking(card, detail, index, logicalKey, media, enabled = true)
+        }
+    }
+
+    private var endedFullscreenKey = ""
+
+    private fun maybeAdvanceFullscreenOnEnded(activeKey: String) {
+        val session = mutableFullscreenPlayback.value ?: return
+        if (session.logicalKey != activeKey || activeKey.isBlank() || endedFullscreenKey == activeKey) return
+        if (!libraryStore.playbackSettings.value.autoplay) return
+        endedFullscreenKey = activeKey
+        viewModelScope.launch {
+            val nextIndex = ((session.episodeIndex + 1) until session.detail.episodes.size)
+                .firstOrNull { session.detail.episodes[it].playable }
+            if (nextIndex != null) {
+                startFullscreenPlayback(session.card, session.detail, nextIndex, 0L)
+                return@launch
+            }
+            val seasons = runCatching { catalog.getSeriesSeasons(session.card.id) }.getOrDefault(emptyList())
+            val currentSeasonIndex = seasons.indexOfFirst { it.seriesId == session.card.id }
+            val nextSeason = if (currentSeasonIndex >= 0) seasons.getOrNull(currentSeasonIndex + 1) else null
+            if (nextSeason != null) {
+                loadDetailAndStartFullscreen(
+                    WorkCardV2(
+                        id = nextSeason.seriesId,
+                        title = nextSeason.title,
+                        coverUrl = nextSeason.coverUrl,
+                        episodeCount = nextSeason.episodeCount,
+                        sourceId = session.card.sourceId,
+                    )
+                )
+            } else {
+                mutableState.value = mutableState.value.copy(playbackError = "本剧已播放完毕。")
+            }
+        }
     }
 
     private fun loadDanmakuForMedia(card: WorkCardV2, media: PreparedMediaStream) {

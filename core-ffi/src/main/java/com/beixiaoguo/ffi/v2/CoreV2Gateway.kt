@@ -26,8 +26,8 @@ class CoreV2Gateway(
     suspend fun hotSearch(): String =
         runOnIo { clients.getClient().hotSearch() }
 
-    suspend fun shortRank(content: String, board: String, cursor: String = ""): String {
-        require(content.isNotBlank() && board.isNotBlank()) { "content and board must not be blank." }
+    suspend fun shortRank(content: String, board: String = "", cursor: String = ""): String {
+        require(content.isNotBlank()) { "content must not be blank." }
         return runOnIo { clients.getClient().shortRank(content, board, cursor) }
     }
 
