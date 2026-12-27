@@ -314,7 +314,6 @@ private fun TvShelfCardV2(
                 color = if (focused) Color(0xFF8DD7FF) else Color(0xFF393D46),
                 shape = RoundedCornerShape(10.dp),
             )
-            .clickable(onClick = onOpen)
             .background(Color(0xFF20232A), RoundedCornerShape(10.dp))
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -323,9 +322,18 @@ private fun TvShelfCardV2(
             model = secureArtworkUrlTv(card.coverUrl),
             contentDescription = card.title,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxWidth().height(116.dp).background(Color.Black, RoundedCornerShape(6.dp)),
+            modifier = Modifier.fillMaxWidth().height(116.dp)
+                .background(Color.Black, RoundedCornerShape(6.dp))
+                .clickable(onClick = onOpen),
         )
-        Text(card.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(
+            card.title,
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clickable(onClick = onOpen),
+        )
         Text(card.episodeCount.takeIf { it > 0 }?.let { "全${it}集" } ?: "短剧", color = Color.LightGray, fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Button(onClick = onPlay) { Text("播放") }
