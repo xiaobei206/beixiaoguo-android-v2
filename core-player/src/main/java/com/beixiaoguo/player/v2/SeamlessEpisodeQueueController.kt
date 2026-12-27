@@ -97,7 +97,11 @@ class SeamlessEpisodeQueueController(
                 if (!pool.isActiveBinding(logicalKey, currentMedia.streamId)) return@launch
                 if (player.playbackState == Player.STATE_ENDED) return@launch
                 val durationMs = player.duration
-                if (durationMs > 0L && durationMs - player.currentPosition <= leadBeforeEndMs) break
+                val speed = player.playbackParameters.speed.coerceIn(0.5f, 5.0f)
+                val baseLeadMs = leadBeforeEndMs.coerceIn(1_000L, 45_000L)
+                val effectiveLeadMs = (baseLeadMs.toDouble() * speed.toDouble())
+                    .toLong().coerceIn(baseLeadMs, 45_000L)
+                if (durationMs > 0L && durationMs - player.currentPosition <= effectiveLeadMs) break
                 delay(350L)
             }
             if (!isActive || generation != token) return@launch

@@ -25,6 +25,7 @@ class LibraryStoreV2Test {
                 workId = "work-1",
                 title = "New title",
                 lastEpisodeId = "episode-8",
+                lastEpisodeNumber = 8,
                 positionMs = 42_000L,
                 isFavorite = true,
                 isFollowing = true,
@@ -44,11 +45,13 @@ class LibraryStoreV2Test {
         assertEquals(2, JSONObject(serialized).optInt("schema_version"))
         assertFalse(serialized.contains("path_token"))
         assertFalse(serialized.contains("media_bytes"))
+        assertEquals(8, JSONObject(serialized).getJSONArray("records").getJSONObject(0).optInt("lastEpisodeNumber"))
         val restored = LibraryStoreV2(file, debounceMs = 60_000L, ioDispatcher = Dispatchers.IO)
         restored.restore()
         val record = restored.records.value.getValue("work-1")
         assertEquals("New title", record.title)
         assertEquals("episode-8", record.lastEpisodeId)
+        assertEquals(8, record.lastEpisodeNumber)
         assertEquals(42_000L, record.positionMs)
         assertTrue(record.isFavorite)
         assertTrue(record.isFollowing)
@@ -69,6 +72,7 @@ class LibraryStoreV2Test {
             workId = "source:work-1",
             title = "Old title",
             lastEpisodeId = "episode-1",
+            lastEpisodeNumber = 1,
             positionMs = 12_000L,
             isFavorite = true,
             isFollowing = true,
@@ -80,6 +84,7 @@ class LibraryStoreV2Test {
         val updated = original.withPlaybackProgress(
             title = "New title",
             episodeId = "episode-2",
+            episodeNumber = 2,
             positionMs = 34_000L,
             coverUrl = "",
             episodeCount = 0,
@@ -87,12 +92,50 @@ class LibraryStoreV2Test {
 
         assertEquals("New title", updated.title)
         assertEquals("episode-2", updated.lastEpisodeId)
+        assertEquals(2, updated.lastEpisodeNumber)
         assertEquals(34_000L, updated.positionMs)
         assertTrue(updated.isFavorite)
         assertTrue(updated.isFollowing)
         assertEquals(setOf(0, 2, 4), updated.watchedEpisodeIndices)
         assertEquals(12, updated.episodeCount)
         assertEquals("https://covers.example/original.jpg", updated.coverUrl)
+    }
+
+    @Test
+    fun playbackProgressKeepsKnownNumberOnlyWhenEpisodeIdentityMatches() {
+        val original = LibraryRecord(
+            workId = "source:work-1",
+            title = "Example",
+            lastEpisodeId = "episode-4",
+            lastEpisodeNumber = 4,
+        )
+        val sameEpisode = original.withPlaybackProgress(
+            title = "Example",
+            episodeId = "episode-4",
+            positionMs = 10_000L,
+            coverUrl = "",
+            episodeCount = 0,
+        )
+        assertEquals(4, sameEpisode.lastEpisodeNumber)
+
+        val nextEpisodeWithoutOrdinal = sameEpisode.withPlaybackProgress(
+            title = "Example",
+            episodeId = "episode-5",
+            positionMs = 0L,
+            coverUrl = "",
+            episodeCount = 0,
+        )
+        assertEquals(0, nextEpisodeWithoutOrdinal.lastEpisodeNumber)
+
+        val knownNextEpisode = nextEpisodeWithoutOrdinal.withPlaybackProgress(
+            title = "Example",
+            episodeId = "episode-5",
+            episodeNumber = 5,
+            positionMs = 0L,
+            coverUrl = "",
+            episodeCount = 0,
+        )
+        assertEquals(5, knownNextEpisode.lastEpisodeNumber)
     }
 
     @Test

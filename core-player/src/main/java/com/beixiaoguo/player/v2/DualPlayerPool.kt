@@ -386,7 +386,13 @@ class DualPlayerPool(
     }
 
     fun pauseOrResume() {
-        if (activeSlot.player.isPlaying) activeSlot.player.pause() else activeSlot.player.play()
+        val player = activeSlot.player
+        if (player.isPlaying) {
+            player.pause()
+        } else {
+            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
+            player.play()
+        }
         publishSnapshot()
     }
 

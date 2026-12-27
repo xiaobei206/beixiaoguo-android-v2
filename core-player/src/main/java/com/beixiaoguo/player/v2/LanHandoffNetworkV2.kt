@@ -321,7 +321,7 @@ class LanHandoffNetworkV2(
                     try {
                         if (!started.get()) return
                         val host = info.host ?: return
-                        if (host.isLoopbackAddress || host.isAnyLocalAddress) return
+                        if (host.isLoopbackAddress || host.isAnyLocalAddress || info.port !in 1..65535) return
                         val resolvedType = info.serviceType.ifBlank { fallbackType }
                         val attributes = info.attributes
                         fun attr(name: String): String = attributes[name]?.toString(Charsets.UTF_8).orEmpty().take(120)

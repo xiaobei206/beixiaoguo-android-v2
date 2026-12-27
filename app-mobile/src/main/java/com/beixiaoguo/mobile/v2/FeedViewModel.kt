@@ -543,20 +543,25 @@ class FeedViewModel(
             val episode = detail.episodes.getOrNull(index)
                 ?: return HandoffPlayReplyV2(false, "failed", "目标剧集不存在")
             if (!episode.playable) return HandoffPlayReplyV2(false, "failed", "目标剧集暂不可播放")
+            var expectedGeneration = 0L
             withContext(Dispatchers.Main.immediate) {
                 mutableState.value = mutableState.value.copy(playbackError = "")
                 startFullscreenPlayback(card, detail, index, request.positionMs.coerceAtLeast(0L))
+                expectedGeneration = fullscreenGeneration
             }
             repeat(150) {
                 delay(200L)
+                if (fullscreenGeneration != expectedGeneration) {
+                    return HandoffPlayReplyV2(false, "failed", "接力播放已被新操作替代")
+                }
                 val session = mutableFullscreenPlayback.value
                 if (session?.card?.id == card.id && session.episode.id == episode.id &&
                     player.isActiveBinding(session.logicalKey, session.media.streamId) &&
                     player.isActuallyPlaying() &&
                     (player.snapshot.value.activeFirstFrameRendered || session.media.width <= 0 || session.media.height <= 0)
                 ) return HandoffPlayReplyV2(true, "playing", "已开始播放")
-                val playerError = player.uiState.value.errorMessage
-                if (playerError.isNotBlank() && session?.card?.id == card.id) {
+                val playerError = player.uiState.value.errorMessage.ifBlank { mutableState.value.playbackError }
+                if (playerError.isNotBlank()) {
                     return HandoffPlayReplyV2(false, "failed", playerError.take(200))
                 }
             }
@@ -723,12 +728,15 @@ class FeedViewModel(
         if (index !in detail.episodes.indices) return
         if (previous != null) {
             viewModelScope.launch {
+                persistProgress(card, detail.episodes[index], 0L)
                 libraryStore.setEpisodeWatched(
                     previous.card.hardKey, previous.card.title, previous.episodeIndex, true,
                     previous.card.coverUrl, previous.card.episodeCount,
                 )
             }
             if (previous.media.streamId != media.streamId) player.forgetMediaStreamRecord(previous.media.streamId)
+        } else {
+            viewModelScope.launch { persistProgress(card, detail.episodes[index], 0L) }
         }
         player.registerPreparedStream(media)
         val session = MobileEpisodeSessionV2(card, detail, index, logicalKey, media)
@@ -810,6 +818,7 @@ class FeedViewModel(
             .withPlaybackProgress(
                 title = card.title,
                 episodeId = episode.id,
+                episodeNumber = episode.index + 1,
                 positionMs = positionMs,
                 coverUrl = card.coverUrl,
                 episodeCount = card.episodeCount,
@@ -944,7 +953,9 @@ class FeedViewModel(
         if (activeKey.isNotBlank()) player.stopActiveIfBound(activeKey)
         preparedByKey.keys.forEach { player.discardIfBound(it) }
         textureByKey.values.distinct().forEach { texture -> player.detachTexture(texture) }
-        val streamIds = preparedByKey.values.map { it.media.streamId }.distinct()
+        val fullscreenStreamId = mutableFullscreenPlayback.value?.media?.streamId
+        mutableFullscreenPlayback.value = null
+        val streamIds = (preparedByKey.values.map { it.media.streamId } + listOfNotNull(fullscreenStreamId)).distinct()
         preparedByKey.clear()
         textureByKey.clear()
         cleanupScope.launch {

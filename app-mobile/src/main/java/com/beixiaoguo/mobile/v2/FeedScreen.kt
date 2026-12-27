@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,16 +51,24 @@ fun FeedScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val playbackState by viewModel.playbackUiState.collectAsState()
-    val pagerState = rememberPagerState(pageCount = { state.cards.size })
+    val pagerState = rememberPagerState(
+        initialPage = state.currentIndex.coerceIn(0, (state.cards.size - 1).coerceAtLeast(0)),
+        pageCount = { state.cards.size },
+    )
+    var pagerRestored by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.cards.size) {
+    LaunchedEffect(state.cards.firstOrNull()?.hardKey, state.cards.size) {
+        pagerRestored = false
         if (state.cards.isNotEmpty()) {
             val target = state.currentIndex.coerceIn(0, state.cards.lastIndex)
             if (pagerState.currentPage != target) pagerState.scrollToPage(target)
+            pagerRestored = true
         }
     }
-    LaunchedEffect(pagerState.settledPage, state.cards.size) {
-        if (state.cards.isNotEmpty()) viewModel.onPageSettled(pagerState.settledPage)
+    LaunchedEffect(pagerState.settledPage, state.cards.size, pagerRestored) {
+        if (pagerRestored && state.cards.isNotEmpty() && pagerState.settledPage != state.currentIndex) {
+            viewModel.onPageSettled(pagerState.settledPage)
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -101,7 +110,7 @@ fun FeedScreen(
                         isNext && snapshot.warmupKey == card.hardKey -> snapshot.warmupVideoHeight
                         else -> 0
                     }
-                    val playingCard = isCurrent && viewModel.isPlayingFeed(card.hardKey)
+                    val playingCard = isCurrent && playbackState.isPlaying && snapshot.activeKey == card.hardKey
                     FeedVideoPage(
                         card = card,
                         isCurrent = isCurrent,

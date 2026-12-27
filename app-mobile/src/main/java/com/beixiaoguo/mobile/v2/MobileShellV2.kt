@@ -357,24 +357,17 @@ private fun RankingScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2) -
     var rankGroups by remember { mutableStateOf(listOf(RankContentGroupV2("all", "全部", emptyList()))) }
     var cursor by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) {
-        runCatching { parseRankContentGroupsV2(catalog.shortRankRawJson("all", "")) }
-            .onSuccess { groups ->
-                if (groups.isNotEmpty()) {
-                    rankGroups = groups
-                    if (groups.none { it.id == content }) {
-                        content = groups.first().id
-                        board = ""
-                    }
-                }
-            }
-    }
     LaunchedEffect(content, board) {
         loading = true
         error = ""
         cursor = ""
         try {
-            page = catalog.shortRankPage(content, board)
+            val raw = catalog.shortRankRawJson(content, board)
+            if (rankGroups.size <= 1) {
+                val parsedGroups = parseRankContentGroupsV2(raw)
+                if (parsedGroups.isNotEmpty()) rankGroups = parsedGroups
+            }
+            page = com.beixiaoguo.domain.v2.CatalogPayloadParserV2.parseCatalogPage(raw)
             cursor = page.cursor
         } catch (failure: Exception) {
             page = CatalogPageV2(emptyList())
@@ -687,34 +680,7 @@ private fun MineScreenV2(
         "不感兴趣" -> ignoredKeys.mapNotNull { records[it] }
         else -> emptyList()
     }.sortedByDescending { it.updatedAtMs }
-    var historyEpisodeNumbers by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     val visibleRecords = filtered.take(50)
-    LaunchedEffect(section, visibleRecords.map { it.workId to it.lastEpisodeId }) {
-        historyEpisodeNumbers = emptyMap()
-        if (section != "历史") return@LaunchedEffect
-        val candidates = visibleRecords.filter { it.lastEpisodeId.isNotBlank() }
-        val semaphore = Semaphore(3)
-        coroutineScope {
-            candidates.forEach { record ->
-                launch {
-                    val index = try {
-                        semaphore.acquire()
-                        try {
-                            catalog.getSeriesDetailModel(cardFromRecord(record)).episodes
-                                .indexOfFirst { episode -> episode.id == record.lastEpisodeId }
-                        } finally {
-                            semaphore.release()
-                        }
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        -1
-                    }
-                    historyEpisodeNumbers = historyEpisodeNumbers + (record.workId to if (index >= 0) index + 1 else 0)
-                }
-            }
-        }
-    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Text("我的", modifier = Modifier.padding(16.dp), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -724,15 +690,12 @@ private fun MineScreenV2(
         }
         visibleRecords.forEach { record ->
             val card = cardFromRecord(record)
-            val episodeNumber = historyEpisodeNumbers[record.workId]
             CatalogRowV2(
                 card = card,
                 subtitle = when {
                     record.lastEpisodeId.isBlank() && record.isFollowing -> "追更中"
                     record.lastEpisodeId.isBlank() -> "本地收藏"
-                    episodeNumber != null && episodeNumber > 0 -> "最近观看：第 ${episodeNumber} 集"
-                    episodeNumber != null -> "有观看记录"
-                    section == "历史" -> "正在读取分集信息…"
+                    record.lastEpisodeNumber > 0 -> "最近观看：第 ${record.lastEpisodeNumber} 集"
                     else -> "有观看记录 · 点击继续"
                 },
                 onClick = { onOpenSeries(card) },

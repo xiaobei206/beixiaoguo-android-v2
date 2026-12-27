@@ -23,6 +23,7 @@ data class LibraryRecord(
     val workId: String,
     val title: String,
     val lastEpisodeId: String = "",
+    val lastEpisodeNumber: Int = 0,
     val positionMs: Long = 0L,
     val isFavorite: Boolean = false,
     val updatedAtMs: Long = System.currentTimeMillis(),
@@ -39,6 +40,7 @@ data class LibraryRecord(
 fun LibraryRecord.withPlaybackProgress(
     title: String,
     episodeId: String,
+    episodeNumber: Int = 0,
     positionMs: Long,
     coverUrl: String,
     episodeCount: Int,
@@ -46,6 +48,7 @@ fun LibraryRecord.withPlaybackProgress(
 ): LibraryRecord = copy(
     title = title,
     lastEpisodeId = episodeId,
+    lastEpisodeNumber = episodeNumber.takeIf { it > 0 } ?: if (episodeId == this.lastEpisodeId) this.lastEpisodeNumber else 0,
     positionMs = positionMs.coerceAtLeast(0L),
     coverUrl = coverUrl.ifBlank { this.coverUrl },
     episodeCount = episodeCount.takeIf { it > 0 } ?: this.episodeCount,
@@ -289,6 +292,7 @@ class LibraryStoreV2(
     private fun sanitizeRecord(record: LibraryRecord): LibraryRecord = record.copy(
         title = record.title.take(512),
         lastEpisodeId = record.lastEpisodeId.take(256),
+        lastEpisodeNumber = record.lastEpisodeNumber.coerceIn(0, 100_000),
         positionMs = record.positionMs.coerceAtLeast(0L),
         updatedAtMs = record.updatedAtMs.coerceAtLeast(0L),
         watchedEpisodeIndices = record.watchedEpisodeIndices.asSequence().filter { it in 0..100_000 }.take(2000).toSet(),
@@ -304,6 +308,7 @@ class LibraryStoreV2(
                     .put("workId", record.workId.take(512))
                     .put("title", record.title.take(512))
                     .put("lastEpisodeId", record.lastEpisodeId.take(256))
+                    .put("lastEpisodeNumber", record.lastEpisodeNumber.coerceIn(0, 100_000))
                     .put("positionMs", record.positionMs.coerceAtLeast(0L))
                     .put("isFavorite", record.isFavorite)
                     .put("updatedAtMs", record.updatedAtMs.coerceAtLeast(0L))
@@ -348,6 +353,7 @@ class LibraryStoreV2(
                     workId = id,
                     title = item.optString("title").take(512),
                     lastEpisodeId = item.optString("lastEpisodeId").take(256),
+                    lastEpisodeNumber = item.optInt("lastEpisodeNumber", 0).coerceIn(0, 100_000),
                     positionMs = item.optLong("positionMs", 0L).coerceAtLeast(0L),
                     isFavorite = item.optBoolean("isFavorite", false),
                     updatedAtMs = item.optLong("updatedAtMs", 0L).coerceAtLeast(0L),

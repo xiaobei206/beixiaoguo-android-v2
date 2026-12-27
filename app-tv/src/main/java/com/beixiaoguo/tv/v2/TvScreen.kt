@@ -184,7 +184,7 @@ private fun TvHomeScreen(
                     cards = state.continueWatchingCards,
                     viewModel = viewModel,
                     onOpen = viewModel::selectWork,
-                    onPlay = { viewModel.selectWork(it, autoplay = true) },
+                    onPlay = onOpenFullscreen,
                 )
             }
             item {
@@ -220,7 +220,7 @@ private fun TvHomeScreen(
                     cards = state.favoriteCards,
                     viewModel = viewModel,
                     onOpen = viewModel::selectWork,
-                    onPlay = { viewModel.selectWork(it, autoplay = true) },
+                    onPlay = onOpenFullscreen,
                 )
             }
             item {
@@ -229,7 +229,7 @@ private fun TvHomeScreen(
                     cards = state.followingCards,
                     viewModel = viewModel,
                     onOpen = viewModel::selectWork,
-                    onPlay = { viewModel.selectWork(it, autoplay = true) },
+                    onPlay = onOpenFullscreen,
                 )
             }
             val detail = state.detail
@@ -369,6 +369,9 @@ private fun TvImmersivePlayerOverlay(
     }
 
     LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+    LaunchedEffect(controlsVisible) {
+        if (!controlsVisible) runCatching { focusRequester.requestFocus() }
+    }
     LaunchedEffect(controlsVisible, lastInteractionMs, state.playing, episodesVisible) {
         if (controlsVisible && state.playing) {
             delay(5_000L)

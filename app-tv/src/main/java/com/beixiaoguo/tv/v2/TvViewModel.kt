@@ -790,6 +790,7 @@ class TvViewModel(
             .withPlaybackProgress(
                 title = card.title,
                 episodeId = media.episodeId,
+                episodeNumber = (mutableState.value.selectedEpisodeIndex + 1).coerceAtLeast(0),
                 positionMs = position.positionMs,
                 coverUrl = card.coverUrl,
                 episodeCount = card.episodeCount,
