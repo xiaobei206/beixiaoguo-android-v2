@@ -496,7 +496,6 @@ class FeedViewModel(
     fun seekFullscreen(positionMs: Long) = player.seekTo(positionMs)
     fun seekFullscreenBy(deltaMs: Long) = player.seekBy(deltaMs)
     fun setScrubbingSeekMode(scrubbing: Boolean) = player.setScrubbingSeekMode(scrubbing)
-    fun currentPlaybackPositionMs(): Long = player.currentPositionMs()
 
     fun toggleFullscreenAutoplay() {
         viewModelScope.launch {

@@ -14,6 +14,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,7 +31,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -505,7 +507,9 @@ private fun MineScreenV2(
             val exported = runCatching { libraryStore.exportBackupJson() }.getOrElse { message = "导出失败"; return@launch }
             val saved = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(exported) } == true
+                    val output = context.contentResolver.openOutputStream(uri) ?: return@runCatching false
+                    output.bufferedWriter(Charsets.UTF_8).use { it.write(exported) }
+                    true
                 }.getOrDefault(false)
             }
             message = if (saved) "本地库备份已导出" else "写入备份失败"
@@ -665,7 +669,7 @@ private fun SeriesScreenV2(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            itemsIndexed(detail.episodes) { index, episode ->
+            gridItemsIndexed(detail.episodes) { index, episode ->
                 val watched = index in (record?.watchedEpisodeIndices ?: emptySet())
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(
