@@ -12,6 +12,7 @@ import com.beixiaoguo.domain.v2.LibraryRecord
 import com.beixiaoguo.domain.v2.LibraryStoreV2
 import com.beixiaoguo.domain.v2.WorkCardV2
 import com.beixiaoguo.domain.v2.WorkDetailV2
+import com.beixiaoguo.domain.v2.withPlaybackProgress
 import com.beixiaoguo.ffi.v2.CoreV2Gateway
 import com.beixiaoguo.player.v2.HandoffPlayReplyV2
 import com.beixiaoguo.player.v2.HandoffPlayRequestV2
@@ -121,17 +122,38 @@ class FeedViewModel(
             awaitLibraryReady()
             while (isActive) {
                 delay(5_000L)
+                val position = player.position.value
+                val full = mutableFullscreenPlayback.value
+                if (full != null) {
+                    if (!player.isActiveBinding(full.logicalKey, full.media.streamId)) continue
+                    if (position.episodeId != full.episode.id || position.positionMs <= 0L) continue
+                    val existing = libraryStore.records.value[full.card.hardKey]
+                    val sameEpisode = existing?.lastEpisodeId == full.episode.id
+                    if (!sameEpisode || kotlin.math.abs(position.positionMs - (existing?.positionMs ?: 0L)) >= 8_000L) {
+                        persistProgress(full.card, full.episode, position.positionMs, existing)
+                    }
+                    val duration = position.durationMs.takeIf { it > 0L } ?: full.episode.durationMs
+                    if (duration > 0L && position.positionMs >= (duration * 0.9f).toLong() &&
+                        full.episodeIndex !in (existing?.watchedEpisodeIndices ?: emptySet())
+                    ) {
+                        libraryStore.setEpisodeWatched(
+                            full.card.hardKey, full.card.title, full.episodeIndex, true,
+                            full.card.coverUrl, full.card.episodeCount,
+                        )
+                    }
+                    continue
+                }
+
                 val snapshot = mutableState.value
                 val card = snapshot.cards.getOrNull(snapshot.currentIndex) ?: continue
                 val prepared = preparedByKey[card.hardKey] ?: continue
                 if (!player.isActiveBinding(card.hardKey, prepared.media.streamId)) continue
-                val position = player.position.value
                 if (position.episodeId != prepared.episode.id || position.positionMs <= 0L) continue
                 val existing = libraryStore.records.value[card.hardKey]
                 val sameEpisode = existing?.lastEpisodeId == prepared.episode.id
-                if (sameEpisode && kotlin.math.abs(position.positionMs - (existing?.positionMs ?: 0L)) < 8_000L) continue
-                persistProgress(card, prepared.episode, position.positionMs, existing)
-
+                if (!sameEpisode || kotlin.math.abs(position.positionMs - (existing?.positionMs ?: 0L)) >= 8_000L) {
+                    persistProgress(card, prepared.episode, position.positionMs, existing)
+                }
             }
         }
         viewModelScope.launch {
@@ -439,6 +461,10 @@ class FeedViewModel(
     fun startFullscreenPlayback(card: WorkCardV2, detail: WorkDetailV2, episodeIndex: Int, resumePositionMs: Long = 0L) {
         val episode = detail.episodes.getOrNull(episodeIndex) ?: return
         if (!episode.playable) return
+        val previous = mutableFullscreenPlayback.value
+        val previousPositionMs = if (previous != null &&
+            player.isActiveBinding(previous.logicalKey, previous.media.streamId)
+        ) player.currentPositionMs() else 0L
         player.pauseForBackground()
         if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
         fullscreenJob?.cancel()
@@ -447,13 +473,15 @@ class FeedViewModel(
             var resolved: PreparedMediaStream? = null
             try {
                 awaitLibraryReady()
+                if (previous != null && previousPositionMs > 0L) {
+                    persistProgress(previous.card, previous.episode, previousPositionMs)
+                }
                 val media = player.prepareEpisode(episode.id)
                 resolved = media
                 if (generation != fullscreenGeneration) {
                     runCatching { player.releaseMediaStream(media.streamId) }
                     return@launch
                 }
-                val previous = mutableFullscreenPlayback.value
                 val previousActiveKey = player.activeKey()
                 if (previousActiveKey.isNotBlank()) player.stopActiveIfBound(previousActiveKey)
                 val logicalKey = "mobile:" + card.hardKey + "#" + episode.id
@@ -545,10 +573,16 @@ class FeedViewModel(
         fullscreenGeneration += 1L
         if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
         val session = mutableFullscreenPlayback.value ?: return
+        val lastPositionMs = if (player.isActiveBinding(session.logicalKey, session.media.streamId)) {
+            player.currentPositionMs()
+        } else 0L
         mutableFullscreenPlayback.value = null
         player.stopActiveIfBound(session.logicalKey)
         player.forgetMediaStreamRecord(session.media.streamId)
         viewModelScope.launch {
+            if (lastPositionMs > 0L) runCatching {
+                persistProgress(session.card, session.episode, lastPositionMs)
+            }
             runCatching { player.releaseMediaStream(session.media.streamId) }
             ensureWindow()
         }
@@ -686,8 +720,16 @@ class FeedViewModel(
 
     private fun onMobileQueueAdvanced(card: WorkCardV2, detail: WorkDetailV2, index: Int, logicalKey: String, media: PreparedMediaStream) {
         val previous = mutableFullscreenPlayback.value
-        if (previous != null && previous.media.streamId != media.streamId) player.forgetMediaStreamRecord(previous.media.streamId)
         if (index !in detail.episodes.indices) return
+        if (previous != null) {
+            viewModelScope.launch {
+                libraryStore.setEpisodeWatched(
+                    previous.card.hardKey, previous.card.title, previous.episodeIndex, true,
+                    previous.card.coverUrl, previous.card.episodeCount,
+                )
+            }
+            if (previous.media.streamId != media.streamId) player.forgetMediaStreamRecord(previous.media.streamId)
+        }
         player.registerPreparedStream(media)
         val session = MobileEpisodeSessionV2(card, detail, index, logicalKey, media)
         mutableFullscreenPlayback.value = session
@@ -764,16 +806,15 @@ class FeedViewModel(
     }
 
     private suspend fun persistProgress(card: WorkCardV2, episode: EpisodeV2, positionMs: Long, existing: LibraryRecord? = libraryStore.records.value[card.hardKey]) {
-        libraryStore.upsert(
-            (existing ?: LibraryRecord(workId = card.hardKey, title = card.title)).copy(
+        val updated = (existing ?: LibraryRecord(workId = card.hardKey, title = card.title))
+            .withPlaybackProgress(
                 title = card.title,
+                episodeId = episode.id,
+                positionMs = positionMs,
                 coverUrl = card.coverUrl,
                 episodeCount = card.episodeCount,
-                lastEpisodeId = episode.id,
-                positionMs = positionMs.coerceAtLeast(0L),
-                updatedAtMs = System.currentTimeMillis(),
             )
-        )
+        libraryStore.upsert(updated)
     }
 
     private fun ensureWindow() {
