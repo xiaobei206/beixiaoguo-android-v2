@@ -59,6 +59,8 @@ data class LibraryPlaybackSettingsV2(
     val speed: Float = 1.0f,
     val autoplay: Boolean = true,
     val danmakuEnabled: Boolean = true,
+    val suppressControlsOnAutoNext: Boolean = true,
+    val preferredVariantLabel: String = "",
 )
 
 private data class DecodedLibraryV2(
@@ -207,9 +209,31 @@ class LibraryStoreV2(
         }
     }
 
+    /** Remove one work's resume position without deleting its favorite/following/watched state. */
+    suspend fun clearHistoryEntry(workId: String) {
+        stateMutex.withLock {
+            val existing = mutableRecords.value[workId] ?: return@withLock
+            val next = if (!existing.isFavorite && !existing.isFollowing && existing.watchedEpisodeIndices.isEmpty()) {
+                mutableRecords.value - workId
+            } else {
+                mutableRecords.value + (workId to existing.copy(
+                    lastEpisodeId = "",
+                    lastEpisodeNumber = 0,
+                    positionMs = 0L,
+                ))
+            }
+            mutableRecords.value = next
+            revision += 1L
+            scheduleWriteLocked()
+        }
+    }
+
     suspend fun updatePlaybackSettings(settings: LibraryPlaybackSettingsV2) {
         stateMutex.withLock {
-            mutablePlaybackSettings.value = settings.copy(speed = settings.speed.coerceIn(0.5f, 5.0f))
+            mutablePlaybackSettings.value = settings.copy(
+                speed = settings.speed.coerceIn(0.5f, 5.0f),
+                preferredVariantLabel = settings.preferredVariantLabel.trim().take(120),
+            )
             revision += 1L
             scheduleWriteLocked()
         }
@@ -326,7 +350,9 @@ class LibraryStoreV2(
             .put("playbackSettings", JSONObject()
                 .put("speed", settings.speed.coerceIn(0.5f, 5.0f).toDouble())
                 .put("autoplay", settings.autoplay)
-                .put("danmakuEnabled", settings.danmakuEnabled))
+                .put("danmakuEnabled", settings.danmakuEnabled)
+                .put("suppressControlsOnAutoNext", settings.suppressControlsOnAutoNext)
+                .put("preferredVariantLabel", settings.preferredVariantLabel.trim().take(120)))
             .toString()
     }
 
@@ -376,6 +402,8 @@ class LibraryStoreV2(
                 speed = speed.coerceIn(0.5f, 5.0f),
                 autoplay = settingsJson?.optBoolean("autoplay", true) ?: true,
                 danmakuEnabled = settingsJson?.optBoolean("danmakuEnabled", true) ?: true,
+                suppressControlsOnAutoNext = settingsJson?.optBoolean("suppressControlsOnAutoNext", true) ?: true,
+                preferredVariantLabel = settingsJson?.optString("preferredVariantLabel", "").orEmpty().trim().take(120),
             ),
             schemaVersion = schema,
         )

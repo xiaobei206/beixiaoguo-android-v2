@@ -51,6 +51,8 @@ data class FeedUiState(
     val availableVariants: List<String> = emptyList(),
     val selectedVariantLabel: String = "",
     val playerSnapshot: PlayerPoolSnapshot = PlayerPoolSnapshot(),
+    val lastTransitionWasAuto: Boolean = false,
+    val stopAtEndOfEpisode: Boolean = false,
 )
 
 private data class PreparedFeedEpisode(
@@ -485,8 +487,13 @@ class FeedViewModel(
                 val previousActiveKey = player.activeKey()
                 if (previousActiveKey.isNotBlank()) player.stopActiveIfBound(previousActiveKey)
                 val logicalKey = "mobile:" + card.hardKey + "#" + episode.id
-                player.setSpeed(libraryStore.playbackSettings.value.speed)
+                val playbackSettings = libraryStore.playbackSettings.value
+                player.setSpeed(playbackSettings.speed)
                 player.startActive(logicalKey, media, resumePositionMs.coerceAtLeast(0L))
+                val preferredVariant = playbackSettings.preferredVariantLabel
+                if (preferredVariant.isNotBlank() && media.variants.any { it.label == preferredVariant }) {
+                    player.switchVariant(preferredVariant)
+                }
                 val session = MobileEpisodeSessionV2(card, detail, episodeIndex, logicalKey, media, resumePositionMs.coerceAtLeast(0L))
                 mutableFullscreenPlayback.value = session
                 if (previous != null && previous.media.streamId != media.streamId) {
@@ -616,6 +623,18 @@ class FeedViewModel(
 
     fun setTemporaryFullscreenSpeed(speed: Float) = player.setTemporarySpeed(speed)
 
+    fun setStopAtEndOfEpisode(enabled: Boolean) {
+        mutableState.value = mutableState.value.copy(stopAtEndOfEpisode = enabled)
+        if (enabled) {
+            if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
+        } else {
+            val session = mutableFullscreenPlayback.value
+            if (session != null && libraryStore.playbackSettings.value.autoplay) {
+                mobileQueue.startTracking(session.card, session.detail, session.episodeIndex, session.logicalKey, session.media, enabled = true)
+            }
+        }
+    }
+
     fun seekFullscreen(positionMs: Long) = player.seekTo(positionMs)
     fun seekFullscreenBy(deltaMs: Long) = player.seekBy(deltaMs)
     fun setScrubbingSeekMode(scrubbing: Boolean) = player.setScrubbingSeekMode(scrubbing)
@@ -646,10 +665,24 @@ class FeedViewModel(
         val variants = session.media.variants
         if (variants.size < 2) return
         val index = variants.indexOfFirst { it.label == session.media.variantLabel }.coerceAtLeast(0)
-        player.switchVariant(variants[(index + 1) % variants.size].label)
+        val label = variants[(index + 1) % variants.size].label
+        player.switchVariant(label)
+        viewModelScope.launch {
+            libraryStore.updatePlaybackSettings(libraryStore.playbackSettings.value.copy(preferredVariantLabel = label))
+        }
+    }
+
+    fun selectFullscreenVariant(label: String) {
+        val session = mutableFullscreenPlayback.value ?: return
+        if (session.media.variants.none { it.label == label }) return
+        player.switchVariant(label)
+        viewModelScope.launch {
+            libraryStore.updatePlaybackSettings(libraryStore.playbackSettings.value.copy(preferredVariantLabel = label))
+        }
     }
 
     fun playEpisodeFromFullscreen(index: Int) {
+        mutableState.value = mutableState.value.copy(lastTransitionWasAuto = false, stopAtEndOfEpisode = false)
         val session = mutableFullscreenPlayback.value ?: return
         val episode = session.detail.episodes.getOrNull(index) ?: return
         if (!episode.playable) return
@@ -765,8 +798,15 @@ class FeedViewModel(
     private fun maybeAdvanceFullscreenOnEnded(activeKey: String) {
         val session = mutableFullscreenPlayback.value ?: return
         if (session.logicalKey != activeKey || activeKey.isBlank() || endedFullscreenKey == activeKey) return
+        if (mutableState.value.stopAtEndOfEpisode) {
+            endedFullscreenKey = activeKey
+            if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
+            mutableState.value = mutableState.value.copy(stopAtEndOfEpisode = false, playbackError = "已播放完本集，定时停止生效。")
+            return
+        }
         if (!libraryStore.playbackSettings.value.autoplay) return
         endedFullscreenKey = activeKey
+        mutableState.value = mutableState.value.copy(lastTransitionWasAuto = true)
         viewModelScope.launch {
             val nextIndex = ((session.episodeIndex + 1) until session.detail.episodes.size)
                 .firstOrNull { session.detail.episodes[it].playable }

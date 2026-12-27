@@ -1,12 +1,16 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.beixiaoguo.mobile.v2
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,8 +55,8 @@ internal fun V2EmptyState(message: String) {
     Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) { Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 }
 @Composable
-internal fun PosterGridCardV2(card: WorkCardV2, subtitle: String = if (card.episodeCount > 0) "全" + card.episodeCount + "集" else "短剧", rank: Int? = null, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+internal fun PosterGridCardV2(card: WorkCardV2, subtitle: String = if (card.episodeCount > 0) "全" + card.episodeCount + "集" else "短剧", rank: Int? = null, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = onClick, onLongClick = onLongClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             val safeUrl = secureArtworkUrl(card.coverUrl)
             if (safeUrl.isNotBlank()) AsyncImage(model = safeUrl, contentDescription = card.title, modifier = Modifier.matchParentSize())

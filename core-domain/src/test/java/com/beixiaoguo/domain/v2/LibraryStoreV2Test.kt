@@ -36,7 +36,7 @@ class LibraryStoreV2Test {
         )
         store.addSearchHistory("search term")
         store.setNotInterested("work-2", true)
-        store.updatePlaybackSettings(LibraryPlaybackSettingsV2(speed = 2.5f, autoplay = false, danmakuEnabled = false))
+        store.updatePlaybackSettings(LibraryPlaybackSettingsV2(speed = 2.5f, autoplay = false, danmakuEnabled = false, suppressControlsOnAutoNext = false, preferredVariantLabel = "1080p"))
         assertEquals(1, store.records.value.size)
         assertEquals(42_000L, store.records.value.getValue("work-1").positionMs)
         store.flushNow()
@@ -62,6 +62,8 @@ class LibraryStoreV2Test {
         assertEquals(2.5f, restored.playbackSettings.value.speed)
         assertFalse(restored.playbackSettings.value.autoplay)
         assertFalse(restored.playbackSettings.value.danmakuEnabled)
+        assertFalse(restored.playbackSettings.value.suppressControlsOnAutoNext)
+        assertEquals("1080p", restored.playbackSettings.value.preferredVariantLabel)
         store.closeAndFlush()
         restored.closeAndFlush()
     }
@@ -136,6 +138,34 @@ class LibraryStoreV2Test {
             episodeCount = 0,
         )
         assertEquals(5, knownNextEpisode.lastEpisodeNumber)
+    }
+
+
+    @Test
+    fun clearingHistoryKeepsFavoriteAndFollowingMetadataAndRemovesPlainHistory() = runBlocking {
+        val store = LibraryStoreV2(File(temporaryFolder.root, "clear-history.json"), debounceMs = 60_000L)
+        store.upsert(
+            LibraryRecord(
+                workId = "source:favorite", title = "Favorite", lastEpisodeId = "episode-7",
+                lastEpisodeNumber = 7, positionMs = 42_000L, isFavorite = true, isFollowing = true,
+                watchedEpisodeIndices = setOf(0, 6), episodeCount = 10,
+            ),
+        )
+        store.upsert(
+            LibraryRecord(workId = "source:history-only", title = "History only",
+                lastEpisodeId = "episode-2", lastEpisodeNumber = 2, positionMs = 12_000L),
+        )
+        store.clearHistoryEntry("source:favorite")
+        store.clearHistoryEntry("source:history-only")
+        val retained = store.records.value.getValue("source:favorite")
+        assertEquals("", retained.lastEpisodeId)
+        assertEquals(0, retained.lastEpisodeNumber)
+        assertEquals(0L, retained.positionMs)
+        assertTrue(retained.isFavorite)
+        assertTrue(retained.isFollowing)
+        assertEquals(setOf(0, 6), retained.watchedEpisodeIndices)
+        assertFalse("source:history-only" in store.records.value)
+        store.closeAndFlush()
     }
 
     @Test

@@ -234,6 +234,16 @@ class TvViewModel(
         }
     }
 
+    suspend fun exportLocalLibraryBackup(): String {
+        awaitLibraryReady()
+        return libraryStore.exportBackupJson()
+    }
+
+    suspend fun importLocalLibraryBackup(raw: String) {
+        awaitLibraryReady()
+        libraryStore.importBackupJson(raw)
+    }
+
     fun setQuery(query: String) {
         mutableState.value = mutableState.value.copy(query = query.take(128))
     }

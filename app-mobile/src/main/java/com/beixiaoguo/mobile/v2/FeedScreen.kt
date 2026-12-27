@@ -3,6 +3,10 @@ package com.beixiaoguo.mobile.v2
 import android.net.Uri
 import android.view.TextureView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -14,6 +18,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -29,6 +44,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -142,29 +159,28 @@ fun FeedScreen(
                         onRetry = viewModel::retrySelected,
                     )
                 }
-                Column(
-                    modifier = Modifier.align(Alignment.TopStart).padding(top = 32.dp, start = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text("贝小果 V2", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text("Rust Core ABI v2 · 双核预热", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
-                }
                 Row(
-                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 28.dp, end = 12.dp),
+                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(top = 28.dp, start = 10.dp, end = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(onClick = onCheckUpdate) { Text("更新", fontSize = 11.sp) }
-                    Button(onClick = viewModel::loadDifferentBatch) { Text("换一批", fontSize = 11.sp) }
-                    Button(onClick = viewModel::refresh) { Text("刷新", fontSize = 11.sp) }
-                }
-                Row(
-                    modifier = Modifier.align(Alignment.TopStart).padding(top = 74.dp, start = 8.dp, end = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    listOf("推荐", "真人剧", "漫剧", "找剧").forEach { channel ->
-                        Button(onClick = { viewModel.setChannel(channel) }, modifier = Modifier.weight(1f)) {
-                            Text(if (state.selectedChannel == channel) "• " + channel else channel, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    androidx.compose.foundation.lazy.LazyRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        items(listOf("推荐", "真人剧", "漫剧", "找剧"), key = { it }) { channel ->
+                            Surface(
+                                onClick = { viewModel.setChannel(channel) },
+                                shape = CircleShape,
+                                color = if (state.selectedChannel == channel) Color(0xFF4A8C2A) else Color.Black.copy(alpha = 0.42f),
+                                contentColor = Color.White,
+                            ) {
+                                Text(channel, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp), fontSize = 12.sp)
+                            }
                         }
+                    }
+                    Surface(onClick = viewModel::loadDifferentBatch, shape = CircleShape, color = Color.Black.copy(alpha = 0.56f), contentColor = Color.White) {
+                        Text("换一批 ↻", modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp), fontSize = 12.sp)
                     }
                 }
             }
@@ -228,6 +244,20 @@ private fun FeedVideoPage(
                 modifier = Modifier.fillMaxSize(),
             )
         }
+        Box(
+            Modifier.fillMaxSize().pointerInput(isCurrent) {
+                detectTapGestures(onTap = { if (isCurrent) onTogglePlayback() })
+            }
+        )
+        if (isCurrent && !isPlaying) {
+            Surface(
+                onClick = onTogglePlayback,
+                modifier = Modifier.align(Alignment.Center).size(72.dp),
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.55f),
+                contentColor = Color.White,
+            ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.PlayArrow, contentDescription = "播放", modifier = Modifier.size(42.dp)) } }
+        }
         if (isCurrent && danmakuEnabled && danmaku.isNotEmpty()) {
             SmoothDanmakuLayer(
                 messages = danmaku,
@@ -260,10 +290,18 @@ private fun FeedVideoPage(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                card.episodeCount.takeIf { it > 0 }?.let { "全" + it + "集" } ?: "短剧",
-                color = Color.White.copy(alpha = 0.85f),
-                fontSize = 14.sp,
+            Surface(
+                onClick = onOpenSeries,
+                shape = RoundedCornerShape(18.dp),
+                color = Color.White.copy(alpha = 0.16f),
+                contentColor = Color.White,
+            ) {
+                Text(card.episodeCount.takeIf { it > 0 }?.let { "全" + it + "集 · 点击进入正文 ›" } ?: "点击进入正文 ›",
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), fontSize = 12.sp)
+            }
+            if (card.description.isNotBlank()) Text(
+                card.description, color = Color.White.copy(alpha = 0.86f), fontSize = 12.sp,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             if (playbackError.isNotBlank()) {
                 Text(playbackError, color = Color(0xFFFFB4AB), fontSize = 13.sp)
@@ -281,43 +319,32 @@ private fun FeedVideoPage(
         }
         if (isCurrent) {
             Column(
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 7.dp, bottom = 72.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 7.dp, bottom = 66.dp),
+                verticalArrangement = Arrangement.spacedBy(11.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (availableVariants.size > 1) {
-                    Button(
-                        onClick = onSwitchQuality,
-                        modifier = Modifier.size(width = 88.dp, height = 44.dp),
-                    ) {
-                        Text(
-                            selectedVariantLabel.substringBefore(" · ").ifBlank { "画质" },
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                Button(onClick = onOpenFullscreen, modifier = Modifier.size(width = 80.dp, height = 40.dp)) {
-                    Text("正片全屏", fontSize = 10.sp)
-                }
-                Button(onClick = onOpenSeries, modifier = Modifier.size(width = 80.dp, height = 40.dp)) {
-                    Text("选集详情", fontSize = 10.sp)
-                }
-                Button(onClick = onToggleFollowing, modifier = Modifier.size(width = 80.dp, height = 40.dp)) {
-                    Text(if (isFollowing) "已追更" else "追更", fontSize = 10.sp)
-                }
-                Button(onClick = onToggleFavorite, modifier = Modifier.size(width = 80.dp, height = 40.dp)) {
-                    Text(if (isFavorite) "已收藏" else "收藏", fontSize = 10.sp)
-                }
-                Button(onClick = onNotInterested, modifier = Modifier.size(width = 80.dp, height = 40.dp)) {
-                    Text("不感兴趣", fontSize = 10.sp)
-                }
-                Button(onClick = onTogglePlayback, modifier = Modifier.size(width = 80.dp, height = 40.dp)) {
-                    Text(if (isPlaying) "暂停" else "播放", fontSize = 10.sp)
-                }
+                if (availableVariants.size > 1) FeedCircleActionV2(Icons.Filled.HighQuality, selectedVariantLabel.substringBefore(" · ").ifBlank { "画质" }, false, onSwitchQuality)
+                FeedCircleActionV2(Icons.Filled.VideoLibrary, "正片", false, onOpenFullscreen)
+                FeedCircleActionV2(Icons.Filled.PlayArrow, "选集", false, onOpenSeries)
+                FeedCircleActionV2(Icons.Filled.Star, if (isFavorite) "已收藏" else "收藏", isFavorite, onToggleFavorite)
+                FeedCircleActionV2(Icons.Filled.Notifications, if (isFollowing) "已追更" else "追更", isFollowing, onToggleFollowing)
+                FeedCircleActionV2(Icons.Filled.VisibilityOff, "不感兴趣", false, onNotInterested)
             }
         }
+    }
+}
+
+@Composable
+private fun FeedCircleActionV2(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Surface(
+            onClick = onClick,
+            modifier = Modifier.size(44.dp),
+            shape = CircleShape,
+            color = if (selected) Color(0xFF4A8C2A).copy(alpha = 0.94f) else Color.Black.copy(alpha = 0.52f),
+            contentColor = Color.White,
+        ) { Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = label, modifier = Modifier.size(23.dp)) } }
+        Text(label, color = Color.White, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
