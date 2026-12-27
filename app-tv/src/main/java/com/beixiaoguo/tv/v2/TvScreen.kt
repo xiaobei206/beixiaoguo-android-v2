@@ -314,7 +314,6 @@ private fun TvShelfCardV2(
                 color = if (focused) Color(0xFF8DD7FF) else Color(0xFF393D46),
                 shape = RoundedCornerShape(10.dp),
             )
-            .focusable()
             .clickable(onClick = onOpen)
             .background(Color(0xFF20232A), RoundedCornerShape(10.dp))
             .padding(8.dp),
@@ -398,8 +397,12 @@ private fun TvImmersivePlayerOverlay(
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
-                    Key.DirectionLeft -> if (!controlsVisible) { viewModel.seekBy(-15_000L); touch(); true } else false
-                    Key.DirectionRight -> if (!controlsVisible) { viewModel.seekBy(15_000L); touch(); true } else false
+                    Key.DirectionLeft -> if (!controlsVisible) {
+                        viewModel.seekBy(-15_000L); touch(); true
+                    } else { lastInteractionMs = SystemClock.elapsedRealtime(); false }
+                    Key.DirectionRight -> if (!controlsVisible) {
+                        viewModel.seekBy(15_000L); touch(); true
+                    } else { lastInteractionMs = SystemClock.elapsedRealtime(); false }
                     Key.MediaPlayPause -> { viewModel.togglePlayback(); touch(); true }
                     Key.DirectionUp, Key.DirectionDown -> {
                         if (!episodesVisible) {
@@ -435,7 +438,8 @@ private fun TvImmersivePlayerOverlay(
         TvDanmakuLayer(
             messages = state.danmaku,
             positionMsProvider = viewModel::currentPlaybackPositionMs,
-            isPlaying = state.playing && state.danmakuEnabled,
+            enabled = state.danmakuEnabled,
+            isPlaying = state.playing,
             modifier = Modifier.fillMaxSize(),
         )
         if (controlsVisible || !state.playing || state.playbackError.isNotBlank()) {
@@ -453,22 +457,24 @@ private fun TvImmersivePlayerOverlay(
                 Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 30.dp, vertical = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { touch(); viewModel.playPrevious() }) { Text("上一集") }
-                    OutlinedButton(onClick = { touch(); viewModel.seekBy(-15_000L) }) { Text("−15 秒") }
-                    Button(onClick = { touch(); viewModel.togglePlayback() }) { Text(if (state.playing) "暂停" else "播放") }
-                    OutlinedButton(onClick = { touch(); viewModel.seekBy(15_000L) }) { Text("+15 秒") }
-                    OutlinedButton(onClick = { touch(); viewModel.playNext() }) { Text("下一集") }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item { OutlinedButton(onClick = { touch(); viewModel.playPrevious() }) { Text("上一集") } }
+                    item { OutlinedButton(onClick = { touch(); viewModel.seekBy(-15_000L) }) { Text("−15 秒") } }
+                    item { Button(onClick = { touch(); viewModel.togglePlayback() }) { Text(if (state.playing) "暂停" else "播放") } }
+                    item { OutlinedButton(onClick = { touch(); viewModel.seekBy(15_000L) }) { Text("+15 秒") } }
+                    item { OutlinedButton(onClick = { touch(); viewModel.playNext() }) { Text("下一集") } }
                     if (state.availableVariants.size > 1) {
-                        OutlinedButton(onClick = { touch(); viewModel.cycleQuality() }) { Text(state.selectedVariantLabel.substringBefore(" · ")) }
+                        item { OutlinedButton(onClick = { touch(); viewModel.cycleQuality() }) { Text(state.selectedVariantLabel.substringBefore(" · ")) } }
                     }
-                    OutlinedButton(onClick = { touch(); viewModel.setSpeed(nextTvSpeedV2(state.speed)) }) {
-                        Text("%.2f×".format(java.util.Locale.ROOT, state.speed))
+                    item {
+                        OutlinedButton(onClick = { touch(); viewModel.setSpeed(nextTvSpeedV2(state.speed)) }) {
+                            Text("%.2f×".format(java.util.Locale.ROOT, state.speed))
+                        }
                     }
-                    OutlinedButton(onClick = { touch(); viewModel.toggleAutoNext() }) { Text(if (state.autoPlayNext) "连播开" else "连播关") }
-                    OutlinedButton(onClick = { touch(); viewModel.toggleDanmaku() }) { Text(if (state.danmakuEnabled) "弹幕开" else "弹幕关") }
-                    OutlinedButton(onClick = { touch(); onBuildDiagnostics() }) { Text("诊断") }
-                    OutlinedButton(onClick = { touch(); onExitFullscreen() }) { Text("返回首页") }
+                    item { OutlinedButton(onClick = { touch(); viewModel.toggleAutoNext() }) { Text(if (state.autoPlayNext) "连播开" else "连播关") } }
+                    item { OutlinedButton(onClick = { touch(); viewModel.toggleDanmaku() }) { Text(if (state.danmakuEnabled) "弹幕开" else "弹幕关") } }
+                    item { OutlinedButton(onClick = { touch(); onBuildDiagnostics() }) { Text("诊断") } }
+                    item { OutlinedButton(onClick = { touch(); onExitFullscreen() }) { Text("返回首页") } }
                 }
                 if (episodesVisible) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -505,6 +511,7 @@ private fun TvImmersivePlayerOverlay(
                                             }
                                         }.getOrNull()
                                         handoffStatus = if (result?.accepted == true) {
+                                            viewModel.pauseForBackground()
                                             "已接力到 ${target.displayName}"
                                         } else {
                                             "接力失败：${result?.message ?: "网络不可用"}"
@@ -519,11 +526,7 @@ private fun TvImmersivePlayerOverlay(
                     }
                 }
                 if (state.selectedCard != null) {
-                    Text(
-                        "播放进度 ${formatTvTime(viewModel.currentPlaybackPositionMs())} · ${state.speed}×",
-                        color = Color.LightGray,
-                        fontSize = 12.sp,
-                    )
+                    TvPlaybackClockText(positionFlow = viewModel.position, speed = state.speed)
                 }
             }
         }
@@ -561,6 +564,19 @@ private fun formatTvTime(ms: Long): String {
     return "%02d:%02d".format(seconds / 60, seconds % 60)
 }
 
+
+@Composable
+private fun TvPlaybackClockText(
+    positionFlow: kotlinx.coroutines.flow.StateFlow<com.beixiaoguo.player.v2.PlaybackPosition>,
+    speed: Float,
+) {
+    val position by positionFlow.collectAsState()
+    Text(
+        "播放进度 ${formatTvTime(position.positionMs)} / ${formatTvTime(position.durationMs)} · ${"%.2f".format(java.util.Locale.ROOT, speed)}×",
+        color = Color.LightGray,
+        fontSize = 12.sp,
+    )
+}
 
 private fun nextTvSpeedV2(current: Float): Float {
     val values = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f)
