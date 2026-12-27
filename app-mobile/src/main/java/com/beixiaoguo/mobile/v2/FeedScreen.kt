@@ -388,7 +388,6 @@ internal fun secureArtworkUrl(raw: String): String {
 
 /** High-frequency position is collected only by this tiny overlay, not by the pager/page tree. */
 @Composable
-@Composable
 private fun FeedSeekBarOverlay(
     positionFlow: StateFlow<PlaybackPosition>,
     textureView: TextureView?,
