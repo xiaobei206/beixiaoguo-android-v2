@@ -17,6 +17,8 @@ import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -93,6 +95,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -132,6 +135,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToLong
 
 private data class RankBoardOptionV2(val id: String, val label: String)
@@ -291,6 +295,11 @@ fun MobileShellV2(
                 fullscreenSession != null -> FullscreenPlayerScreenV2(
                     session = fullscreenSession!!,
                     viewModel = viewModel,
+                    catalog = catalog,
+                    onOpenSeriesResult = { result ->
+                        viewModel.closeFullscreenPlayback()
+                        selectedCard = result
+                    },
                     handoffNetwork = handoffNetwork,
                     playbackSettings = playbackSettings,
                     danmakuEnabled = playbackSettings.danmakuEnabled,
@@ -968,6 +977,8 @@ private fun SeriesScreenV2(
 private fun FullscreenPlayerScreenV2(
     session: MobileEpisodeSessionV2,
     viewModel: FeedViewModel,
+    catalog: CoreCatalogV2,
+    onOpenSeriesResult: (WorkCardV2) -> Unit,
     handoffNetwork: LanHandoffNetworkV2?,
     playbackSettings: LibraryPlaybackSettingsV2,
     danmakuEnabled: Boolean,
@@ -999,6 +1010,11 @@ private fun FullscreenPlayerScreenV2(
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var speedDialogVisible by remember { mutableStateOf(false) }
     var qualityDialogVisible by remember { mutableStateOf(false) }
+    var searchDialogVisible by remember { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchResults by remember { mutableStateOf<List<WorkCardV2>>(emptyList()) }
+    var searchLoading by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf("") }
     var currentClock by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.ROOT).format(Date())) }
     val batteryPercent = remember(context) {
         val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -1019,18 +1035,20 @@ private fun FullscreenPlayerScreenV2(
     val activity = context as? Activity
     androidx.compose.runtime.DisposableEffect(activity) {
         val window = activity?.window
-        val decor = window?.decorView
-        val oldSystemUi = decor?.systemUiVisibility ?: 0
-        decor?.systemUiVisibility = oldSystemUi or
-            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
-            View.SYSTEM_UI_FLAG_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
-            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
-            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        val controller = window?.let { WindowInsetsControllerCompat(it, it.decorView) }
+        val oldBehavior = controller?.systemBarsBehavior
+        val oldLightStatus = controller?.isAppearanceLightStatusBars
+        val oldLightNavigation = controller?.isAppearanceLightNavigationBars
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller?.hide(WindowInsetsCompat.Type.systemBars())
         window?.decorView?.keepScreenOn = true
         onDispose {
-            decor?.systemUiVisibility = oldSystemUi
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+            controller?.let { activeController ->
+                if (oldBehavior != null) activeController.systemBarsBehavior = oldBehavior
+                if (oldLightStatus != null) activeController.isAppearanceLightStatusBars = oldLightStatus
+                if (oldLightNavigation != null) activeController.isAppearanceLightNavigationBars = oldLightNavigation
+            }
             window?.decorView?.keepScreenOn = false
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
@@ -1048,6 +1066,20 @@ private fun FullscreenPlayerScreenV2(
             sleepMinutes = 0
             controlsVisible = true
             Toast.makeText(context, "定时关闭已暂停播放", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun runInPlayerSearch(term: String = searchQuery) {
+        val normalized = term.trim()
+        if (normalized.isBlank()) return
+        searchQuery = normalized
+        searchLoading = true
+        searchError = ""
+        scope.launch {
+            runCatching { catalog.searchPage(normalized) }
+                .onSuccess { searchResults = it.items.take(30) }
+                .onFailure { searchError = "搜索失败：" + it.javaClass.simpleName; searchResults = emptyList() }
+            searchLoading = false
         }
     }
 
@@ -1092,59 +1124,92 @@ private fun FullscreenPlayerScreenV2(
         Box(
             Modifier.fillMaxSize()
                 .pointerInput(session.media.streamId) {
-                    var adjustBrightness = false
+                    var mode = 0 // 0 undecided, 1 brightness, 2 seek, 3 episode swipe
+                    var start = Offset.Zero
+                    var totalX = 0f
+                    var totalY = 0f
                     detectDragGestures(
                         onDragStart = { offset ->
-                            adjustBrightness = offset.x < size.width / 2f
-                            if (!adjustBrightness) viewModel.setScrubbingSeekMode(true)
-                            gestureLabel = if (adjustBrightness) "亮度" else "进度"
-                        },
-                        onDragEnd = {
-                            if (!adjustBrightness) viewModel.setScrubbingSeekMode(false)
+                            start = offset
+                            totalX = 0f
+                            totalY = 0f
+                            mode = 0
                             gestureLabel = ""
                         },
+                        onDragEnd = {
+                            if (mode == 2) viewModel.setScrubbingSeekMode(false)
+                            if (mode == 3 && abs(totalY) >= 55.dp.toPx()) {
+                                val target = if (totalY < 0f) {
+                                    ((session.episodeIndex + 1) until session.detail.episodes.size)
+                                        .firstOrNull { session.detail.episodes[it].playable }
+                                } else {
+                                    (session.episodeIndex - 1 downTo 0)
+                                        .firstOrNull { session.detail.episodes[it].playable }
+                                }
+                                if (target != null) {
+                                    onPlayEpisode(target)
+                                    controlsVisible = true
+                                    gestureLabel = if (totalY < 0f) "下一集" else "上一集"
+                                } else gestureLabel = if (totalY < 0f) "已经是最后一集" else "已经是第一集"
+                                scope.launch { delay(800L); gestureLabel = "" }
+                            } else gestureLabel = ""
+                        },
                         onDragCancel = {
-                            if (!adjustBrightness) viewModel.setScrubbingSeekMode(false)
+                            if (mode == 2) viewModel.setScrubbingSeekMode(false)
                             gestureLabel = ""
                         },
                     ) { change, dragAmount ->
-                        if (adjustBrightness) {
-                            brightness = (brightness - dragAmount.y / size.height.coerceAtLeast(1)).coerceIn(0.05f, 1f)
-                            activity?.window?.let { window ->
-                                val attrs = window.attributes
-                                attrs.screenBrightness = brightness
-                                window.attributes = attrs
+                        totalX += dragAmount.x
+                        totalY += dragAmount.y
+                        if (mode == 0 && maxOf(abs(totalX), abs(totalY)) > 6f) {
+                            mode = when {
+                                abs(totalY) > abs(totalX) && start.x in (size.width * 0.25f)..(size.width * 0.75f) -> 3
+                                abs(totalY) > abs(totalX) -> 1
+                                else -> 2
                             }
-                            gestureLabel = "亮度 " + (brightness * 100f).toInt() + "%"
-                        } else {
-                            val duration = viewModel.position.value.durationMs.takeIf { it > 0L } ?: session.media.durationMs
-                            if (duration > 0L) {
-                                viewModel.seekFullscreenBy((dragAmount.x / size.width.coerceAtLeast(1) * duration).toLong())
-                                gestureLabel = "进度 " + formatTimeV2(viewModel.currentPlaybackPositionMs())
+                            if (mode == 2) viewModel.setScrubbingSeekMode(true)
+                        }
+                        when (mode) {
+                            1 -> {
+                                brightness = (brightness - dragAmount.y / size.height.coerceAtLeast(1)).coerceIn(0.05f, 1f)
+                                activity?.window?.let { window ->
+                                    val attrs = window.attributes
+                                    attrs.screenBrightness = brightness
+                                    window.attributes = attrs
+                                }
+                                gestureLabel = "亮度 " + (brightness * 100f).toInt() + "%"
                             }
+                            2 -> {
+                                val duration = viewModel.position.value.durationMs.takeIf { it > 0L } ?: session.media.durationMs
+                                if (duration > 0L) {
+                                    viewModel.seekFullscreenBy((dragAmount.x / size.width.coerceAtLeast(1) * duration).toLong())
+                                    gestureLabel = "进度 " + formatTimeV2(viewModel.currentPlaybackPositionMs())
+                                }
+                            }
+                            3 -> gestureLabel = if (totalY < 0f) "上滑下一集" else "下滑上一集"
                         }
                         change.consume()
                     }
                 }
                 .pointerInput(session.media.streamId) {
-                detectTapGestures(
-                    onTap = { controlsVisible = !controlsVisible },
-                    onLongPress = {
-                        temporarilyFast = true
-                        localView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        gestureLabel = "2× 临时加速"
-                        viewModel.setTemporaryFullscreenSpeed(2.0f)
-                    },
-                    onPress = {
-                        try { awaitRelease() } finally {
-                            if (temporarilyFast) {
-                                temporarilyFast = false
-                                viewModel.setTemporaryFullscreenSpeed(savedSpeed)
+                    detectTapGestures(
+                        onTap = { controlsVisible = !controlsVisible },
+                        onLongPress = {
+                            temporarilyFast = true
+                            localView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            gestureLabel = "2× 临时加速"
+                            viewModel.setTemporaryFullscreenSpeed(2.0f)
+                        },
+                        onPress = {
+                            try { awaitRelease() } finally {
+                                if (temporarilyFast) {
+                                    temporarilyFast = false
+                                    viewModel.setTemporaryFullscreenSpeed(savedSpeed)
+                                }
                             }
-                        }
-                    },
-                )
-            }
+                        },
+                    )
+                }
         )
         if (gestureLabel.isNotBlank()) {
             Text(
@@ -1176,6 +1241,7 @@ private fun FullscreenPlayerScreenV2(
                     Box {
                         TextButton(onClick = { moreMenuExpanded = true }) { Text("更多 ⋮") }
                         DropdownMenu(expanded = moreMenuExpanded, onDismissRequest = { moreMenuExpanded = false }) {
+                            DropdownMenuItem(text = { Text("播中搜索") }, onClick = { moreMenuExpanded = false; searchDialogVisible = true })
                             DropdownMenuItem(text = { Text("倍速设置") }, onClick = { moreMenuExpanded = false; speedDialogVisible = true })
                             DropdownMenuItem(text = { Text("清晰度选择") }, onClick = { moreMenuExpanded = false; qualityDialogVisible = true })
                             DropdownMenuItem(text = { Text(if (playbackSettings.autoplay) "关闭自动连播" else "开启自动连播") }, onClick = { moreMenuExpanded = false; onToggleAutoplay() })
@@ -1309,6 +1375,46 @@ private fun FullscreenPlayerScreenV2(
             },
             confirmButton = { TextButton(onClick = { qualityDialogVisible = false }) { Text("关闭") } },
         )
+        if (searchDialogVisible) AlertDialog(
+            onDismissRequest = { searchDialogVisible = false },
+            title = { Text("播中搜索") },
+            text = {
+                Column(Modifier.fillMaxWidth().heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it.take(128) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            label = { Text("剧名 / 关键词") },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { runInPlayerSearch() }),
+                        )
+                        Button(onClick = { runInPlayerSearch() }, enabled = !searchLoading) { Text("搜索") }
+                    }
+                    if (searchLoading) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (searchError.isNotBlank()) Text(searchError, color = MaterialTheme.colorScheme.error)
+                    if (searchResults.isEmpty() && !searchLoading && searchError.isBlank()) {
+                        Text("搜索后点击结果，打开对应剧集详情。", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                    }
+                    LazyColumn(Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(searchResults, key = { it.hardKey }) { result ->
+                            TextButton(onClick = {
+                                searchDialogVisible = false
+                                onOpenSeriesResult(result)
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(result.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(if (result.episodeCount > 0) "全" + result.episodeCount + "集" else "短剧",
+                                        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { searchDialogVisible = false }) { Text("关闭") } },
+        )
         if (episodesVisible) {
             Column(Modifier.align(Alignment.Center).fillMaxWidth(0.9f).fillMaxSize(0.78f).background(Color(0xFF17171D), RoundedCornerShape(12.dp)).padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1440,16 +1546,13 @@ private fun FullscreenSeekBarOverlay(
     val position by positionFlow.collectAsState()
     val duration = position.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (duration > 0L) {
-            Slider(
-                value = (position.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f),
-                onValueChange = { fraction ->
-                    onScrubbing(true)
-                    onSeek((duration.toDouble() * fraction.toDouble()).roundToLong())
-                },
-                onValueChangeFinished = { onScrubbing(false) },
-            )
-        }
+        if (duration > 0L) FineSeekBarV2(
+            currentPositionMs = position.positionMs,
+            durationMs = duration,
+            onSeek = onSeek,
+            onScrubbing = onScrubbing,
+            modifier = Modifier.fillMaxWidth(),
+        )
         Text(
             formatTimeV2(position.positionMs) + " / " + formatTimeV2(duration),
             color = Color.White,

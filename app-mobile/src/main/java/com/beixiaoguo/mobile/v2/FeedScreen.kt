@@ -1,8 +1,12 @@
 package com.beixiaoguo.mobile.v2
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.view.TextureView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.CircleShape
@@ -14,6 +18,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
@@ -35,6 +41,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -45,6 +53,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -58,6 +69,9 @@ import com.beixiaoguo.domain.v2.DanmakuMessageV2
 import com.beixiaoguo.domain.v2.WorkCardV2
 import com.beixiaoguo.player.v2.PlaybackPosition
 import com.beixiaoguo.player.v2.SmoothDanmakuLayer
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToLong
 
@@ -220,6 +234,7 @@ private fun FeedVideoPage(
     onPositionNow: () -> Long,
 ) {
     val coverUrl = remember(card.coverUrl) { secureArtworkUrl(card.coverUrl) }
+    var activeTextureView by remember(card.hardKey) { mutableStateOf<TextureView?>(null) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (isCurrent || isNext) {
             val videoModifier = if (videoAspectRatio != null && videoAspectRatio > 0f) {
@@ -231,10 +246,16 @@ private fun FeedVideoPage(
                 Modifier.fillMaxSize()
             }
             AndroidView(
-                factory = { context -> TextureView(context).apply { isOpaque = true } },
+                factory = { context -> TextureView(context).apply { isOpaque = true; activeTextureView = this } },
                 modifier = videoModifier,
-                update = onTexture,
-                onRelease = onTextureReleased,
+                update = { texture ->
+                    activeTextureView = texture
+                    onTexture(texture)
+                },
+                onRelease = { texture ->
+                    if (activeTextureView === texture) activeTextureView = null
+                    onTextureReleased(texture)
+                },
             )
         }
         if (coverUrl.isNotBlank() && !firstFrameRendered) {
@@ -312,6 +333,7 @@ private fun FeedVideoPage(
         if (isCurrent) {
             FeedSeekBarOverlay(
                 positionFlow = positionFlow,
+                textureView = activeTextureView,
                 onSeek = onSeek,
                 onScrubbing = onScrubbing,
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
@@ -366,26 +388,102 @@ internal fun secureArtworkUrl(raw: String): String {
 
 /** High-frequency position is collected only by this tiny overlay, not by the pager/page tree. */
 @Composable
+@Composable
 private fun FeedSeekBarOverlay(
     positionFlow: StateFlow<PlaybackPosition>,
+    textureView: TextureView?,
     onSeek: (Long) -> Unit,
     onScrubbing: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val position by positionFlow.collectAsState()
     if (position.durationMs <= 0L) return
+    val scope = rememberCoroutineScope()
+    var dragging by remember { mutableStateOf(false) }
+    var previewPositionMs by remember(position.durationMs) { mutableStateOf(position.positionMs) }
+    var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var previewJob by remember { mutableStateOf<Job?>(null) }
+    DisposableEffect(previewBitmap) {
+        onDispose { previewBitmap?.recycle() }
+    }
+    fun seekAt(x: Float, width: Float) {
+        if (width <= 0f) return
+        val target = (position.durationMs.toDouble() * (x / width).coerceIn(0f, 1f)).roundToLong()
+            .coerceIn(0L, position.durationMs)
+        previewPositionMs = target
+        onSeek(target)
+        previewJob?.cancel()
+        val activeTexture = textureView
+        if (activeTexture != null && activeTexture.isAvailable) {
+            previewJob = scope.launch {
+                delay(140L)
+                val bitmap = runCatching { activeTexture.getBitmap(144, 81) }.getOrNull()
+                if (dragging && bitmap != null) previewBitmap = bitmap else bitmap?.recycle()
+            }
+        }
+    }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(0.dp)) {
-        Slider(
-            value = (position.positionMs.toFloat() / position.durationMs.toFloat()).coerceIn(0f, 1f),
-            onValueChange = { fraction ->
-                onScrubbing(true)
-                onSeek((position.durationMs.toDouble() * fraction.toDouble()).roundToLong())
-            },
-            onValueChangeFinished = { onScrubbing(false) },
-            modifier = Modifier.fillMaxWidth(),
-        )
+        Box(Modifier.fillMaxWidth().height(if (dragging) 94.dp else 20.dp)) {
+            Canvas(
+                Modifier.fillMaxWidth().height(20.dp).align(Alignment.BottomCenter)
+                    .pointerInput(position.durationMs) {
+                        detectTapGestures { offset -> seekAt(offset.x, size.width.toFloat()) }
+                    }
+                    .pointerInput(position.durationMs) {
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                dragging = true
+                                onScrubbing(true)
+                                seekAt(offset.x, size.width.toFloat())
+                            },
+                            onDragEnd = {
+                                dragging = false
+                                onScrubbing(false)
+                                previewJob?.cancel()
+                                previewBitmap = null
+                            },
+                            onDragCancel = {
+                                dragging = false
+                                onScrubbing(false)
+                                previewJob?.cancel()
+                                previewBitmap = null
+                            },
+                        ) { change, _ ->
+                            seekAt(change.position.x, size.width.toFloat())
+                            change.consume()
+                        }
+                    },
+            ) {
+                val fraction = (previewPositionMs.toFloat() / position.durationMs.toFloat()).coerceIn(0f, 1f)
+                val y = size.height / 2f
+                val progress = size.width * fraction
+                drawLine(Color.White.copy(alpha = 0.34f), Offset(0f, y), Offset(size.width, y), strokeWidth = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                if (progress > 0f) drawLine(Color(0xFF8BCF55), Offset(0f, y), Offset(progress, y), strokeWidth = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawCircle(Color.White, radius = (if (dragging) 4.dp else 2.5.dp).toPx(), center = Offset(progress.coerceIn(0f, size.width), y))
+            }
+            if (dragging) {
+                Surface(
+                    modifier = Modifier.align(Alignment.TopCenter),
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Black.copy(alpha = 0.88f),
+                    contentColor = Color.White,
+                ) {
+                    Column(Modifier.width(120.dp).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        previewBitmap?.let { bitmap ->
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = "拖动预览帧",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(5.dp)),
+                            )
+                        }
+                        Text(formatFeedPosition(previewPositionMs), fontSize = 10.sp)
+                    }
+                }
+            }
+        }
         Text(
-            formatFeedPosition(position.positionMs) + " / " + formatFeedPosition(position.durationMs),
+            formatFeedPosition(if (dragging) previewPositionMs else position.positionMs) + " / " + formatFeedPosition(position.durationMs),
             color = Color.White.copy(alpha = 0.85f),
             fontSize = 10.sp,
             modifier = Modifier.align(Alignment.End),
