@@ -192,7 +192,10 @@ class MainActivity : ComponentActivity() {
         val network = LanHandoffNetworkV2(
             context = this,
             advertisedServiceType = LanHandoffNetworkV2.PHONE_SERVICE_TYPE,
-            discoveredServiceTypes = setOf(LanHandoffNetworkV2.TV_SERVICE_TYPE),
+            discoveredServiceTypes = setOf(
+                LanHandoffNetworkV2.TV_SERVICE_TYPE,
+                LanHandoffNetworkV2.PHONE_SERVICE_TYPE,
+            ),
             displayName = displayName,
             deviceType = if (tablet) "tablet" else "phone",
             appVersion = version,

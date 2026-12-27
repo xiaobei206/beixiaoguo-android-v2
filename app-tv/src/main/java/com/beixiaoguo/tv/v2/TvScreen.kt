@@ -462,6 +462,9 @@ private fun TvImmersivePlayerOverlay(
                     if (state.availableVariants.size > 1) {
                         OutlinedButton(onClick = { touch(); viewModel.cycleQuality() }) { Text(state.selectedVariantLabel.substringBefore(" · ")) }
                     }
+                    OutlinedButton(onClick = { touch(); viewModel.setSpeed(nextTvSpeedV2(state.speed)) }) {
+                        Text("%.2f×".format(java.util.Locale.ROOT, state.speed))
+                    }
                     OutlinedButton(onClick = { touch(); viewModel.toggleAutoNext() }) { Text(if (state.autoPlayNext) "连播开" else "连播关") }
                     OutlinedButton(onClick = { touch(); viewModel.toggleDanmaku() }) { Text(if (state.danmakuEnabled) "弹幕开" else "弹幕关") }
                     OutlinedButton(onClick = { touch(); onBuildDiagnostics() }) { Text("诊断") }
@@ -556,4 +559,11 @@ private fun secureArtworkUrlTv(raw: String): String {
 private fun formatTvTime(ms: Long): String {
     val seconds = (ms.coerceAtLeast(0L) / 1000L).toInt()
     return "%02d:%02d".format(seconds / 60, seconds % 60)
+}
+
+
+private fun nextTvSpeedV2(current: Float): Float {
+    val values = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f)
+    val nearest = values.indices.minByOrNull { kotlin.math.abs(values[it] - current) } ?: 2
+    return values[(nearest + 1) % values.size]
 }
