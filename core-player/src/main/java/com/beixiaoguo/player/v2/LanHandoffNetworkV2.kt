@@ -42,6 +42,7 @@ data class HandoffDeviceV2(
     val port: Int,
     val serviceType: String,
     val deviceType: String,
+    val serviceName: String = "",
 )
 
 data class HandoffPlayRequestV2(
@@ -160,17 +161,26 @@ class LanHandoffNetworkV2(
             require(seriesId.isNotBlank() && seriesId.length <= 256)
             require(episode in 1..100_000)
             require(positionMs in 0L..HandoffProtocolV2.MAX_POSITION_MS)
+            val transferId = UUID.randomUUID().toString()
             val request = JSONObject()
                 .put("protocol", HandoffProtocolV2.VERSION)
                 .put("type", "play")
-                .put("transferId", UUID.randomUUID().toString())
+                .put("transferId", transferId)
+                .put("transfer_id", transferId)
                 .put("targetDeviceId", target.deviceId)
+                .put("target_device_id", target.deviceId)
                 .put("senderDeviceId", deviceId)
+                .put("sender_device_id", deviceId)
                 .put("seriesId", seriesId)
+                .put("series_id", seriesId)
                 .put("episode", episode)
+                .put("episodeNumber", episode)
                 .put("positionMs", positionMs)
+                .put("position_ms", positionMs)
                 .put("seriesTitle", seriesTitle.take(120))
+                .put("series_title", seriesTitle.take(120))
                 .put("senderName", displayName.take(60))
+                .put("sender_name", displayName.take(60))
             val response = exchange(target.host, target.port, request)
             HandoffSendResultV2(
                 accepted = HandoffProtocolV2.acceptedPlaying(response.optBoolean("accepted"), response.optString("state")),
@@ -248,8 +258,8 @@ class LanHandoffNetworkV2(
                                 port = info.port,
                                 serviceType = resolvedType,
                                 deviceType = inferred,
+                                serviceName = info.serviceName,
                             )
-                            updateDevice(device)
                             workerScope.launch {
                                 val enriched = runCatching { queryDeviceInfo(device) }.getOrNull()
                                 if (enriched != null) updateDevice(enriched)
@@ -259,9 +269,10 @@ class LanHandoffNetworkV2(
                 }
             }
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                val name = serviceInfo.serviceName
+                val lostType = normalizeType(serviceInfo.serviceType)
+                val lostName = serviceInfo.serviceName
                 mutableDevices.value = mutableDevices.value.filterNot {
-                    it.serviceType == serviceInfo.serviceType && (it.displayName == name || it.deviceId == name)
+                    normalizeType(it.serviceType) == lostType && it.serviceName == lostName
                 }
             }
         }
@@ -344,8 +355,8 @@ class LanHandoffNetworkV2(
                     seriesId = seriesId,
                     episode = episode,
                     positionMs = positionMs,
-                    seriesTitle = json.optString("seriesTitle").replace('\n', ' ').take(120),
-                    senderName = json.optString("senderName").replace('\n', ' ').take(60),
+                    seriesTitle = json.optString("seriesTitle").ifBlank { json.optString("series_title") }.replace('\n', ' ').take(120),
+                    senderName = json.optString("senderName").ifBlank { json.optString("sender_name") }.replace('\n', ' ').take(60),
                 )
                 val latch = CountDownLatch(1)
                 val done = AtomicBoolean(false)
@@ -380,10 +391,10 @@ class LanHandoffNetworkV2(
             .put("transferId", UUID.randomUUID().toString()))
         if (reply.optString("type") != "device_info_ack" || !reply.optBoolean("accepted")) return null
         return target.copy(
-            deviceId = reply.optString("deviceId").ifBlank { target.deviceId }.take(120),
-            displayName = reply.optString("displayName").ifBlank { target.displayName }.take(120),
-            shortCode = reply.optString("shortCode").ifBlank { target.shortCode }.take(12),
-            deviceType = reply.optString("deviceType").ifBlank { target.deviceType }.take(20),
+            deviceId = reply.optString("deviceId").ifBlank { reply.optString("device_id") }.ifBlank { target.deviceId }.take(120),
+            displayName = reply.optString("displayName").ifBlank { reply.optString("display_name") }.ifBlank { target.displayName }.take(120),
+            shortCode = reply.optString("shortCode").ifBlank { reply.optString("short_code") }.ifBlank { target.shortCode }.take(12),
+            deviceType = reply.optString("deviceType").ifBlank { reply.optString("device_type") }.ifBlank { target.deviceType }.take(20),
         )
     }
 
@@ -408,14 +419,20 @@ class LanHandoffNetworkV2(
             .put("transferId", transferId)
             .put("accepted", started.get())
             .put("deviceId", deviceId)
+            .put("device_id", deviceId)
             .put("shortCode", deviceId.takeLast(6))
+            .put("short_code", deviceId.takeLast(6))
             .put("displayName", displayName.take(60))
+            .put("display_name", displayName.take(60))
             .put("manufacturer", Build.MANUFACTURER.take(60))
             .put("model", Build.MODEL.take(60))
             .put("deviceType", deviceType)
+            .put("device_type", deviceType)
             .put("platform", "android")
             .put("appName", if (deviceType == "tv") "贝小果 TV V2" else "贝小果 V2")
+            .put("app_name", if (deviceType == "tv") "贝小果 TV V2" else "贝小果 V2")
             .put("appVersion", appVersion.take(40))
+            .put("app_version", appVersion.take(40))
             .put("capabilities", JSONArray(listOf("device_info", "play", "play_ack")))
         socket.getOutputStream().write((response.toString() + "\n").toByteArray(Charsets.UTF_8))
         socket.getOutputStream().flush()
