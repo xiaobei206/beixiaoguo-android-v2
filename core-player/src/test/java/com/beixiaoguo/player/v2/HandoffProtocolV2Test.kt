@@ -27,6 +27,15 @@ class HandoffProtocolV2Test {
     }
 
     @Test
+    fun playAcknowledgementMustMatchTransferAndTargetDevice() {
+        val valid = org.json.JSONObject().put("transferId", "transfer-1").put("deviceId", "tv-1")
+        assertTrue(HandoffProtocolV2.matchesPlayAckIdentity(valid, "transfer-1", "tv-1"))
+        assertFalse(HandoffProtocolV2.matchesPlayAckIdentity(valid, "transfer-2", "tv-1"))
+        assertFalse(HandoffProtocolV2.matchesPlayAckIdentity(valid, "transfer-1", "tv-2"))
+        assertFalse(HandoffProtocolV2.matchesPlayAckIdentity(org.json.JSONObject(), "transfer-1", "tv-1"))
+    }
+
+    @Test
     fun playAcknowledgementNeedsActualPlayingState() {
         assertTrue(HandoffProtocolV2.acceptedPlaying(true, "playing"))
         assertFalse(HandoffProtocolV2.acceptedPlaying(true, "accepted"))
