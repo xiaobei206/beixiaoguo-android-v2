@@ -7,6 +7,8 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -22,6 +24,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.ArrayDeque
 import java.util.LinkedHashMap
 import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
@@ -105,6 +108,11 @@ class LanHandoffNetworkV2(
     )
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
     private val socketLock = Any()
+    private val resolveLock = Any()
+    private val pendingResolves = ArrayDeque<Pair<NsdServiceInfo, String>>()
+    private val queuedResolveKeys = HashSet<String>()
+    private var activeResolveKey: String? = null
+    @Volatile private var resolveTimeoutJob: Job? = null
     private val discoveryListeners = ConcurrentHashMap<String, NsdManager.DiscoveryListener>()
     private val transferLock = Any()
     private val handledTransfers = LinkedHashMap<String, Long>()
@@ -192,6 +200,9 @@ class LanHandoffNetworkV2(
                 .put("senderName", displayName.take(60))
                 .put("sender_name", displayName.take(60))
             val response = exchange(target.host, target.port, request)
+            if (!HandoffProtocolV2.matchesPlayAckIdentity(response, transferId, target.deviceId)) {
+                return@withContext HandoffSendResultV2(false, "failed", "接力回执设备或 transferId 不匹配")
+            }
             HandoffSendResultV2(
                 accepted = HandoffProtocolV2.acceptedPlaying(response.optBoolean("accepted"), response.optString("state")),
                 state = response.optString("state", "failed").take(40),
@@ -208,6 +219,13 @@ class LanHandoffNetworkV2(
         }
         registrationListener?.let { runCatching { nsd.unregisterService(it) } }
         registrationListener = null
+        synchronized(resolveLock) {
+            resolveTimeoutJob?.cancel()
+            resolveTimeoutJob = null
+            pendingResolves.clear()
+            queuedResolveKeys.clear()
+            activeResolveKey = null
+        }
         runCatching { server?.close() }
         server = null
         synchronized(socketLock) {
@@ -252,40 +270,7 @@ class LanHandoffNetworkV2(
             }
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
                 if (!started.get() || normalizeType(serviceInfo.serviceType) != normalizeType(serviceType)) return
-                runCatching {
-                    nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
-                        override fun onServiceResolved(info: NsdServiceInfo) {
-                            if (!started.get()) return
-                            val host = info.host ?: return
-                            if (host.isLoopbackAddress || host.isAnyLocalAddress) return
-                            val resolvedType = info.serviceType.ifBlank { serviceType }
-                            val attributes = info.attributes
-                            fun attr(key: String): String = attributes[key]?.toString(Charsets.UTF_8).orEmpty().take(120)
-                            val foundId = attr("deviceid").ifBlank { info.serviceName.take(120) }
-                            if (foundId == deviceId) return
-                            val inferred = when (normalizeType(resolvedType)) {
-                                normalizeType(TV_SERVICE_TYPE) -> "tv"
-                                normalizeType(PHONE_SERVICE_TYPE) -> "phone"
-                                else -> attr("device_type").ifBlank { "phone" }
-                            }
-                            val device = HandoffDeviceV2(
-                                deviceId = foundId,
-                                displayName = attr("label").ifBlank { attr("model") }.ifBlank { info.serviceName }.take(120),
-                                shortCode = attr("code").ifBlank { foundId.takeLast(6) }.take(12),
-                                host = host,
-                                port = info.port,
-                                serviceType = resolvedType,
-                                deviceType = inferred,
-                                serviceName = info.serviceName,
-                            )
-                            workerScope.launch {
-                                val enriched = runCatching { queryDeviceInfo(device) }.getOrNull()
-                                if (enriched != null) updateDevice(enriched)
-                            }
-                        }
-                    })
-                }
+                enqueueResolve(serviceInfo, serviceType)
             }
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
                 val lostType = normalizeType(serviceInfo.serviceType)
@@ -298,6 +283,95 @@ class LanHandoffNetworkV2(
         if (discoveryListeners.putIfAbsent(serviceType, listener) != null) return
         runCatching { nsd.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener) }
             .onFailure { discoveryListeners.remove(serviceType, listener) }
+    }
+
+    private fun resolveKey(serviceInfo: NsdServiceInfo, fallbackType: String): String =
+        normalizeType(serviceInfo.serviceType.ifBlank { fallbackType }) + "|" + serviceInfo.serviceName
+
+    private fun enqueueResolve(serviceInfo: NsdServiceInfo, fallbackType: String) {
+        val key = resolveKey(serviceInfo, fallbackType)
+        val next = synchronized(resolveLock) {
+            if (!started.get() || !queuedResolveKeys.add(key)) return
+            pendingResolves.addLast(serviceInfo to fallbackType)
+            if (activeResolveKey != null) null
+            else {
+                val pair = pendingResolves.removeFirst()
+                val nextKey = resolveKey(pair.first, pair.second)
+                activeResolveKey = nextKey
+                Triple(pair.first, pair.second, nextKey)
+            }
+        }
+        next?.let { startResolve(it.first, it.second, it.third) }
+    }
+
+    private fun startResolve(serviceInfo: NsdServiceInfo, fallbackType: String, key: String) {
+        resolveTimeoutJob?.cancel()
+        resolveTimeoutJob = workerScope.launch {
+            delay(4_000L)
+            finishResolveAndPump(key)
+        }
+        runCatching {
+            @Suppress("DEPRECATION")
+            nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                    finishResolveAndPump(key)
+                }
+
+                override fun onServiceResolved(info: NsdServiceInfo) {
+                    try {
+                        if (!started.get()) return
+                        val host = info.host ?: return
+                        if (host.isLoopbackAddress || host.isAnyLocalAddress) return
+                        val resolvedType = info.serviceType.ifBlank { fallbackType }
+                        val attributes = info.attributes
+                        fun attr(name: String): String = attributes[name]?.toString(Charsets.UTF_8).orEmpty().take(120)
+                        val foundId = attr("deviceid").ifBlank { info.serviceName.take(120) }
+                        if (foundId == deviceId) return
+                        val inferred = when (normalizeType(resolvedType)) {
+                            normalizeType(TV_SERVICE_TYPE) -> "tv"
+                            normalizeType(PHONE_SERVICE_TYPE) -> "phone"
+                            else -> attr("device_type").ifBlank { "phone" }
+                        }
+                        val baseDevice = HandoffDeviceV2(
+                            deviceId = foundId,
+                            displayName = attr("label").ifBlank { attr("model") }.ifBlank { info.serviceName }.take(120),
+                            shortCode = attr("code").ifBlank { foundId.takeLast(6) }.take(12),
+                            host = host,
+                            port = info.port,
+                            serviceType = resolvedType,
+                            deviceType = inferred,
+                            serviceName = info.serviceName,
+                        )
+                        // Keep legacy devices visible when they do not implement device_info.
+                        updateDevice(baseDevice)
+                        workerScope.launch {
+                            val enriched = runCatching { queryDeviceInfo(baseDevice) }.getOrNull()
+                            if (enriched != null && enriched.deviceId != deviceId) updateDevice(enriched)
+                        }
+                    } finally {
+                        finishResolveAndPump(key)
+                    }
+                }
+            })
+        }.onFailure { finishResolveAndPump(key) }
+    }
+
+    private fun finishResolveAndPump(finishedKey: String) {
+        val next = synchronized(resolveLock) {
+            if (activeResolveKey != finishedKey) return
+            resolveTimeoutJob?.cancel()
+            resolveTimeoutJob = null
+            queuedResolveKeys.remove(finishedKey)
+            activeResolveKey = null
+            if (!started.get() || pendingResolves.isEmpty()) null
+            else {
+                val pair = pendingResolves.removeFirst()
+                val nextKey = resolveKey(pair.first, pair.second)
+                activeResolveKey = nextKey
+                Triple(pair.first, pair.second, nextKey)
+            }
+        }
+        next?.let { startResolve(it.first, it.second, it.third) }
     }
 
     private fun updateDevice(device: HandoffDeviceV2) {
@@ -404,10 +478,16 @@ class LanHandoffNetworkV2(
     }
 
     private fun queryDeviceInfo(target: HandoffDeviceV2): HandoffDeviceV2? {
-        val reply = exchange(target.host, target.port, JSONObject()
-            .put("protocol", HandoffProtocolV2.VERSION)
-            .put("type", "device_info")
-            .put("transferId", UUID.randomUUID().toString()))
+        val reply = exchange(
+            target.host,
+            target.port,
+            JSONObject()
+                .put("protocol", HandoffProtocolV2.VERSION)
+                .put("type", "device_info")
+                .put("transferId", UUID.randomUUID().toString()),
+            connectTimeoutMs = 2_000,
+            readTimeoutMs = 2_000,
+        )
         if (reply.optString("type") != "device_info_ack" || !reply.optBoolean("accepted")) return null
         return target.copy(
             deviceId = reply.optString("deviceId").ifBlank { reply.optString("device_id") }.ifBlank { target.deviceId }.take(120),
@@ -417,7 +497,14 @@ class LanHandoffNetworkV2(
         )
     }
 
-    private fun exchange(host: InetAddress, port: Int, request: JSONObject): JSONObject {
+    private fun exchange(
+        host: InetAddress,
+        port: Int,
+        request: JSONObject,
+        connectTimeoutMs: Int = 4_000,
+        readTimeoutMs: Int = 35_000,
+    ): JSONObject {
+        require(connectTimeoutMs in 500..10_000 && readTimeoutMs in 500..35_000)
         val bytes = (request.toString() + "\n").toByteArray(Charsets.UTF_8)
         require(bytes.size <= HandoffProtocolV2.MAX_LINE_BYTES) { "Handoff request exceeds 8 KiB." }
         val socket = Socket()
@@ -427,8 +514,8 @@ class LanHandoffNetworkV2(
         }
         try {
             socket.use { client ->
-                client.connect(InetSocketAddress(host, port), 4_000)
-                client.soTimeout = 35_000
+                client.connect(InetSocketAddress(host, port), connectTimeoutMs)
+                client.soTimeout = readTimeoutMs
                 client.getOutputStream().write(bytes)
                 client.getOutputStream().flush()
                 val line = HandoffProtocolV2.readLineBounded(BufferedInputStream(client.getInputStream(), 4096))
