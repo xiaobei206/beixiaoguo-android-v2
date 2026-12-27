@@ -46,7 +46,7 @@ class CoreCatalogV2(
         gateway.searchCatalog(query, cursor, pageSize.coerceIn(1, 100))
 
     /** Typed ranking page from the pinned ABI v2 ShortRank operation. */
-    suspend fun shortRankPage(content: String, board: String, cursor: String = ""): CatalogPageV2 =
+    suspend fun shortRankPage(content: String, board: String = "", cursor: String = ""): CatalogPageV2 =
         CatalogPayloadParserV2.parseCatalogPage(gateway.shortRank(content, board, cursor))
 
     /** Typed release-calendar page from the pinned ABI v2 NewReleases operation. */

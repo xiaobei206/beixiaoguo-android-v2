@@ -7,6 +7,9 @@ data class WorkCardV2(
     val coverUrl: String = "",
     val episodeCount: Int = 0,
     val sourceId: String = "beixiaoguo-core",
+    val online: String = "",
+    val publishAt: String = "",
+    val heat: String = "",
 ) {
     val hardKey: String get() = "$sourceId:$id"
 }

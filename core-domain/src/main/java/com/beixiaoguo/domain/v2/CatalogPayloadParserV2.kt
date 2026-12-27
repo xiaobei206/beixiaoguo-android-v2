@@ -47,6 +47,9 @@ object CatalogPayloadParserV2 {
                                 episodeCount = firstInt(itemRows, "episode_count", "episodeCount", "episode_cnt",
                                     "episodes_count", "total_episodes", "serial_count"),
                                 sourceId = sourceId,
+                                online = firstText(itemRows, "online", "online_status", "onlineStatus", "status"),
+                                publishAt = firstText(itemRows, "publish_at", "publishAt", "publish_date", "publishDate", "date"),
+                                heat = firstText(itemRows, "heat", "heat_value", "heatValue", "play_count", "playCount"),
                             )
                         )
                     }

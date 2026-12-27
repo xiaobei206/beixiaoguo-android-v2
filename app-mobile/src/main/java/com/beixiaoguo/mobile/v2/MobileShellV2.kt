@@ -98,6 +98,72 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToLong
 
+private data class RankBoardOptionV2(val id: String, val label: String)
+private data class RankContentGroupV2(val id: String, val label: String, val boards: List<RankBoardOptionV2>)
+
+private fun parseRankContentGroupsV2(raw: String): List<RankContentGroupV2> {
+    val root = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
+    val containers = mutableListOf<JSONObject>()
+    fun visit(value: JSONObject, depth: Int) {
+        if (depth > 5 || containers.size > 128 || containers.any { it === value }) return
+        containers += value
+        for (key in listOf("data", "result", "payload", "response", "content", "rank", "ranking")) {
+            value.optJSONObject(key)?.let { visit(it, depth + 1) }
+            value.optJSONArray(key)?.let { array ->
+                for (i in 0 until minOf(array.length(), 32)) array.optJSONObject(i)?.let { visit(it, depth + 1) }
+            }
+        }
+    }
+    visit(root, 0)
+    val arrayKeys = listOf("contents", "content_list", "contentList", "content_tabs", "contentTabs",
+        "content_groups", "contentGroups", "rank_contents", "rankContents", "groups", "categories", "items")
+    val output = LinkedHashMap<String, RankContentGroupV2>()
+    for (container in containers) {
+        for (key in arrayKeys) {
+            val array = container.optJSONArray(key) ?: continue
+            for (i in 0 until minOf(array.length(), 64)) {
+                val row = array.optJSONObject(i) ?: continue
+                fun text(vararg keys: String): String {
+                    for (candidate in keys) {
+                        val value = row.opt(candidate)
+                        if (value != null && value !== JSONObject.NULL) {
+                            val normalized = value.toString().trim()
+                            if (normalized.isNotBlank() && !normalized.equals("null", true)) return normalized.take(120)
+                        }
+                    }
+                    return ""
+                }
+                val id = text("content", "content_id", "contentId", "type", "id", "key", "value")
+                val label = text("title", "name", "label", "text", "content_name", "contentName").ifBlank { id }
+                if (id.isBlank() || label.isBlank()) continue
+                val boardArray = listOf("boards", "board_list", "boardList", "rank_boards", "rankBoards", "children", "items", "list")
+                    .firstNotNullOfOrNull { row.optJSONArray(it) }
+                val boards = buildList {
+                    if (boardArray != null) {
+                        for (j in 0 until minOf(boardArray.length(), 64)) {
+                            val boardRow = boardArray.optJSONObject(j)
+                            if (boardRow == null) {
+                                val boardId = boardArray.optString(j).trim()
+                                if (boardId.isNotBlank()) add(RankBoardOptionV2(boardId, boardId))
+                            } else {
+                                val boardId = listOf("board", "board_id", "boardId", "id", "key", "value", "type")
+                                    .firstNotNullOfOrNull { keyName -> boardRow.opt(keyName)?.toString()?.trim()?.takeIf { it.isNotBlank() && it != "null" } }
+                                    .orEmpty()
+                                val boardLabel = listOf("title", "name", "label", "text")
+                                    .firstNotNullOfOrNull { keyName -> boardRow.opt(keyName)?.toString()?.trim()?.takeIf { it.isNotBlank() && it != "null" } }
+                                    .orEmpty().ifBlank { boardId }
+                                if (boardId.isNotBlank() && boardLabel.isNotBlank()) add(RankBoardOptionV2(boardId, boardLabel))
+                            }
+                        }
+                    }
+                }.distinctBy { it.id }
+                output.putIfAbsent(id, RankContentGroupV2(id, label, boards))
+            }
+        }
+    }
+    return output.values.toList()
+}
+
 private enum class MobileTabV2(val label: String, val glyph: String) {
     FEED("推荐", "推"),
     RANK("排行榜", "榜"),
@@ -271,19 +337,30 @@ fun MobileShellV2(
 private fun RankingScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2) -> Unit) {
     val scope = rememberCoroutineScope()
     var content by rememberSaveable { mutableStateOf("all") }
-    var board by rememberSaveable { mutableStateOf("all_hot") }
+    var board by rememberSaveable { mutableStateOf("") }
     var page by remember { mutableStateOf(CatalogPageV2(emptyList())) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    var rankGroups by remember { mutableStateOf("") }
+    var rankGroups by remember { mutableStateOf(listOf(RankContentGroupV2("all", "全部", emptyList()))) }
     var cursor by remember { mutableStateOf("") }
 
+    LaunchedEffect(Unit) {
+        runCatching { parseRankContentGroupsV2(catalog.catalogRankGroupsJson()) }
+            .onSuccess { groups ->
+                if (groups.isNotEmpty()) {
+                    rankGroups = groups
+                    if (groups.none { it.id == content }) {
+                        content = groups.first().id
+                        board = ""
+                    }
+                }
+            }
+    }
     LaunchedEffect(content, board) {
         loading = true
         error = ""
         cursor = ""
         try {
-            rankGroups = catalog.catalogRankGroupsJson()
             page = catalog.shortRankPage(content, board)
             cursor = page.cursor
         } catch (failure: Exception) {
@@ -293,24 +370,26 @@ private fun RankingScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2) -
             loading = false
         }
     }
+    val activeGroup = rankGroups.firstOrNull { it.id == content } ?: rankGroups.first()
     Column(Modifier.fillMaxSize()) {
         Text("排行榜", modifier = Modifier.padding(16.dp), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("all" to "全部", "human" to "真人剧").forEach { (value, label) ->
-                Button(onClick = {
-                    content = value
-                    board = if (value == "human") "human_hot_play" else "all_hot"
-                }) { Text(if (content == value) "• " + label else label) }
+            rankGroups.forEach { group ->
+                Button(onClick = { content = group.id; board = "" }) {
+                    Text(if (content == group.id) "• " + group.label else group.label)
+                }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("all_hot" to "推荐榜", "all_play" to "热播榜", "book_rank_week" to "周榜").forEach { (value, label) ->
-                OutlinedButton(onClick = {
-                    board = if (content == "human") "human_hot_play" else value
-                }) { Text(label, fontSize = 12.sp) }
+        if (activeGroup.boards.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { board = "" }) { Text(if (board.isBlank()) "• 默认榜" else "默认榜", fontSize = 12.sp) }
+                activeGroup.boards.forEach { item ->
+                    OutlinedButton(onClick = { board = item.id }) {
+                        Text(if (board == item.id) "• " + item.label else item.label, fontSize = 12.sp)
+                    }
+                }
             }
         }
-        if (rankGroups.isNotBlank()) Text("榜单分组由 Core V2 提供", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = Color.Gray, fontSize = 11.sp)
         when {
             loading -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(24.dp))
             error.isNotBlank() -> Text(error, modifier = Modifier.padding(16.dp), color = Color(0xFFFFB4AB))
@@ -334,7 +413,10 @@ private fun RankingScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2) -
                         scope.launch {
                             runCatching { catalog.shortRankPage(content, board, oldCursor) }
                                 .onSuccess { next ->
-                                    page = CatalogPageV2(page.items + next.items.filterNot { row -> page.items.any { it.hardKey == row.hardKey } }, next.cursor, next.hasMore)
+                                    page = CatalogPageV2(
+                                        page.items + next.items.filterNot { row -> page.items.any { it.hardKey == row.hardKey } },
+                                        next.cursor, next.hasMore,
+                                    )
                                     cursor = next.cursor
                                 }
                                 .onFailure { error = "继续加载失败（" + it.javaClass.simpleName + "）" }
@@ -346,7 +428,6 @@ private fun RankingScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2) -
         }
     }
 }
-
 @Composable
 private fun NewReleaseScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2) -> Unit) {
     val scope = rememberCoroutineScope()
