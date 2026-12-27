@@ -430,10 +430,16 @@ class FeedViewModel(
         }
     }
 
-    fun startFullscreenPlayback(card: WorkCardV2, detail: WorkDetailV2, episodeIndex: Int, resumePositionMs: Long = 0L) {
+    fun startFullscreenPlayback(
+        card: WorkCardV2,
+        detail: WorkDetailV2,
+        episodeIndex: Int,
+        resumePositionMs: Long = 0L,
+        preserveEndedGuard: Boolean = false,
+    ) {
         val episode = detail.episodes.getOrNull(episodeIndex) ?: return
         if (!episode.playable) return
-        endedFullscreenKey = ""
+        if (!preserveEndedGuard) endedFullscreenKey = ""
         player.pauseForBackground()
         if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
         fullscreenJob?.cancel()
@@ -617,7 +623,7 @@ class FeedViewModel(
         startFullscreenPlayback(session.card, session.detail, index, resume)
     }
 
-    fun loadDetailAndStartFullscreen(card: WorkCardV2) {
+    fun loadDetailAndStartFullscreen(card: WorkCardV2, preserveEndedGuard: Boolean = false) {
         // Pause recommendation playback while Core detail/stream resolution is in flight.
         player.pauseForBackground()
         viewModelScope.launch {
@@ -632,7 +638,7 @@ class FeedViewModel(
                     val resume = if (savedPosition > 5_000L &&
                         (episode.durationMs <= 0L || savedPosition < episode.durationMs - 10_000L)
                     ) (savedPosition - 3_000L).coerceAtLeast(0L) else 0L
-                    startFullscreenPlayback(card, detail, index, resume)
+                    startFullscreenPlayback(card, detail, index, resume, preserveEndedGuard = preserveEndedGuard)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -716,7 +722,7 @@ class FeedViewModel(
             val nextIndex = ((session.episodeIndex + 1) until session.detail.episodes.size)
                 .firstOrNull { session.detail.episodes[it].playable }
             if (nextIndex != null) {
-                startFullscreenPlayback(session.card, session.detail, nextIndex, 0L)
+                startFullscreenPlayback(session.card, session.detail, nextIndex, 0L, preserveEndedGuard = true)
                 return@launch
             }
             val seasons = runCatching { catalog.getSeriesSeasons(session.card.id) }.getOrDefault(emptyList())
@@ -730,7 +736,8 @@ class FeedViewModel(
                         coverUrl = nextSeason.coverUrl,
                         episodeCount = nextSeason.episodeCount,
                         sourceId = session.card.sourceId,
-                    )
+                    ),
+                    preserveEndedGuard = true,
                 )
             } else {
                 mutableState.value = mutableState.value.copy(playbackError = "本剧已播放完毕。")

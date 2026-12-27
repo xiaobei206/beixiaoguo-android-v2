@@ -140,14 +140,20 @@ class SeamlessEpisodeQueueController(
         queued = null
         if (pending == null) return
 
-        val player = pool.activeSlot.player
-        val pendingIndex = (0 until player.mediaItemCount).firstOrNull { index ->
-            runCatching { player.getMediaItemAt(index).mediaId == pending.itemId }.getOrDefault(false)
+        val activePlayer = pool.activeSlot.player
+        var preserveStream = false
+        for (player in pool.allPlayers) {
+            val pendingIndex = (0 until player.mediaItemCount).firstOrNull { index ->
+                runCatching { player.getMediaItemAt(index).mediaId == pending.itemId }.getOrDefault(false)
+            } ?: continue
+            if (player === activePlayer && pendingIndex == player.currentMediaItemIndex) {
+                preserveStream = true
+            } else {
+                runCatching { player.removeMediaItem(pendingIndex) }
+            }
         }
-        if (pendingIndex != null && pendingIndex != player.currentMediaItemIndex) {
-            runCatching { player.removeMediaItem(pendingIndex) }
-        }
-        if (pending.media.streamId.isNotBlank() && pending.media.streamId != activeStreamId) {
+        if (pool.isActiveBinding(pending.logicalKey, pending.media.streamId)) preserveStream = true
+        if (!preserveStream && pending.media.streamId.isNotBlank() && pending.media.streamId != activeStreamId) {
             scope.launch { runCatching { orchestrator.releaseMediaStream(pending.media.streamId) } }
         }
     }
