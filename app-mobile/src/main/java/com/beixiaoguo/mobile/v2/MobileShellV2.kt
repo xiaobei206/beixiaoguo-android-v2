@@ -80,6 +80,7 @@ import com.beixiaoguo.domain.v2.CoreCatalogV2
 import com.beixiaoguo.domain.v2.LibraryPlaybackSettingsV2
 import com.beixiaoguo.domain.v2.LibraryRecord
 import com.beixiaoguo.domain.v2.LibraryStoreV2
+import com.beixiaoguo.domain.v2.withPlaybackProgress
 import com.beixiaoguo.domain.v2.SeriesSeasonV2
 import com.beixiaoguo.domain.v2.WorkCardV2
 import com.beixiaoguo.domain.v2.WorkDetailV2
@@ -355,7 +356,7 @@ private fun RankingScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2) -
     var cursor by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
-        runCatching { parseRankContentGroupsV2(catalog.catalogRankGroupsJson()) }
+        runCatching { parseRankContentGroupsV2(catalog.shortRankRawJson("all", "")) }
             .onSuccess { groups ->
                 if (groups.isNotEmpty()) {
                     rankGroups = groups
@@ -383,17 +384,17 @@ private fun RankingScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2) -
     val activeGroup = rankGroups.firstOrNull { it.id == content } ?: rankGroups.first()
     Column(Modifier.fillMaxSize()) {
         Text("排行榜", modifier = Modifier.padding(16.dp), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            rankGroups.forEach { group ->
+        LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(rankGroups, key = { it.id }) { group ->
                 Button(onClick = { content = group.id; board = "" }) {
                     Text(if (content == group.id) "• " + group.label else group.label)
                 }
             }
         }
         if (activeGroup.boards.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { board = "" }) { Text(if (board.isBlank()) "• 默认榜" else "默认榜", fontSize = 12.sp) }
-                activeGroup.boards.forEach { item ->
+            LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { OutlinedButton(onClick = { board = "" }) { Text(if (board.isBlank()) "• 默认榜" else "默认榜", fontSize = 12.sp) } }
+                items(activeGroup.boards, key = { it.id }) { item ->
                     OutlinedButton(onClick = { board = item.id }) {
                         Text(if (board == item.id) "• " + item.label else item.label, fontSize = 12.sp)
                     }
@@ -684,7 +685,7 @@ private fun MineScreenV2(
         "不感兴趣" -> ignoredKeys.mapNotNull { records[it] }
         else -> emptyList()
     }
-    Column(Modifier.fillMaxSize().padding(bottom = 84.dp).verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Text("我的", modifier = Modifier.padding(16.dp), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf("收藏", "追更", "历史", "不感兴趣").forEach { label ->
@@ -695,7 +696,7 @@ private fun MineScreenV2(
             val card = cardFromRecord(record)
             CatalogRowV2(
                 card = card,
-                subtitle = if (record.lastEpisodeId.isNotBlank()) "上次播放：" + record.lastEpisodeId else if (record.isFollowing) "追更中" else "本地收藏",
+                subtitle = if (record.lastEpisodeId.isNotBlank()) "有观看记录 · 点击继续" else if (record.isFollowing) "追更中" else "本地收藏",
                 onClick = { onOpenSeries(card) },
             )
         }
@@ -803,7 +804,15 @@ private fun SeriesScreenV2(
                 Text(card.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text(if (card.episodeCount > 0) "共 " + card.episodeCount + " 集" else "短剧", color = Color.Gray, fontSize = 12.sp)
                 Text(detail.synopsis.ifBlank { card.description }.take(500), color = Color.LightGray, fontSize = 13.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
-                Text(record?.lastEpisodeId?.takeIf { it.isNotBlank() }?.let { "继续观看：" + it } ?: "尚无观看记录", color = Color(0xFFB8E5C5), fontSize = 12.sp)
+                val lastEpisodeNumber = record?.lastEpisodeId?.takeIf { it.isNotBlank() }?.let { id ->
+                    detail.episodes.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.plus(1)
+                }
+                Text(
+                    lastEpisodeNumber?.let { "继续观看：第 ${it} 集" }
+                        ?: if (record?.lastEpisodeId?.isNotBlank() == true) "有观看记录" else "尚无观看记录",
+                    color = Color(0xFFB8E5C5),
+                    fontSize = 12.sp,
+                )
             }
         }
         if (seasons.size > 1) {
@@ -813,8 +822,8 @@ private fun SeriesScreenV2(
                 OutlinedButton(onClick = { chooseSeason = !chooseSeason }) { Text(if (chooseSeason) "收起" else "切换多季") }
             }
             if (chooseSeason) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    seasons.forEach { season ->
+                LazyRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    items(seasons, key = { it.seriesId }) { season ->
                         OutlinedButton(onClick = { selectedSeasonId = season.seriesId; onSelectSeason(season) }) {
                             Text(if (season.seriesId == selectedSeasonId) "• " + season.title else season.title, fontSize = 10.sp, maxLines = 1)
                         }
@@ -870,8 +879,9 @@ private fun FullscreenPlayerScreenV2(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val playerState by viewModel.playbackUiState.collectAsState()
+    val feedState by viewModel.state.collectAsState()
     val savedSpeed by androidx.compose.runtime.rememberUpdatedState(playbackSettings.speed)
-    val handoffDevices = handoffNetwork?.devices?.collectAsState()?.value.orEmpty().filter { it.deviceType == "tv" }
+    val handoffDevices = handoffNetwork?.devices?.collectAsState()?.value.orEmpty()
     var handoffMessage by remember { mutableStateOf("") }
     var handoffSending by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
@@ -919,8 +929,10 @@ private fun FullscreenPlayerScreenV2(
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        val vw = playerState.videoWidth.takeIf { it > 0 } ?: session.media.width
-        val vh = playerState.videoHeight.takeIf { it > 0 } ?: session.media.height
+        val vw = feedState.playerSnapshot.activeVideoWidth.takeIf { it > 0 }
+            ?: playerState.videoWidth.takeIf { it > 0 } ?: session.media.width
+        val vh = feedState.playerSnapshot.activeVideoHeight.takeIf { it > 0 }
+            ?: playerState.videoHeight.takeIf { it > 0 } ?: session.media.height
         val videoRatio = if (vw > 0 && vh > 0) vw.toFloat() / vh.toFloat() else null
         val videoModifier = if (videoRatio != null && videoRatio > 0f) {
             Modifier.align(Alignment.Center).aspectRatio(videoRatio, matchHeightConstraintsFirst = videoRatio < 1f)
@@ -931,6 +943,17 @@ private fun FullscreenPlayerScreenV2(
             update = { it.keepScreenOn = playerState.isPlaying; viewModel.attachFullscreenTexture(session, it) },
             onRelease = viewModel::detachFullscreenTexture,
         )
+        val fullscreenError = playerState.errorMessage.ifBlank { feedState.playerSnapshot.activeErrorClass }
+        if (fullscreenError.isNotBlank()) {
+            Column(
+                Modifier.align(Alignment.Center).background(Color(0xDD111116), RoundedCornerShape(12.dp)).padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("正片播放失败：${fullscreenError.take(160)}", color = Color(0xFFFFB4AB))
+                Button(onClick = { onPlayEpisode(session.episodeIndex) }) { Text("重试当前集") }
+            }
+        }
         if (danmakuEnabled && danmaku.isNotEmpty()) {
             SmoothDanmakuLayer(
                 messages = danmaku,
@@ -1056,7 +1079,7 @@ private fun FullscreenPlayerScreenV2(
                     }) { Text("Stats") }
                 }
                 if (handoffDevices.isNotEmpty()) {
-                    Text("接力到 TV", color = Color.White, fontSize = 11.sp)
+                    Text("局域网接力设备", color = Color.White, fontSize = 11.sp)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(handoffDevices, key = { it.deviceId }) { target ->
                             OutlinedButton(
@@ -1076,6 +1099,7 @@ private fun FullscreenPlayerScreenV2(
                                             )
                                         }.getOrNull()
                                         handoffMessage = if (result?.accepted == true) {
+                                            viewModel.pauseFullscreenPlayback()
                                             "已接力到 ${target.displayName}"
                                         } else {
                                             "接力失败：${result?.message ?: "网络不可用"}"
