@@ -104,6 +104,7 @@ class LanHandoffNetworkV2(
         ThreadPoolExecutor.AbortPolicy(),
     )
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
+    private val socketLock = Any()
     private val discoveryListeners = ConcurrentHashMap<String, NsdManager.DiscoveryListener>()
     private val transferLock = Any()
     private val handledTransfers = LinkedHashMap<String, Long>()
@@ -124,12 +125,15 @@ class LanHandoffNetworkV2(
         acquireMulticastLock()
         discoveredServiceTypes.forEach(::startDiscovery)
         acceptExecutor.execute {
+            var localServer: ServerSocket? = null
             try {
                 val listener = ServerSocket().apply {
                     reuseAddress = true
                     bind(InetSocketAddress(0))
                 }
+                localServer = listener
                 server = listener
+                if (!started.get()) return@execute
                 registerNsd(listener.localPort)
                 while (started.get() && !listener.isClosed) {
                     val client = try {
@@ -137,7 +141,10 @@ class LanHandoffNetworkV2(
                     } catch (_: Exception) {
                         break
                     }
-                    sockets += client
+                    if (!trackSocket(client)) {
+                        runCatching { client.close() }
+                        break
+                    }
                     try {
                         clientExecutor.execute { handleClient(client) }
                     } catch (_: RejectedExecutionException) {
@@ -147,6 +154,9 @@ class LanHandoffNetworkV2(
                 }
             } catch (_: Exception) {
                 // The listener is closed during a normal shutdown.
+            } finally {
+                localServer?.let { runCatching { it.close() } }
+                if (server === localServer) server = null
             }
         }
     }
@@ -200,14 +210,23 @@ class LanHandoffNetworkV2(
         registrationListener = null
         runCatching { server?.close() }
         server = null
-        sockets.toList().forEach { socket -> runCatching { socket.close() } }
-        sockets.clear()
+        synchronized(socketLock) {
+            sockets.toList().forEach { socket -> runCatching { socket.close() } }
+            sockets.clear()
+        }
         clientExecutor.shutdownNow()
         acceptExecutor.shutdownNow()
         workerScope.cancel()
         runCatching { multicastLock?.let { if (it.isHeld) it.release() } }
         multicastLock = null
         mutableDevices.value = emptyList()
+    }
+
+    private fun trackSocket(socket: Socket): Boolean = synchronized(socketLock) {
+        if (!started.get()) false else {
+            sockets.add(socket)
+            true
+        }
     }
 
     private fun acquireMulticastLock() {
@@ -401,14 +420,23 @@ class LanHandoffNetworkV2(
     private fun exchange(host: InetAddress, port: Int, request: JSONObject): JSONObject {
         val bytes = (request.toString() + "\n").toByteArray(Charsets.UTF_8)
         require(bytes.size <= HandoffProtocolV2.MAX_LINE_BYTES) { "Handoff request exceeds 8 KiB." }
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(host, port), 4_000)
-            socket.soTimeout = 35_000
-            socket.getOutputStream().write(bytes)
-            socket.getOutputStream().flush()
-            val line = HandoffProtocolV2.readLineBounded(BufferedInputStream(socket.getInputStream(), 4096))
-                ?: throw IllegalStateException("接力设备没有返回回执")
-            return JSONObject(line)
+        val socket = Socket()
+        if (!trackSocket(socket)) {
+            runCatching { socket.close() }
+            throw IllegalStateException("局域网接力已关闭")
+        }
+        try {
+            socket.use { client ->
+                client.connect(InetSocketAddress(host, port), 4_000)
+                client.soTimeout = 35_000
+                client.getOutputStream().write(bytes)
+                client.getOutputStream().flush()
+                val line = HandoffProtocolV2.readLineBounded(BufferedInputStream(client.getInputStream(), 4096))
+                    ?: throw IllegalStateException("接力设备没有返回回执")
+                return JSONObject(line)
+            }
+        } finally {
+            sockets.remove(socket)
         }
     }
 
