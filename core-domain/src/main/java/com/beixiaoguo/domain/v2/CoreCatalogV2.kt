@@ -45,6 +45,10 @@ class CoreCatalogV2(
     suspend fun search(query: String, cursor: String = "", pageSize: Int = 20): String =
         gateway.searchCatalog(query, cursor, pageSize.coerceIn(1, 100))
 
+    /** Raw ShortRank payload for its own dynamic contents/boards taxonomy. */
+    suspend fun shortRankRawJson(content: String, board: String = "", cursor: String = ""): String =
+        gateway.shortRank(content, board, cursor)
+
     /** Typed ranking page from the pinned ABI v2 ShortRank operation. */
     suspend fun shortRankPage(content: String, board: String = "", cursor: String = ""): CatalogPageV2 =
         CatalogPayloadParserV2.parseCatalogPage(gateway.shortRank(content, board, cursor))
