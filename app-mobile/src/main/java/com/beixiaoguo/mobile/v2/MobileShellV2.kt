@@ -96,7 +96,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -699,9 +698,12 @@ private fun MineScreenV2(
             candidates.forEach { record ->
                 launch {
                     val index = try {
-                        semaphore.withPermit {
+                        semaphore.acquire()
+                        try {
                             catalog.getSeriesDetailModel(cardFromRecord(record)).episodes
                                 .indexOfFirst { episode -> episode.id == record.lastEpisodeId }
+                        } finally {
+                            semaphore.release()
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
