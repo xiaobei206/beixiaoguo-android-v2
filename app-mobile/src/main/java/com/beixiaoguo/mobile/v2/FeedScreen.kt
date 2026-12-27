@@ -116,7 +116,7 @@ fun FeedScreen(
                         danmaku = state.danmaku,
                         danmakuEnabled = state.playbackSettings.danmakuEnabled,
                         positionMs = positionMs,
-                        durationMs = playbackState.durationMs.takeIf { it > 0L } ?: position.durationMs,
+                        durationMs = position.durationMs,
                         isPlaying = playingCard,
                         onSwitchQuality = viewModel::cycleQuality,
                         onToggleFavorite = { viewModel.toggleFavorite(card) },
