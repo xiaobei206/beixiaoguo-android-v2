@@ -183,6 +183,8 @@ fun MobileShellV2(
     gateway: CoreV2Gateway,
     libraryStore: LibraryStoreV2,
     onCheckUpdate: () -> Unit,
+    handoffEnabled: Boolean = false,
+    onHandoffEnabledChange: (Boolean) -> Unit = {},
     handoffNetwork: LanHandoffNetworkV2? = null,
 ) {
     val feedState by viewModel.state.collectAsState()
@@ -330,6 +332,8 @@ fun MobileShellV2(
                         viewModel = viewModel,
                         onOpenSeries = { selectedCard = it },
                         onCheckUpdate = onCheckUpdate,
+                        handoffEnabled = handoffEnabled,
+                        onHandoffEnabledChange = onHandoffEnabledChange,
                     )
                 }
             }
@@ -633,6 +637,8 @@ private fun MineScreenV2(
     viewModel: FeedViewModel,
     onOpenSeries: (WorkCardV2) -> Unit,
     onCheckUpdate: () -> Unit,
+    handoffEnabled: Boolean,
+    onHandoffEnabledChange: (Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -716,6 +722,21 @@ private fun MineScreenV2(
             OutlinedButton(onClick = { exportLauncher.launch("beixiaoguo-library-v2.json") }) { Text("导出备份") }
             OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) }) { Text("导入备份") }
             OutlinedButton(onClick = onCheckUpdate) { Text("检查更新") }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(onClick = { onHandoffEnabledChange(!handoffEnabled) }) {
+                Text(if (handoffEnabled) "局域网接力：已开启" else "开启局域网接力")
+            }
+            Text(
+                "默认关闭；开启后仅应用前台广播/发现设备。仅传剧集编号和进度，不传播放地址或密钥。",
+                color = Color.LightGray,
+                fontSize = 10.sp,
+                modifier = Modifier.weight(1f),
+            )
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(onClick = {

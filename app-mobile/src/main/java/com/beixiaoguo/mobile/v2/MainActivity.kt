@@ -26,6 +26,7 @@ import com.beixiaoguo.mobile.v2.update.UpdateInfo
 import com.beixiaoguo.mobile.v2.update.UpdateUiState
 import com.beixiaoguo.player.v2.LanHandoffNetworkV2
 import androidx.compose.material3.MaterialTheme
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
@@ -41,6 +42,7 @@ class MainActivity : ComponentActivity() {
     private var updateCheckInProgress = false
     private var updateJob: Job? = null
     private var installReceiverRegistered = false
+    private var handoffEnabled by mutableStateOf(false)
     private var handoffNetwork by mutableStateOf<LanHandoffNetworkV2?>(null)
 
     private val installStateReceiver = object : BroadcastReceiver() {
@@ -73,6 +75,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = application as BeixiaoguoMobileApp
+        handoffEnabled = getSharedPreferences("beixiaoguo-v2-handoff", MODE_PRIVATE)
+            .getBoolean("enabled", false)
         val playerFactory = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 if (modelClass.isAssignableFrom(PlayerViewModel::class.java)) {
@@ -102,6 +106,8 @@ class MainActivity : ComponentActivity() {
                         gateway = app.coreGateway,
                         libraryStore = app.libraryStore,
                         onCheckUpdate = { checkForUpdates(manual = true) },
+                        handoffEnabled = handoffEnabled,
+                        onHandoffEnabledChange = ::setHandoffEnabled,
                         handoffNetwork = handoffNetwork,
                     )
                     updateUiState?.let { state ->
@@ -137,7 +143,7 @@ class MainActivity : ComponentActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         installReceiverRegistered = true
-        startHandoffNetwork()
+        if (handoffEnabled) startHandoffNetwork()
         reconcileInstallStatus()
     }
 
@@ -165,8 +171,20 @@ class MainActivity : ComponentActivity() {
         else lifecycleScope.launch(Dispatchers.IO) { runCatching { app.flushLibrary() } }
     }
 
+    private fun setHandoffEnabled(enabled: Boolean) {
+        handoffEnabled = enabled
+        getSharedPreferences("beixiaoguo-v2-handoff", MODE_PRIVATE).edit()
+            .putBoolean("enabled", enabled)
+            .apply()
+        if (!enabled) {
+            stopHandoffNetwork()
+        } else if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            startHandoffNetwork()
+        }
+    }
+
     private fun startHandoffNetwork() {
-        if (handoffNetwork != null) return
+        if (!handoffEnabled || handoffNetwork != null) return
         val feed = feedViewModel ?: return
         val tablet = resources.configuration.smallestScreenWidthDp >= 600
         val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "unknown"
