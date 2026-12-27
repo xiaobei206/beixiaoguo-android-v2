@@ -27,7 +27,6 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      ANDROID_NDK_VERSION: 27.2.12479018
     steps:
       - name: Checkout exact release source
         uses: actions/checkout@v4
@@ -75,11 +74,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ -d "$ANDROID_HOME/platforms/android-35" ] && \
-             [ -d "$ANDROID_HOME/build-tools/35.0.0" ] && \
-             [ -d "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" ] && \
-             [ -d "$ANDROID_HOME/cmake/3.22.1" ]; then
-            echo "Android API 35, build-tools 35.0.0, NDK and CMake are installed."
+          if [ -d "$ANDROID_HOME/platforms/android-35" ] && [ -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then
+            echo "Android API 35 and build-tools 35.0.0 are already installed."
             exit 0
           fi
           SDKMANAGER="$(find "$ANDROID_HOME" -path '*/bin/sdkmanager' -type f -print -quit)"
@@ -87,7 +83,7 @@ jobs:
           set +o pipefail
           yes | "$SDKMANAGER" --licenses
           set -o pipefail
-          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;$ANDROID_NDK_VERSION" "cmake;3.22.1"
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
@@ -147,7 +143,10 @@ jobs:
           cp "$tv" "release-assets/beixiaoguo-android-TV-v${RELEASE_VERSION_NAME}.apk"
           cp .build/CORE_V2_LICENSE.txt release-assets/CORE_V2_LICENSE.txt
           cp .build/CORE_V2_PROVENANCE.txt release-assets/CORE_V2_PROVENANCE.txt
-          sha256sum release-assets/*.apk release-assets/CORE_V2_LICENSE.txt release-assets/CORE_V2_PROVENANCE.txt > release-assets/SHA256SUMS.txt
+          (
+            cd release-assets
+            sha256sum ./*.apk CORE_V2_LICENSE.txt CORE_V2_PROVENANCE.txt | sed 's| \\./| |' > SHA256SUMS.txt
+          )
           mobile_name="beixiaoguo-android-mobile-v${RELEASE_VERSION_NAME}.apk"
           tv_name="beixiaoguo-android-TV-v${RELEASE_VERSION_NAME}.apk"
           mobile_sha="$(sha256sum "release-assets/$mobile_name" | cut -d ' ' -f1)"

@@ -12,6 +12,7 @@ import com.beixiaoguo.player.v2.PlaybackUiState
 import com.beixiaoguo.player.v2.PlayerPoolSnapshot
 import com.beixiaoguo.player.v2.PreparedMediaStream
 import com.beixiaoguo.domain.v2.PlaybackVariantV2
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -33,6 +34,12 @@ class PlayerViewModel(
     private val preparedByStreamId = ConcurrentHashMap<String, PreparedMediaStream>()
     private var fallbackAttemptedKey: String? = null
     private var fallbackInProgressKey: String? = null
+    private var mediaReplacementJob: Job? = null
+    private var replacementGeneration = 0L
+
+    /** The feed must replace its cached stream after a new Core stream becomes active. */
+    @Volatile
+    var onActiveMediaReplaced: ((key: String, replacement: PreparedMediaStream) -> Unit)? = null
 
     init {
         viewModelScope.launch {
@@ -153,7 +160,10 @@ class PlayerViewModel(
         val target = current.variants.firstOrNull { it.label == label } ?: return
         if (target.label == current.variantLabel) return
 
-        viewModelScope.launch {
+        mediaReplacementJob?.cancel()
+        fallbackInProgressKey = null
+        val token = ++replacementGeneration
+        mediaReplacementJob = viewModelScope.launch {
             val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
             val quality = target.definition.ifBlank { target.quality }.ifBlank { "1080p" }
             val codecs = target.codec.takeIf { it.isNotBlank() }?.let(::listOf)
@@ -162,16 +172,19 @@ class PlayerViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                playback.updateUiState { it.copy(errorMessage = "清晰度切换失败（" + error.javaClass.simpleName + "）") }
+                if (token == replacementGeneration) playback.updateUiState {
+                    it.copy(errorMessage = "清晰度切换失败（" + error.javaClass.simpleName + "）")
+                }
                 return@launch
             }
-            if (!pool.isActiveBinding(key, oldStreamId)) {
+            if (token != replacementGeneration || !pool.isActiveBinding(key, oldStreamId)) {
                 runCatching { releaseMediaStream(replacement.streamId) }
                 return@launch
             }
             fallbackAttemptedKey = null
             pool.stopActiveIfBound(key)
             startActive(key, replacement, resumePosition)
+            onActiveMediaReplaced?.invoke(key, replacement)
             if (oldStreamId != replacement.streamId) runCatching { releaseMediaStream(oldStreamId) }
         }
     }
@@ -191,34 +204,39 @@ class PlayerViewModel(
             fallbackAttemptedKey = key
             return
         }
+        mediaReplacementJob?.cancel()
+        val token = ++replacementGeneration
         fallbackAttemptedKey = key
         fallbackInProgressKey = key
-        viewModelScope.launch {
-            val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
+        mediaReplacementJob = viewModelScope.launch {
             try {
+                val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
                 val quality = previous.definition.ifBlank { "1080p" }
                 val fallback = prepareEpisode(
                     episodeId,
                     Media3CodecCapabilitiesV2.playbackOptionsJson(quality, listOf("h264")),
                 )
+                if (token != replacementGeneration || !pool.isActiveBinding(key, oldStreamId)) {
+                    if (fallback.streamId != oldStreamId) runCatching { releaseMediaStream(fallback.streamId) }
+                    return@launch
+                }
                 if (!fallback.codec.isAvcCodec()) {
                     if (fallback.streamId != oldStreamId) runCatching { releaseMediaStream(fallback.streamId) }
                     playback.updateUiState { it.copy(errorMessage = "Core 未提供可用的 AVC 降级变体。") }
                     return@launch
                 }
-                if (!pool.isActiveBinding(key, oldStreamId)) {
-                    if (fallback.streamId != oldStreamId) runCatching { releaseMediaStream(fallback.streamId) }
-                    return@launch
-                }
                 pool.stopActiveIfBound(key)
                 startActive(key, fallback, resumePosition, resetFallbackBudget = false)
+                onActiveMediaReplaced?.invoke(key, fallback)
                 if (oldStreamId != fallback.streamId) runCatching { releaseMediaStream(oldStreamId) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                playback.updateUiState { it.copy(errorMessage = "AVC 自动降级失败（" + error.javaClass.simpleName + "）") }
+                if (token == replacementGeneration) {
+                    playback.updateUiState { it.copy(errorMessage = "AVC 自动降级失败（" + error.javaClass.simpleName + "）") }
+                }
             } finally {
-                fallbackInProgressKey = null
+                if (fallbackInProgressKey == key) fallbackInProgressKey = null
             }
         }
     }

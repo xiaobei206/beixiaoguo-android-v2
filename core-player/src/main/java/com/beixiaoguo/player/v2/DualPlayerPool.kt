@@ -38,6 +38,7 @@ data class PlayerPoolSnapshot(
     val warmupVideoWidth: Int = 0,
     val warmupVideoHeight: Int = 0,
     val errorClass: String = "",
+    val activeErrorClass: String = "",
     val activeErrorCode: Int = 0,
 )
 
@@ -406,6 +407,7 @@ class DualPlayerPool(
             warmupVideoWidth = warmupSlot?.videoWidth ?: 0,
             warmupVideoHeight = warmupSlot?.videoHeight ?: 0,
             errorClass = activeSlot.errorClass.ifBlank { warmupSlot?.errorClass.orEmpty() },
+            activeErrorClass = activeSlot.errorClass,
             activeErrorCode = activeSlot.errorCode,
         )
     }

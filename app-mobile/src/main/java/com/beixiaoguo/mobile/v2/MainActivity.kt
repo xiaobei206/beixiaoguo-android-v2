@@ -99,10 +99,14 @@ class MainActivity : ComponentActivity() {
                             state = state,
                             onUpdate = ::startUpdate,
                             onCancel = {
+                                currentInstallSessionId()?.let { AppUpdater.abandonInstallSession(this@MainActivity, it) }
                                 if (updateUiState is UpdateUiState.Downloading) updateJob?.cancel()
                                 updateUiState = null
                             },
-                            onRetry = ::startUpdate,
+                            onRetry = { info ->
+                                currentInstallSessionId()?.let { AppUpdater.abandonInstallSession(this@MainActivity, it) }
+                                startUpdate(info)
+                            },
                             onContinueInstall = ::continueInstall,
                             onOpenSystemInstaller = ::openSystemInstaller,
                             onOpenBrowserDownload = ::openBrowserDownload,
@@ -170,6 +174,13 @@ class MainActivity : ComponentActivity() {
                 updateCheckInProgress = false
             }
         }
+    }
+
+    private fun currentInstallSessionId(): Int? = when (val state = updateUiState) {
+        is UpdateUiState.Installing -> state.sessionId
+        is UpdateUiState.AwaitingConfirmation -> state.sessionId
+        is UpdateUiState.Failed -> state.sessionId
+        else -> null
     }
 
     private fun updateInfoForCurrentState(): UpdateInfo? = when (val state = updateUiState) {

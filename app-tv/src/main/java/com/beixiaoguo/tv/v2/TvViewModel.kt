@@ -23,6 +23,7 @@ import com.beixiaoguo.player.v2.SeamlessEpisodeQueueController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -71,12 +72,16 @@ class TvViewModel(
     private var fallbackInProgressStreamId: String? = null
     private var queryCursor = ""
     private var detailJob: kotlinx.coroutines.Job? = null
+    private var mediaChangeJob: Job? = null
+    private var playGeneration: Long = 0L
+    private var activeTextureView: TextureView? = null
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val seamlessQueueHolder = lazy(LazyThreadSafetyMode.NONE) {
         SeamlessEpisodeQueueController(
             scope = viewModelScope,
             orchestrator = playback,
             pool = pool,
+            keyPrefix = "tv:",
             onAutoAdvanced = ::onQueuedEpisodeAdvanced,
         )
     }
@@ -250,10 +255,7 @@ class TvViewModel(
                 val detail = catalog.getSeriesDetailModel(card)
                 if (mutableState.value.selectedCard?.hardKey == card.hardKey) {
                     mutableState.value = mutableState.value.copy(detail = detail, error = "")
-                    if (autoplay) {
-                        val firstPlayable = detail.episodes.indexOfFirst { it.playable }
-                        if (firstPlayable >= 0) playEpisode(firstPlayable)
-                    }
+                    if (autoplay) playFirstEpisode()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -280,24 +282,36 @@ class TvViewModel(
 
     fun playEpisode(index: Int, resumePositionMs: Long = 0L) {
         seamlessQueue.cancelPendingQueue()
+        mediaChangeJob?.cancel()
+        val token = ++playGeneration
         val snapshot = mutableState.value
         val detail = snapshot.detail ?: return
         val episode = detail.episodes.getOrNull(index) ?: return
         if (!episode.playable) return
-        viewModelScope.launch {
-            val oldMedia = currentMedia
-            val oldKey = currentPlayerKey
-            if (oldKey.isNotBlank()) pool.stopActiveIfBound(oldKey)
-            mutableState.value = mutableState.value.copy(
-                selectedEpisodeIndex = index,
-                playbackError = "",
-                danmaku = emptyList(),
-            )
+        mediaChangeJob = viewModelScope.launch {
+            var resolved: PreparedMediaStream? = null
+            val previousMedia = currentMedia
             try {
-                val media = playback.prepareEpisode(episode.id, Media3CodecCapabilitiesV2.playbackOptionsJson())
+                mutableState.value = mutableState.value.copy(
+                    selectedEpisodeIndex = index,
+                    playbackError = "",
+                    danmaku = emptyList(),
+                )
+                val media = playback.prepareEpisode(
+                    episode.id,
+                    Media3CodecCapabilitiesV2.playbackOptionsJson(),
+                    updateForegroundState = false,
+                )
+                resolved = media
+                if (token != playGeneration) {
+                    runCatching { playback.releaseMediaStream(media.streamId) }
+                    return@launch
+                }
                 val workCard = snapshot.selectedCard ?: detail.card
                 val cardKey = workCard.hardKey
                 val key = "tv:" + cardKey + "#" + episode.id
+                val oldKey = currentPlayerKey
+                if (oldKey.isNotBlank()) pool.stopActiveIfBound(oldKey)
                 currentMedia = media
                 currentMediaWorkCard = workCard
                 currentPlayerKey = key
@@ -307,7 +321,9 @@ class TvViewModel(
                     availableVariants = media.variants.map { it.label },
                     selectedVariantLabel = media.variantLabel,
                 )
+                activeTextureView?.let { pool.bindTextureForKey(key, it) }
                 pool.startActive(key, media, mutableState.value.speed, resumePositionMs)
+                activeTextureView?.let { pool.bindTextureForKey(key, it) }
                 playback.updateUiState {
                     it.copy(
                         status = PlaybackStatus.PLAYING,
@@ -326,10 +342,12 @@ class TvViewModel(
                         errorMessage = "",
                     )
                 }
-                if (oldMedia != null && oldMedia.streamId != media.streamId) {
-                    runCatching { playback.releaseMediaStream(oldMedia.streamId) }
+                if (previousMedia != null && previousMedia.streamId != media.streamId) {
+                    runCatching { playback.releaseMediaStream(previousMedia.streamId) }
                 }
+                resolved = null
                 loadDanmaku(media, detail.card.id)
+                if (token != playGeneration) return@launch
                 seamlessQueue.startTracking(
                     card = workCard,
                     detail = detail,
@@ -339,9 +357,15 @@ class TvViewModel(
                     enabled = mutableState.value.autoPlayNext,
                 )
             } catch (cancelled: CancellationException) {
+                resolved?.let { media ->
+                    if (currentMedia?.streamId != media.streamId) runCatching { playback.releaseMediaStream(media.streamId) }
+                }
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.value = mutableState.value.copy(
+                resolved?.let { media ->
+                    if (currentMedia?.streamId != media.streamId) runCatching { playback.releaseMediaStream(media.streamId) }
+                }
+                if (token == playGeneration) mutableState.value = mutableState.value.copy(
                     playing = false,
                     playbackError = "播放失败（" + error.javaClass.simpleName + "）",
                 )
@@ -367,67 +391,78 @@ class TvViewModel(
         if (target.label == oldMedia.variantLabel) return
 
         seamlessQueue.cancelPendingQueue()
-        viewModelScope.launch {
-            val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
-            val quality = target.definition.ifBlank { target.quality }.ifBlank { "1080p" }
-            val codecs = target.codec.takeIf { it.isNotBlank() }?.let(::listOf)
-            val replacement = try {
-                playback.prepareEpisode(
+        mediaChangeJob?.cancel()
+        val token = ++playGeneration
+        mediaChangeJob = viewModelScope.launch {
+            var resolved: PreparedMediaStream? = null
+            try {
+                val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
+                val quality = target.definition.ifBlank { target.quality }.ifBlank { "1080p" }
+                val codecs = target.codec.takeIf { it.isNotBlank() }?.let(::listOf)
+                val replacement = playback.prepareEpisode(
                     oldMedia.episodeId,
                     Media3CodecCapabilitiesV2.playbackOptionsJson(quality, codecs),
                     updateForegroundState = false,
                 )
+                resolved = replacement
+                val requestedCodec = target.codec
+                val resolvedCodec = replacement.codec
+                val codecMatches = requestedCodec.isBlank() ||
+                    requestedCodec.equals(resolvedCodec, ignoreCase = true) ||
+                    (requestedCodec.isAvcCodec() && resolvedCodec.isAvcCodec())
+                if (!codecMatches) {
+                    runCatching { playback.releaseMediaStream(replacement.streamId) }
+                    resolved = null
+                    if (token == playGeneration) mutableState.value = mutableState.value.copy(
+                        playbackError = "Core 未返回请求的编码档位，已保留当前播放。",
+                    )
+                    return@launch
+                }
+                if (token != playGeneration || currentMedia?.streamId != oldMedia.streamId || currentPlayerKey != key) {
+                    runCatching { playback.releaseMediaStream(replacement.streamId) }
+                    resolved = null
+                    return@launch
+                }
+                pool.stopActiveIfBound(key)
+                currentMedia = replacement
+                activeTextureView?.let { pool.bindTextureForKey(key, it) }
+                pool.startActive(key, replacement, mutableState.value.speed, resumePosition)
+                mutableState.value = mutableState.value.copy(
+                    availableVariants = replacement.variants.map { it.label },
+                    selectedVariantLabel = replacement.variantLabel,
+                    playbackError = "",
+                )
+                playback.updateUiState {
+                    it.copy(
+                        status = PlaybackStatus.PLAYING,
+                        episodeId = replacement.episodeId,
+                        variantTitle = replacement.variantLabel,
+                        decoderName = replacement.codec,
+                        videoWidth = replacement.width,
+                        videoHeight = replacement.height,
+                        availableVariants = replacement.variants.map { variant -> variant.label },
+                        isPlaying = true,
+                        errorMessage = "",
+                    )
+                }
+                if (oldMedia.streamId != replacement.streamId) runCatching { playback.releaseMediaStream(oldMedia.streamId) }
+                resolved = null
+                loadDanmaku(replacement, card.id)
+                if (token == playGeneration && mutableState.value.autoPlayNext) {
+                    seamlessQueue.startTracking(card, detail, mutableState.value.selectedEpisodeIndex, key, replacement, enabled = true)
+                }
             } catch (cancelled: CancellationException) {
+                resolved?.let { media ->
+                    if (currentMedia?.streamId != media.streamId) runCatching { playback.releaseMediaStream(media.streamId) }
+                }
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.value = mutableState.value.copy(
+                resolved?.let { media ->
+                    if (currentMedia?.streamId != media.streamId) runCatching { playback.releaseMediaStream(media.streamId) }
+                }
+                if (token == playGeneration) mutableState.value = mutableState.value.copy(
                     playbackError = "清晰度切换失败（" + error.javaClass.simpleName + "）",
                 )
-                return@launch
-            }
-
-            val requestedCodec = target.codec
-            val resolvedCodec = replacement.codec
-            val codecMatches = requestedCodec.isBlank() ||
-                requestedCodec.equals(resolvedCodec, ignoreCase = true) ||
-                (requestedCodec.isAvcCodec() && resolvedCodec.isAvcCodec())
-            if (!codecMatches) {
-                if (replacement.streamId != oldMedia.streamId) runCatching { playback.releaseMediaStream(replacement.streamId) }
-                mutableState.value = mutableState.value.copy(
-                    playbackError = "Core 未返回请求的编码档位，已保留当前播放。",
-                )
-                return@launch
-            }
-            if (currentMedia?.streamId != oldMedia.streamId || currentPlayerKey != key) {
-                if (replacement.streamId != oldMedia.streamId) runCatching { playback.releaseMediaStream(replacement.streamId) }
-                return@launch
-            }
-
-            pool.stopActiveIfBound(key)
-            currentMedia = replacement
-            pool.startActive(key, replacement, mutableState.value.speed, resumePosition)
-            mutableState.value = mutableState.value.copy(
-                availableVariants = replacement.variants.map { it.label },
-                selectedVariantLabel = replacement.variantLabel,
-                playbackError = "",
-            )
-            playback.updateUiState {
-                it.copy(
-                    status = PlaybackStatus.PLAYING,
-                    episodeId = replacement.episodeId,
-                    variantTitle = replacement.variantLabel,
-                    decoderName = replacement.codec,
-                    videoWidth = replacement.width,
-                    videoHeight = replacement.height,
-                    availableVariants = replacement.variants.map { variant -> variant.label },
-                    isPlaying = true,
-                    errorMessage = "",
-                )
-            }
-            if (oldMedia.streamId != replacement.streamId) runCatching { playback.releaseMediaStream(oldMedia.streamId) }
-            loadDanmaku(replacement, card.id)
-            if (mutableState.value.autoPlayNext) {
-                seamlessQueue.startTracking(card, detail, mutableState.value.selectedEpisodeIndex, key, replacement, enabled = true)
             }
         }
     }
@@ -441,32 +476,39 @@ class TvViewModel(
         val key = currentPlayerKey
         val card = currentMediaWorkCard ?: return
         val detail = mutableState.value.detail ?: return
+        mediaChangeJob?.cancel()
+        val token = ++playGeneration
         fallbackAttemptedStreamId = oldMedia.streamId
         fallbackInProgressStreamId = oldMedia.streamId
         seamlessQueue.cancelPendingQueue()
 
-        viewModelScope.launch {
-            val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
+        mediaChangeJob = viewModelScope.launch {
+            var resolved: PreparedMediaStream? = null
             try {
+                val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
                 val quality = oldMedia.definition.ifBlank { "1080p" }
                 val fallback = playback.prepareEpisode(
                     oldMedia.episodeId,
                     Media3CodecCapabilitiesV2.playbackOptionsJson(quality, listOf("h264")),
                     updateForegroundState = false,
                 )
+                resolved = fallback
                 if (!fallback.codec.isAvcCodec()) {
-                    if (fallback.streamId != oldMedia.streamId) runCatching { playback.releaseMediaStream(fallback.streamId) }
-                    mutableState.value = mutableState.value.copy(
+                    runCatching { playback.releaseMediaStream(fallback.streamId) }
+                    resolved = null
+                    if (token == playGeneration) mutableState.value = mutableState.value.copy(
                         playbackError = "解码失败，Core 未提供可用的 AVC 降级档位。",
                     )
                     return@launch
                 }
-                if (currentMedia?.streamId != oldMedia.streamId || currentPlayerKey != key) {
-                    if (fallback.streamId != oldMedia.streamId) runCatching { playback.releaseMediaStream(fallback.streamId) }
+                if (token != playGeneration || currentMedia?.streamId != oldMedia.streamId || currentPlayerKey != key) {
+                    runCatching { playback.releaseMediaStream(fallback.streamId) }
+                    resolved = null
                     return@launch
                 }
                 pool.stopActiveIfBound(key)
                 currentMedia = fallback
+                activeTextureView?.let { pool.bindTextureForKey(key, it) }
                 pool.startActive(key, fallback, mutableState.value.speed, resumePosition)
                 mutableState.value = mutableState.value.copy(
                     availableVariants = fallback.variants.map { it.label },
@@ -487,18 +529,25 @@ class TvViewModel(
                     )
                 }
                 if (oldMedia.streamId != fallback.streamId) runCatching { playback.releaseMediaStream(oldMedia.streamId) }
+                resolved = null
                 loadDanmaku(fallback, card.id)
-                if (mutableState.value.autoPlayNext) {
+                if (token == playGeneration && mutableState.value.autoPlayNext) {
                     seamlessQueue.startTracking(card, detail, mutableState.value.selectedEpisodeIndex, key, fallback, enabled = true)
                 }
             } catch (cancelled: CancellationException) {
+                resolved?.let { media ->
+                    if (currentMedia?.streamId != media.streamId) runCatching { playback.releaseMediaStream(media.streamId) }
+                }
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.value = mutableState.value.copy(
+                resolved?.let { media ->
+                    if (currentMedia?.streamId != media.streamId) runCatching { playback.releaseMediaStream(media.streamId) }
+                }
+                if (token == playGeneration) mutableState.value = mutableState.value.copy(
                     playbackError = "AVC 自动降级失败（" + error.javaClass.simpleName + "）",
                 )
             } finally {
-                fallbackInProgressStreamId = null
+                if (fallbackInProgressStreamId == oldMedia.streamId) fallbackInProgressStreamId = null
             }
         }
     }
@@ -515,17 +564,24 @@ class TvViewModel(
     }
 
     fun attachTexture(texture: TextureView) {
-        pool.attachActiveTexture(currentPlayerKey, texture)
+        activeTextureView = texture
+        val key = currentPlayerKey
+        if (key.isBlank()) return
+        pool.bindTextureForKey(key, texture)
         currentMedia?.let { media ->
-            if (!pool.isActiveBinding(currentPlayerKey, media.streamId)) {
-                pool.startActive(currentPlayerKey, media, mutableState.value.speed)
+            if (!pool.isActiveBinding(key, media.streamId)) {
+                pool.startActive(key, media, mutableState.value.speed, playback.position.value.positionMs)
+                pool.bindTextureForKey(key, texture)
             }
         }
     }
 
     fun detachTexture(texture: TextureView) {
+        if (activeTextureView === texture) activeTextureView = null
         pool.detachTexture(texture)
     }
+
+    fun currentPlaybackPositionMs(): Long = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
 
     fun togglePlayback() {
         pool.pauseOrResume()

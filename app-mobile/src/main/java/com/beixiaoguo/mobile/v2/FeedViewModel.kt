@@ -10,6 +10,7 @@ import com.beixiaoguo.domain.v2.LibraryStoreV2
 import com.beixiaoguo.domain.v2.WorkCardV2
 import com.beixiaoguo.player.v2.PlayerPoolSnapshot
 import com.beixiaoguo.player.v2.PreparedMediaStream
+import com.beixiaoguo.player.v2.PlaybackStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +63,15 @@ class FeedViewModel(
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
+        player.onActiveMediaReplaced = { key, replacement ->
+            val existing = preparedByKey[key]
+            if (existing != null) preparedByKey[key] = existing.copy(media = replacement)
+            if (mutableState.value.cards.getOrNull(mutableState.value.currentIndex)?.hardKey == key &&
+                player.activeKey() == key
+            ) {
+                mutableState.value = mutableState.value.copy(playbackError = "")
+            }
+        }
         refresh()
         viewModelScope.launch {
             awaitLibraryReady()
@@ -102,11 +112,18 @@ class FeedViewModel(
         }
         viewModelScope.launch {
             player.uiState.collect { playbackState ->
+                val currentKey = mutableState.value.cards.getOrNull(mutableState.value.currentIndex)?.hardKey
+                val recovered = playbackState.errorMessage.isBlank() &&
+                    playbackState.status == PlaybackStatus.PLAYING &&
+                    currentKey.isNotBlank() && currentKey == player.activeKey()
                 mutableState.value = mutableState.value.copy(
                     availableVariants = playbackState.availableVariants,
                     selectedVariantLabel = playbackState.variantTitle,
-                    playbackError = playbackState.errorMessage.takeIf { it.isNotBlank() }
-                        ?: mutableState.value.playbackError,
+                    playbackError = when {
+                        playbackState.errorMessage.isNotBlank() -> playbackState.errorMessage
+                        recovered -> ""
+                        else -> mutableState.value.playbackError
+                    },
                 )
             }
         }

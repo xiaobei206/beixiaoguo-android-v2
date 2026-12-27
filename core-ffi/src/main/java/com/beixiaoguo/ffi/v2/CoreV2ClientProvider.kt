@@ -45,6 +45,7 @@ class CoreV2ClientProvider(context: Context) : AutoCloseable {
     fun replaceAnonymousDeviceProfile(): String {
         val active = getClient()
         val result = active.replaceDeviceProfile()
+        active.ensureActiveDevice()
         persistProfile(active.profileJSON())
         return result
     }

@@ -45,6 +45,26 @@ class CoreCatalogV2(
     suspend fun search(query: String, cursor: String = "", pageSize: Int = 20): String =
         gateway.searchCatalog(query, cursor, pageSize.coerceIn(1, 100))
 
+    /** Typed ranking page from the pinned ABI v2 ShortRank operation. */
+    suspend fun shortRankPage(content: String, board: String, cursor: String = ""): CatalogPageV2 =
+        CatalogPayloadParserV2.parseCatalogPage(gateway.shortRank(content, board, cursor))
+
+    /** Typed release-calendar page from the pinned ABI v2 NewReleases operation. */
+    suspend fun newReleasePage(date: String, cursor: String = ""): CatalogPageV2 =
+        CatalogPayloadParserV2.parseCatalogPage(gateway.newReleases(date, cursor))
+
+    suspend fun hotSearchJson(): String = gateway.hotSearch()
+
+    suspend fun searchSuggestionsJson(prefix: String): String =
+        gateway.searchSuggestions(prefix.trim().take(128))
+
+    suspend fun catalogRankGroupsJson(): String = gateway.catalogRankGroups()
+
+    suspend fun catalogRankRowsJson(cellId: String, offset: Int = 0): String =
+        gateway.catalogRankRows(cellId, offset)
+
+    suspend fun replaceAnonymousDeviceProfile(): String = gateway.replaceAnonymousDeviceProfile()
+
     suspend fun getSeriesDetail(seriesId: String, forceRefresh: Boolean = false): String {
         require(seriesId.isNotBlank()) { "seriesId must not be blank." }
         return gateway.getSeriesDetail(seriesId)

@@ -21,7 +21,6 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-      ANDROID_NDK_VERSION: 27.2.12479018
     steps:
       - name: Checkout Android V2
         uses: actions/checkout@v4
@@ -32,20 +31,12 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Rust 1.88 and Android targets
-        uses: dtolnay/rust-toolchain@1.88.0
-        with:
-          targets: aarch64-linux-android,x86_64-linux-android
-
-      - name: Verify Android SDK and install missing components
+      - name: Verify Android SDK components
         shell: bash
         run: |
           set -euo pipefail
-          if [ -d "$ANDROID_HOME/platforms/android-35" ] && \
-             [ -d "$ANDROID_HOME/build-tools/35.0.0" ] && \
-             [ -d "$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" ] && \
-             [ -d "$ANDROID_HOME/cmake/3.22.1" ]; then
-            echo "Android API 35, build-tools 35.0.0, NDK $ANDROID_NDK_VERSION and CMake 3.22.1 are already installed."
+          if [ -d "$ANDROID_HOME/platforms/android-35" ] && [ -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then
+            echo "Android API 35 and build-tools 35.0.0 are already installed."
             exit 0
           fi
           SDKMANAGER="$(find "$ANDROID_HOME" -path '*/bin/sdkmanager' -type f -print -quit)"
@@ -56,7 +47,7 @@ jobs:
           set +o pipefail
           yes | "$SDKMANAGER" --licenses
           set -o pipefail
-          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;$ANDROID_NDK_VERSION" "cmake;3.22.1"
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4

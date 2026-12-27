@@ -11,3 +11,5 @@ local.properties
 core-ffi/libs/*.aar
 core-ffi/libs/*.aar.sha256
 .build/
+app-mobile/src/main/assets/licenses/CORE-GPL-3.0.txt
+app-tv/src/main/assets/licenses/CORE-GPL-3.0.txt

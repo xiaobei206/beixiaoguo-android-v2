@@ -23,6 +23,28 @@ class CoreV2Gateway(
     suspend fun searchSuggestions(prefix: String): String =
         runOnIo { clients.getClient().searchSuggestions(prefix) }
 
+    suspend fun hotSearch(): String =
+        runOnIo { clients.getClient().hotSearch() }
+
+    suspend fun shortRank(content: String, board: String, cursor: String = ""): String {
+        require(content.isNotBlank() && board.isNotBlank()) { "content and board must not be blank." }
+        return runOnIo { clients.getClient().shortRank(content, board, cursor) }
+    }
+
+    suspend fun newReleases(date: String, cursor: String = ""): String =
+        runOnIo { clients.getClient().newReleases(date, cursor) }
+
+    suspend fun catalogRankGroups(): String =
+        runOnIo { clients.getClient().catalogRankGroups() }
+
+    suspend fun catalogRankRows(cellId: String, offset: Int = 0): String {
+        require(cellId.isNotBlank()) { "cellId must not be blank." }
+        return runOnIo { clients.getClient().catalogRankRows(cellId, offset.coerceAtLeast(0)) }
+    }
+
+    suspend fun replaceAnonymousDeviceProfile(): String =
+        runOnIo { clients.replaceAnonymousDeviceProfile() }
+
     suspend fun getSeriesDetail(seriesId: String): String {
         require(seriesId.isNotBlank()) { "seriesId must not be blank." }
         return runOnIo { clients.getClient().getSeriesDetail(seriesId) }

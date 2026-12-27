@@ -72,7 +72,7 @@ fun TvScreen(viewModel: TvViewModel) {
                     )
                     TvDanmakuLayer(
                         messages = state.danmaku,
-                        positionFlow = viewModel.position,
+                        positionMsProvider = viewModel::currentPlaybackPositionMs,
                         isPlaying = state.playing,
                         modifier = Modifier.fillMaxSize(),
                     )

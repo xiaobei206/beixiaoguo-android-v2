@@ -23,6 +23,7 @@ class SeamlessEpisodeQueueController(
     private val orchestrator: PlaybackOrchestrator,
     private val pool: DualPlayerPool,
     private val leadBeforeEndMs: Long = 15_000L,
+    private val keyPrefix: String = "player:",
     private val onAutoAdvanced: (WorkCardV2, WorkDetailV2, Int, String, PreparedMediaStream) -> Unit,
 ) : AutoCloseable {
     private data class QueuedEpisode(
@@ -117,7 +118,7 @@ class SeamlessEpisodeQueueController(
             }
 
             val itemId = "queued-ep:$nextIndex"
-            val nextLogicalKey = "tv:" + card.hardKey + "#" + nextEpisode.id
+            val nextLogicalKey = keyPrefix + card.hardKey + "#" + nextEpisode.id
             queued = QueuedEpisode(itemId, card, detail, nextIndex, nextLogicalKey, nextMedia)
             try {
                 pool.enqueueNextOnActive(itemId, nextMedia)
