@@ -2,6 +2,7 @@ package com.beixiaoguo.player.v2
 
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import org.json.JSONObject
 
 /** Small protocol primitives kept independent from Android so boundary cases can be unit-tested. */
 internal object HandoffProtocolV2 {
@@ -40,4 +41,11 @@ internal object HandoffProtocolV2 {
     }
 
     fun acceptedPlaying(accepted: Boolean, state: String): Boolean = accepted && state == "playing"
+
+    fun matchesPlayAckIdentity(response: JSONObject, transferId: String, expectedDeviceId: String): Boolean {
+        val returnedTransferId = response.optString("transferId").ifBlank { response.optString("transfer_id") }
+        val returnedDeviceId = response.optString("deviceId").ifBlank { response.optString("device_id") }
+        return transferId.isNotBlank() && expectedDeviceId.isNotBlank() &&
+            returnedTransferId == transferId && returnedDeviceId == expectedDeviceId
+    }
 }
