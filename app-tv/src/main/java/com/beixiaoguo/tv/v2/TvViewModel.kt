@@ -20,7 +20,14 @@ import com.beixiaoguo.player.v2.PlaybackPosition
 import com.beixiaoguo.player.v2.PlaybackStatus
 import com.beixiaoguo.player.v2.PreparedMediaStream
 import com.beixiaoguo.player.v2.SeamlessEpisodeQueueController
+import com.beixiaoguo.player.v2.HandoffPlayReplyV2
+import com.beixiaoguo.player.v2.HandoffPlayRequestV2
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,6 +55,13 @@ data class TvUiState(
     val playbackError: String = "",
     val danmaku: List<DanmakuMessageV2> = emptyList(),
     val favoriteKeys: Set<String> = emptySet(),
+    val followingKeys: Set<String> = emptySet(),
+    val continueWatchingCards: List<WorkCardV2> = emptyList(),
+    val favoriteCards: List<WorkCardV2> = emptyList(),
+    val followingCards: List<WorkCardV2> = emptyList(),
+    val rankCards: List<WorkCardV2> = emptyList(),
+    val newReleaseCards: List<WorkCardV2> = emptyList(),
+    val danmakuEnabled: Boolean = true,
     val availableVariants: List<String> = emptyList(),
     val selectedVariantLabel: String = "",
 )
@@ -137,9 +151,42 @@ class TvViewModel(
         viewModelScope.launch {
             awaitLibraryReady()
             libraryStore.records.collect { records ->
-                val favoriteKeys = records.values.asSequence().filter { it.isFavorite }.map { it.workId }.toSet()
-                mutableState.value = mutableState.value.copy(favoriteKeys = favoriteKeys)
+                val rows = records.values.sortedByDescending { it.updatedAtMs }
+                val favoriteRows = rows.filter { it.isFavorite }
+                val followingRows = rows.filter { it.isFollowing }
+                val continueRows = rows.filter { it.lastEpisodeId.isNotBlank() || it.positionMs > 0L }
+                mutableState.value = mutableState.value.copy(
+                    favoriteKeys = favoriteRows.mapTo(LinkedHashSet()) { it.workId },
+                    followingKeys = followingRows.mapTo(LinkedHashSet()) { it.workId },
+                    continueWatchingCards = continueRows.map(::cardFromLibraryRecordV2),
+                    favoriteCards = favoriteRows.map(::cardFromLibraryRecordV2),
+                    followingCards = followingRows.map(::cardFromLibraryRecordV2),
+                )
             }
+        }
+        viewModelScope.launch {
+            awaitLibraryReady()
+            libraryStore.playbackSettings.collect { settings ->
+                val previous = mutableState.value
+                pool.setSpeed(settings.speed)
+                mutableState.value = previous.copy(
+                    speed = settings.speed.coerceIn(0.5f, 5.0f),
+                    autoPlayNext = settings.autoplay,
+                    danmakuEnabled = settings.danmakuEnabled,
+                )
+                if (previous.autoPlayNext && !settings.autoplay && seamlessQueueHolder.isInitialized()) {
+                    seamlessQueue.cancelPendingQueue()
+                } else if (!previous.autoPlayNext && settings.autoplay) {
+                    restartQueueTrackingIfPossible()
+                }
+            }
+        }
+        viewModelScope.launch {
+            awaitLibraryReady()
+            val ranking = runCatching { catalog.shortRankPage("all", "").items }.getOrDefault(emptyList())
+            val today = SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date())
+            val releases = runCatching { catalog.newReleasePage(today).items }.getOrDefault(emptyList())
+            mutableState.value = mutableState.value.copy(rankCards = ranking, newReleaseCards = releases)
         }
         viewModelScope.launch {
             awaitLibraryReady()
@@ -583,6 +630,64 @@ class TvViewModel(
 
     fun currentPlaybackPositionMs(): Long = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
 
+    fun buildDiagnosticsReport() = kotlinx.coroutines.runBlocking {
+        val proxy = runCatching { gateway.mediaProxyStatusJson() }
+            .getOrElse { "{\"unavailable\":\"" + it.javaClass.simpleName + "\"}" }
+        JSONObject()
+            .put("app", "beixiaoguo-android-tv-v2")
+            .put("createdAtMs", System.currentTimeMillis())
+            .put("deviceModel", Build.MODEL.take(100))
+            .put("playing", pool.activeSlot.player.isPlaying)
+            .put("seriesId", currentMediaWorkCard?.id.orEmpty().take(256))
+            .put("episodeId", currentMedia?.episodeId.orEmpty().take(256))
+            .put("positionMs", currentPlaybackPositionMs())
+            .put("speed", mutableState.value.speed.toDouble())
+            .put("mediaProxyStatus", runCatching { JSONObject(proxy) }.getOrElse { JSONObject().put("status", "unparsed") })
+            .toString()
+            .take(48 * 1024)
+    }
+
+    suspend fun acceptHandoff(request: HandoffPlayRequestV2): HandoffPlayReplyV2 {
+        return try {
+            awaitLibraryReady()
+            val record = libraryStore.records.value.values.firstOrNull { it.workId.endsWith(":" + request.seriesId) }
+            val sourceId = record?.workId?.substringBefore(':')?.takeIf { it.isNotBlank() } ?: "beixiaoguo-core"
+            val card = WorkCardV2(
+                id = request.seriesId,
+                title = request.seriesTitle.ifBlank { record?.title.orEmpty() }.ifBlank { "接力短剧" },
+                coverUrl = record?.coverUrl.orEmpty(),
+                episodeCount = record?.episodeCount ?: 0,
+                sourceId = sourceId,
+            )
+            val detail = catalog.getSeriesDetailModel(card)
+            val index = request.episode - 1
+            val episode = detail.episodes.getOrNull(index)
+                ?: return HandoffPlayReplyV2(false, "failed", "目标剧集不存在")
+            if (!episode.playable) return HandoffPlayReplyV2(false, "failed", "目标剧集暂不可播放")
+            withContext(Dispatchers.Main.immediate) {
+                mutableState.value = mutableState.value.copy(selectedCard = card, detail = detail, selectedEpisodeIndex = index)
+                playEpisode(index, request.positionMs)
+            }
+            repeat(150) {
+                delay(200L)
+                val media = currentMedia
+                if (currentMediaWorkCard?.id == card.id && media?.episodeId == episode.id &&
+                    currentPlayerKey.isNotBlank() && pool.activeSlot.boundKey == currentPlayerKey &&
+                    pool.activeSlot.player.isPlaying &&
+                    (pool.snapshot.value.activeFirstFrameRendered || media.width <= 0 || media.height <= 0)
+                ) return HandoffPlayReplyV2(true, "playing", "已在 TV 开始播放")
+                if (currentMediaWorkCard?.id == card.id && mutableState.value.playbackError.isNotBlank() && media == null) {
+                    return HandoffPlayReplyV2(false, "failed", mutableState.value.playbackError.take(200))
+                }
+            }
+            HandoffPlayReplyV2(false, "failed", "TV 未能在时限内进入实际播放态")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            HandoffPlayReplyV2(false, "failed", "接力播放失败：" + error.javaClass.simpleName)
+        }
+    }
+
     fun togglePlayback() {
         pool.pauseOrResume()
         mutableState.value = mutableState.value.copy(playing = pool.activeSlot.player.isPlaying)
@@ -592,20 +697,37 @@ class TvViewModel(
         val normalized = speed.coerceIn(0.5f, 5.0f)
         pool.setSpeed(normalized)
         mutableState.value = mutableState.value.copy(speed = normalized)
+        viewModelScope.launch {
+            val settings = libraryStore.playbackSettings.value
+            libraryStore.updatePlaybackSettings(settings.copy(speed = normalized))
+        }
     }
 
     fun toggleAutoNext() {
         val enabled = !mutableState.value.autoPlayNext
         mutableState.value = mutableState.value.copy(autoPlayNext = enabled)
-        if (!enabled) {
-            seamlessQueue.cancelPendingQueue()
-        } else {
-            val card = currentMediaWorkCard
-            val detail = mutableState.value.detail
-            val media = currentMedia
-            if (card != null && detail != null && media != null && currentPlayerKey.isNotBlank()) {
-                seamlessQueue.startTracking(card, detail, mutableState.value.selectedEpisodeIndex, currentPlayerKey, media, enabled = true)
-            }
+        viewModelScope.launch {
+            val settings = libraryStore.playbackSettings.value
+            libraryStore.updatePlaybackSettings(settings.copy(autoplay = enabled))
+        }
+        if (!enabled) seamlessQueue.cancelPendingQueue() else restartQueueTrackingIfPossible()
+    }
+
+    fun toggleDanmaku() {
+        val enabled = !mutableState.value.danmakuEnabled
+        mutableState.value = mutableState.value.copy(danmakuEnabled = enabled)
+        viewModelScope.launch {
+            val settings = libraryStore.playbackSettings.value
+            libraryStore.updatePlaybackSettings(settings.copy(danmakuEnabled = enabled))
+        }
+    }
+
+    private fun restartQueueTrackingIfPossible() {
+        val card = currentMediaWorkCard
+        val detail = mutableState.value.detail
+        val media = currentMedia
+        if (card != null && detail != null && media != null && currentPlayerKey.isNotBlank()) {
+            seamlessQueue.startTracking(card, detail, mutableState.value.selectedEpisodeIndex, currentPlayerKey, media, enabled = true)
         }
     }
 
@@ -613,16 +735,29 @@ class TvViewModel(
         viewModelScope.launch {
             awaitLibraryReady()
             val existing = libraryStore.records.value[card.hardKey]
-            libraryStore.upsert(
-                LibraryRecord(
-                    workId = card.hardKey,
-                    title = card.title,
-                    lastEpisodeId = existing?.lastEpisodeId.orEmpty(),
-                    positionMs = existing?.positionMs ?: 0L,
-                    isFavorite = !(existing?.isFavorite ?: false),
-                    updatedAtMs = System.currentTimeMillis(),
-                )
+            val updated = (existing ?: LibraryRecord(workId = card.hardKey, title = card.title)).copy(
+                title = card.title,
+                coverUrl = card.coverUrl,
+                episodeCount = card.episodeCount,
+                isFavorite = !(existing?.isFavorite ?: false),
+                updatedAtMs = System.currentTimeMillis(),
             )
+            libraryStore.upsert(updated)
+        }
+    }
+
+    fun toggleFollowing(card: WorkCardV2) {
+        viewModelScope.launch {
+            awaitLibraryReady()
+            val existing = libraryStore.records.value[card.hardKey]
+            val updated = (existing ?: LibraryRecord(workId = card.hardKey, title = card.title)).copy(
+                title = card.title,
+                coverUrl = card.coverUrl,
+                episodeCount = card.episodeCount,
+                isFollowing = !(existing?.isFollowing ?: false),
+                updatedAtMs = System.currentTimeMillis(),
+            )
+            libraryStore.upsert(updated)
         }
     }
 
@@ -720,6 +855,7 @@ class TvViewModel(
 
     override fun onCleared() {
         detailJob?.cancel()
+        mediaChangeJob?.cancel()
         if (seamlessQueueHolder.isInitialized()) seamlessQueue.close()
         pool.activeSlot.player.removeListener(playerListener)
         pool.pauseAll()
@@ -736,5 +872,20 @@ class TvViewModel(
             }
         }
         super.onCleared()
+    }
+}
+
+private fun cardFromLibraryRecordV2(record: LibraryRecord): WorkCardV2 {
+    val separator = record.workId.indexOf(':')
+    return if (separator > 0) {
+        WorkCardV2(
+            id = record.workId.substring(separator + 1),
+            title = record.title,
+            coverUrl = record.coverUrl,
+            episodeCount = record.episodeCount,
+            sourceId = record.workId.substring(0, separator),
+        )
+    } else {
+        WorkCardV2(id = record.workId, title = record.title, coverUrl = record.coverUrl, episodeCount = record.episodeCount)
     }
 }
