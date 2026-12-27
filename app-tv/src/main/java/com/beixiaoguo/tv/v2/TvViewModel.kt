@@ -12,6 +12,7 @@ import com.beixiaoguo.domain.v2.EpisodeV2
 import com.beixiaoguo.domain.v2.LibraryRecord
 import com.beixiaoguo.domain.v2.LibraryStoreV2
 import com.beixiaoguo.domain.v2.WorkCardV2
+import com.beixiaoguo.domain.v2.withPlaybackProgress
 import com.beixiaoguo.domain.v2.WorkDetailV2
 import com.beixiaoguo.ffi.v2.CoreV2Gateway
 import com.beixiaoguo.player.v2.DualPlayerPool
@@ -672,20 +673,26 @@ class TvViewModel(
             val episode = detail.episodes.getOrNull(index)
                 ?: return HandoffPlayReplyV2(false, "failed", "目标剧集不存在")
             if (!episode.playable) return HandoffPlayReplyV2(false, "failed", "目标剧集暂不可播放")
+            var expectedGeneration = 0L
             withContext(Dispatchers.Main.immediate) {
                 mutableState.value = mutableState.value.copy(selectedCard = card, detail = detail, selectedEpisodeIndex = index)
                 playEpisode(index, request.positionMs)
+                expectedGeneration = playGeneration
             }
             repeat(150) {
                 delay(200L)
+                if (playGeneration != expectedGeneration) {
+                    return HandoffPlayReplyV2(false, "failed", "接力播放已被新操作替代")
+                }
                 val media = currentMedia
                 if (currentMediaWorkCard?.id == card.id && media?.episodeId == episode.id &&
                     currentPlayerKey.isNotBlank() && pool.activeSlot.boundKey == currentPlayerKey &&
                     pool.activeSlot.player.isPlaying &&
                     (pool.snapshot.value.activeFirstFrameRendered || media.width <= 0 || media.height <= 0)
                 ) return HandoffPlayReplyV2(true, "playing", "已在 TV 开始播放")
-                if (currentMediaWorkCard?.id == card.id && mutableState.value.playbackError.isNotBlank() && media == null) {
-                    return HandoffPlayReplyV2(false, "failed", mutableState.value.playbackError.take(200))
+                val errorText = mutableState.value.playbackError
+                if (mutableState.value.selectedCard?.id == card.id && errorText.isNotBlank()) {
+                    return HandoffPlayReplyV2(false, "failed", errorText.take(200))
                 }
             }
             HandoffPlayReplyV2(false, "failed", "TV 未能在时限内进入实际播放态")
@@ -779,16 +786,15 @@ class TvViewModel(
         if (!force && existing?.lastEpisodeId == media.episodeId &&
             kotlin.math.abs(position.positionMs - existing.positionMs) < 8_000L
         ) return
-        libraryStore.upsert(
-            LibraryRecord(
-                workId = card.hardKey,
+        val updated = (existing ?: LibraryRecord(workId = card.hardKey, title = card.title))
+            .withPlaybackProgress(
                 title = card.title,
-                lastEpisodeId = media.episodeId,
-                positionMs = position.positionMs.coerceAtLeast(0L),
-                isFavorite = existing?.isFavorite ?: false,
-                updatedAtMs = System.currentTimeMillis(),
+                episodeId = media.episodeId,
+                positionMs = position.positionMs,
+                coverUrl = card.coverUrl,
+                episodeCount = card.episodeCount,
             )
-        )
+        libraryStore.upsert(updated)
     }
 
     fun flushLibraryForBackground() {
