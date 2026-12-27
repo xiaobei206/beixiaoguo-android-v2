@@ -631,6 +631,13 @@ class TvViewModel(
 
     fun currentPlaybackPositionMs(): Long = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
 
+    fun seekBy(deltaMs: Long) {
+        val player = pool.activeSlot.player
+        val duration = player.duration
+        val target = (player.currentPosition + deltaMs).coerceAtLeast(0L)
+        player.seekTo(if (duration > 0L) target.coerceAtMost(duration) else target)
+    }
+
     suspend fun buildDiagnosticsReport(): String {
         val proxy = runCatching { gateway.mediaProxyStatusJson() }
             .getOrElse { "{\"unavailable\":\"" + it.javaClass.simpleName + "\"}" }

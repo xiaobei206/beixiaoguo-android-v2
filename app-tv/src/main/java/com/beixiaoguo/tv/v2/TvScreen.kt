@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.app.Activity
 import android.os.SystemClock
-import android.view.KeyEvent
 import android.view.TextureView
 import android.view.View
 import androidx.activity.compose.BackHandler
@@ -55,7 +54,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.nativeKeyEvent
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
@@ -397,11 +397,11 @@ private fun TvImmersivePlayerOverlay(
             .focusRequester(focusRequester)
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.nativeKeyEvent.keyCode) {
-                    KeyEvent.KEYCODE_DPAD_LEFT -> if (!controlsVisible) { viewModel.seekBy(-15_000L); touch(); true } else false
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> if (!controlsVisible) { viewModel.seekBy(15_000L); touch(); true } else false
-                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { viewModel.togglePlayback(); touch(); true }
-                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                when (event.key) {
+                    Key.DirectionLeft -> if (!controlsVisible) { viewModel.seekBy(-15_000L); touch(); true } else false
+                    Key.DirectionRight -> if (!controlsVisible) { viewModel.seekBy(15_000L); touch(); true } else false
+                    Key.MediaPlayPause -> { viewModel.togglePlayback(); touch(); true }
+                    Key.DirectionUp, Key.DirectionDown -> {
                         if (!controlsVisible) {
                             touch()
                             episodesVisible = true
@@ -411,7 +411,7 @@ private fun TvImmersivePlayerOverlay(
                             false
                         }
                     }
-                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> if (!controlsVisible) {
+                    Key.DirectionCenter, Key.Enter -> if (!controlsVisible) {
                         touch()
                         true
                     } else {
