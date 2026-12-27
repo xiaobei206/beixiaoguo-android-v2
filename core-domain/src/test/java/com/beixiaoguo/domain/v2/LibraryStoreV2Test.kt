@@ -64,6 +64,38 @@ class LibraryStoreV2Test {
     }
 
     @Test
+    fun playbackProgressUpdatePreservesExistingLibraryMetadata() {
+        val original = LibraryRecord(
+            workId = "source:work-1",
+            title = "Old title",
+            lastEpisodeId = "episode-1",
+            positionMs = 12_000L,
+            isFavorite = true,
+            isFollowing = true,
+            watchedEpisodeIndices = setOf(0, 2, 4),
+            episodeCount = 12,
+            coverUrl = "https://covers.example/original.jpg",
+        )
+
+        val updated = original.withPlaybackProgress(
+            title = "New title",
+            episodeId = "episode-2",
+            positionMs = 34_000L,
+            coverUrl = "",
+            episodeCount = 0,
+        )
+
+        assertEquals("New title", updated.title)
+        assertEquals("episode-2", updated.lastEpisodeId)
+        assertEquals(34_000L, updated.positionMs)
+        assertTrue(updated.isFavorite)
+        assertTrue(updated.isFollowing)
+        assertEquals(setOf(0, 2, 4), updated.watchedEpisodeIndices)
+        assertEquals(12, updated.episodeCount)
+        assertEquals("https://covers.example/original.jpg", updated.coverUrl)
+    }
+
+    @Test
     fun readsSchemaOneAndMergesBackupWithoutDeletingLocalRows() = runBlocking {
         val file = File(temporaryFolder.root, "library-v1.json")
         file.writeText("""{"schema_version":1,"records":[{"workId":"work-v1","title":"Legacy","positionMs":9000,"isFavorite":true}]}""")
