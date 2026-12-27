@@ -372,78 +372,48 @@ private fun RankingScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2) -
     var page by remember { mutableStateOf(CatalogPageV2(emptyList())) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    var rankGroups by remember { mutableStateOf(listOf(RankContentGroupV2("all", "全部", emptyList()))) }
+    var groups by remember { mutableStateOf(listOf(RankContentGroupV2("all", "全部", emptyList()))) }
     var cursor by remember { mutableStateOf("") }
-
     LaunchedEffect(content, board) {
-        loading = true
-        error = ""
-        cursor = ""
+        loading = true; error = ""; cursor = ""
         try {
             val raw = catalog.shortRankRawJson(content, board)
-            if (rankGroups.size <= 1) {
-                val parsedGroups = parseRankContentGroupsV2(raw)
-                if (parsedGroups.isNotEmpty()) rankGroups = parsedGroups
-            }
+            if (groups.size <= 1) parseRankContentGroupsV2(raw).takeIf { it.isNotEmpty() }?.let { groups = it }
             page = com.beixiaoguo.domain.v2.CatalogPayloadParserV2.parseCatalogPage(raw)
             cursor = page.cursor
-        } catch (failure: Exception) {
-            page = CatalogPageV2(emptyList())
-            error = "排行榜加载失败（" + failure.javaClass.simpleName + "）"
-        } finally {
-            loading = false
-        }
+        } catch (e: Exception) { page = CatalogPageV2(emptyList()); error = "排行榜加载失败（" + e.javaClass.simpleName + "）" }
+        finally { loading = false }
     }
-    val activeGroup = rankGroups.firstOrNull { it.id == content } ?: rankGroups.first()
-    Column(Modifier.fillMaxSize()) {
-        Text("排行榜", modifier = Modifier.padding(16.dp), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(rankGroups, key = { it.id }) { group ->
-                Button(onClick = { content = group.id; board = "" }) {
-                    Text(if (content == group.id) "• " + group.label else group.label)
-                }
-            }
+    val group = groups.firstOrNull { it.id == content } ?: groups.first()
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        V2PageHeading("排行榜", "热门短剧 · 实时榜单")
+        androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(groups, key = { it.id }) { item -> FilterPillV2(item.label, content == item.id) { content = item.id; board = "" } }
         }
-        if (activeGroup.boards.isNotEmpty()) {
-            LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { OutlinedButton(onClick = { board = "" }) { Text(if (board.isBlank()) "• 默认榜" else "默认榜", fontSize = 12.sp) } }
-                items(activeGroup.boards, key = { it.id }) { item ->
-                    OutlinedButton(onClick = { board = item.id }) {
-                        Text(if (board == item.id) "• " + item.label else item.label, fontSize = 12.sp)
-                    }
-                }
-            }
+        if (group.boards.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            item { FilterPillV2("默认榜", board.isBlank()) { board = "" } }
+            items(group.boards, key = { it.id }) { item -> FilterPillV2(item.label, board == item.id) { board = item.id } }
         }
         when {
-            loading -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(24.dp))
-            error.isNotBlank() -> Text(error, modifier = Modifier.padding(16.dp), color = Color(0xFFFFB4AB))
-            else -> LazyColumn {
-                items(page.items, key = { it.hardKey }) { card ->
-                    CatalogRowV2(
-                        card,
-                        subtitle = buildString {
-                            append(if (card.episodeCount > 0) "全${card.episodeCount}集" else "短剧")
-                            if (card.publishAt.isNotBlank()) append(" · ").append(card.publishAt)
-                            if (card.online.isNotBlank()) append(" · ").append(card.online)
-                            if (card.heat.isNotBlank()) append(" · 热度 ").append(card.heat)
-                        },
-                        onClick = { onOpenSeries(card) },
-                    )
+            loading && page.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            error.isNotBlank() && page.items.isEmpty() -> Text(error, modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+            page.items.isEmpty() -> V2EmptyState("这个榜单暂时没有内容")
+            else -> androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 112.dp), modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                itemsIndexed(page.items, key = { _, it -> it.hardKey }) { index, card ->
+                    PosterGridCardV2(card, if (card.heat.isNotBlank()) "热度 " + card.heat else if (card.episodeCount > 0) "全" + card.episodeCount + "集" else "短剧", rank = index + 1, onClick = { onOpenSeries(card) })
                 }
                 if (page.hasMore && cursor.isNotBlank()) item {
                     Button(onClick = {
-                        val oldCursor = cursor
-                        loading = true
+                        val old = cursor; loading = true
                         scope.launch {
-                            runCatching { catalog.shortRankPage(content, board, oldCursor) }
-                                .onSuccess { next ->
-                                    page = CatalogPageV2(
-                                        page.items + next.items.filterNot { row -> page.items.any { it.hardKey == row.hardKey } },
-                                        next.cursor, next.hasMore,
-                                    )
-                                    cursor = next.cursor
-                                }
-                                .onFailure { error = "继续加载失败（" + it.javaClass.simpleName + "）" }
+                            runCatching { catalog.shortRankPage(content, board, old) }.onSuccess { next ->
+                                page = CatalogPageV2((page.items + next.items).distinctBy { it.hardKey }, next.cursor, next.hasMore)
+                                cursor = next.cursor
+                            }.onFailure { error = "继续加载失败：" + it.javaClass.simpleName }
                             loading = false
                         }
                     }) { Text("加载更多") }
@@ -452,78 +422,49 @@ private fun RankingScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2) -
         }
     }
 }
+
 @Composable
 private fun NewReleaseScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2) -> Unit) {
     val scope = rememberCoroutineScope()
     var date by rememberSaveable { mutableStateOf(SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date())) }
     var page by remember { mutableStateOf(CatalogPageV2(emptyList())) }
-    var availableDates by remember { mutableStateOf(emptyList<String>()) }
+    var dates by remember { mutableStateOf(emptyList<String>()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var cursor by remember { mutableStateOf("") }
     LaunchedEffect(date) {
-        loading = true
-        error = ""
-        cursor = ""
-        try {
-            page = catalog.newReleasePage(date)
-            cursor = page.cursor
-            if (page.dates.isNotEmpty()) availableDates = page.dates
-        } catch (failure: Exception) {
-            page = CatalogPageV2(emptyList())
-            error = "新剧日历加载失败（" + failure.javaClass.simpleName + "）"
-        } finally {
-            loading = false
-        }
+        loading = true; error = ""; cursor = ""
+        try { page = catalog.newReleasePage(date); cursor = page.cursor; if (page.dates.isNotEmpty()) dates = page.dates }
+        catch (e: Exception) { page = CatalogPageV2(emptyList()); error = "新剧日历加载失败（" + e.javaClass.simpleName + "）" }
+        finally { loading = false }
     }
-    Column(Modifier.fillMaxSize()) {
-        Text("新剧日历", modifier = Modifier.padding(16.dp), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(onClick = { date = shiftDate(date, -1) }) { Text("前一天") }
-            Text(date.take(4) + "-" + date.substring(4, 6) + "-" + date.substring(6, 8), color = Color.White, modifier = Modifier.weight(1f))
-            OutlinedButton(onClick = { date = shiftDate(date, 1) }) { Text("后一天") }
-        }
-        if (availableDates.isNotEmpty()) {
-            LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(availableDates, key = { it }) { option ->
-                    OutlinedButton(onClick = { date = option }) {
-                        Text((if (date == option) "• " else "") + option.take(4) + "-" + option.substring(4, 6) + "-" + option.substring(6, 8))
-                    }
-                }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        V2PageHeading("新剧日历", "每天更新 · 发现新故事")
+        androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            items(dates.ifEmpty { listOf(shiftDate(date,-1), date, shiftDate(date,1)) }.distinct(), key = { it }) { item ->
+                FilterPillV2(formatReleaseDayLabel(item), date == item) { date = item }
             }
         }
         when {
-            loading -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(24.dp))
-            error.isNotBlank() -> Text(error, modifier = Modifier.padding(16.dp), color = Color(0xFFFFB4AB))
-            else -> LazyColumn {
+            loading && page.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            error.isNotBlank() && page.items.isEmpty() -> Text(error, modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+            page.items.isEmpty() -> V2EmptyState("这一天暂时没有新剧")
+            else -> androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 112.dp), modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 items(page.items, key = { it.hardKey }) { card ->
-                    CatalogRowV2(
-                        card,
-                        subtitle = buildString {
-                            append(if (card.episodeCount > 0) "全${card.episodeCount}集" else "短剧")
-                            if (card.publishAt.isNotBlank()) append(" · ").append(card.publishAt)
-                            if (card.online.isNotBlank()) append(" · ").append(card.online)
-                            if (card.heat.isNotBlank()) append(" · 热度 ").append(card.heat)
-                        },
-                        onClick = { onOpenSeries(card) },
-                    )
+                    PosterGridCardV2(card, if (card.publishAt.isNotBlank()) card.publishAt else if (card.episodeCount > 0) "全" + card.episodeCount + "集" else "短剧", onClick = { onOpenSeries(card) })
                 }
                 if (page.hasMore && cursor.isNotBlank()) item {
                     Button(onClick = {
-                        val oldCursor = cursor
-                        loading = true
+                        val old = cursor; loading = true
                         scope.launch {
-                            runCatching { catalog.newReleasePage(date, oldCursor) }
-                                .onSuccess { next ->
-                                    page = CatalogPageV2(
-                                        page.items + next.items.filterNot { row -> page.items.any { it.hardKey == row.hardKey } },
-                                        next.cursor,
-                                        next.hasMore,
-                                        next.dates.ifEmpty { page.dates },
-                                    )
-                                    cursor = next.cursor
-                                }
-                                .onFailure { error = "继续加载失败（" + it.javaClass.simpleName + "）" }
+                            runCatching { catalog.newReleasePage(date, old) }.onSuccess { next ->
+                                page = CatalogPageV2((page.items + next.items).distinctBy { it.hardKey }, next.cursor, next.hasMore, next.dates.ifEmpty { page.dates })
+                                cursor = next.cursor; if (next.dates.isNotEmpty()) dates = next.dates
+                            }.onFailure { error = "继续加载失败：" + it.javaClass.simpleName }
                             loading = false
                         }
                     }) { Text("加载更多") }
@@ -534,12 +475,7 @@ private fun NewReleaseScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2
 }
 
 @Composable
-private fun SearchScreenV2(
-    catalog: CoreCatalogV2,
-    libraryStore: LibraryStoreV2,
-    history: List<String>,
-    onOpenSeries: (WorkCardV2) -> Unit,
-) {
+private fun SearchScreenV2(catalog: CoreCatalogV2, libraryStore: LibraryStoreV2, history: List<String>, onOpenSeries: (WorkCardV2) -> Unit) {
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
@@ -548,90 +484,68 @@ private fun SearchScreenV2(
     var cursor by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-
     LaunchedEffect(Unit) {
         hotTerms = runCatching { parseHotSearchTerms(catalog.hotSearchJson()) }.getOrDefault(emptyList())
         suggestions = runCatching { parseSuggestionTerms(catalog.searchSuggestionsJson("")) }.getOrDefault(emptyList())
     }
     LaunchedEffect(query) {
-        delay(250L)
-        suggestions = if (query.isBlank()) {
-            runCatching { parseSuggestionTerms(catalog.searchSuggestionsJson("")) }.getOrDefault(emptyList())
-        } else {
-            runCatching { parseSuggestionTerms(catalog.searchSuggestionsJson(query)) }.getOrDefault(emptyList())
-        }
+        delay(250L); suggestions = runCatching { parseSuggestionTerms(catalog.searchSuggestionsJson(query)) }.getOrDefault(emptyList())
     }
     fun submitSearch(value: String = query) {
-        val normalized = value.trim()
-        if (normalized.isBlank()) return
-        query = normalized
-        loading = true
-        error = ""
+        val text = value.trim(); if (text.isBlank()) return
+        query = text; loading = true; error = ""
         scope.launch {
-            try {
-                libraryStore.addSearchHistory(normalized)
-                results = catalog.searchPage(normalized)
-                cursor = results.cursor
-            } catch (failure: Exception) {
-                error = "搜索失败（" + failure.javaClass.simpleName + "）"
-            } finally {
-                loading = false
-            }
+            try { libraryStore.addSearchHistory(text); results = catalog.searchPage(text); cursor = results.cursor }
+            catch (e: Exception) { error = "搜索失败（" + e.javaClass.simpleName + "）" }
+            finally { loading = false }
         }
     }
-
-    Column(Modifier.fillMaxSize()) {
-        Text("搜索", modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it.take(128) },
-                modifier = Modifier.weight(1f),
-                singleLine = true,
-                label = { Text("剧名 / 关键词") },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { submitSearch() }),
-            )
-            Spacer(Modifier.width(8.dp))
-            Button(onClick = { submitSearch() }) { Text("搜索") }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        V2PageHeading("搜索", "按剧名或关键词发现短剧")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(value = query, onValueChange = { query = it.take(128) }, modifier = Modifier.weight(1f).clip(RoundedCornerShape(28.dp)),
+                singleLine = true, placeholder = { Text("剧名 / 关键词") }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { submitSearch() }), shape = RoundedCornerShape(28.dp))
+            Spacer(Modifier.width(8.dp)); Button(onClick = { submitSearch() }, shape = RoundedCornerShape(24.dp)) { Text("搜索") }
         }
         if (results.items.isEmpty() && !loading) {
             if (hotTerms.isNotEmpty()) {
-                Text("热搜", color = Color.White, modifier = Modifier.padding(start = 14.dp, top = 12.dp), fontWeight = FontWeight.SemiBold)
-                Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    hotTerms.take(3).forEach { term -> OutlinedButton(onClick = { submitSearch(term) }) { Text(term, fontSize = 11.sp) } }
+                Text("热门搜索", color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(start = 16.dp, top = 12.dp), fontWeight = FontWeight.SemiBold)
+                androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    items(hotTerms.take(10), key = { it }) { term -> FilterPillV2(term, false) { submitSearch(term) } }
                 }
             }
-            if (suggestions.isNotEmpty()) {
-                Text("搜索联想", color = Color.White, modifier = Modifier.padding(start = 14.dp, top = 4.dp), fontWeight = FontWeight.SemiBold)
-                suggestions.take(8).forEach { term ->
-                    TextButton(onClick = { submitSearch(term) }, modifier = Modifier.fillMaxWidth()) {
-                        Text(term, modifier = Modifier.fillMaxWidth(), color = Color.LightGray)
-                    }
+            if (suggestions.isNotEmpty() && query.isNotBlank()) {
+                Text("搜索联想", color = MaterialTheme.colorScheme.onBackground, modifier = Modifier.padding(start = 16.dp, top = 6.dp), fontWeight = FontWeight.SemiBold)
+                androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    items(suggestions.take(10), key = { it }) { term -> FilterPillV2(term, false) { submitSearch(term) } }
                 }
             }
             if (history.isNotEmpty()) {
-                Text("搜索历史", color = Color.White, modifier = Modifier.padding(start = 14.dp, top = 4.dp), fontWeight = FontWeight.SemiBold)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    history.take(3).forEach { term -> OutlinedButton(onClick = { submitSearch(term) }) { Text(term, fontSize = 10.sp) } }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("搜索历史", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f)); TextButton(onClick = { scope.launch { libraryStore.clearSearchHistory() } }) { Text("清空") }
+                }
+                androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    items(history.take(12), key = { it }) { term -> FilterPillV2(term, false) { submitSearch(term) } }
                 }
             }
         }
-        if (loading) CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(16.dp))
-        if (error.isNotBlank()) Text(error, color = Color(0xFFFFB4AB), modifier = Modifier.padding(16.dp))
-        if (results.items.isNotEmpty()) LazyColumn {
-            items(results.items, key = { it.hardKey }) { card -> CatalogRowV2(card, onClick = { onOpenSeries(card) }) }
+        if (loading) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
+        if (results.items.isNotEmpty()) androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 112.dp), modifier = Modifier.fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(results.items, key = { it.hardKey }) { card -> PosterGridCardV2(card, onClick = { onOpenSeries(card) }) }
             if (cursor.isNotBlank()) item {
                 Button(onClick = {
-                    val requested = cursor
-                    loading = true
+                    val old = cursor; loading = true
                     scope.launch {
-                        runCatching { catalog.searchPage(query, requested) }
-                            .onSuccess { next ->
-                                results = CatalogPageV2(results.items + next.items.filterNot { new -> results.items.any { it.hardKey == new.hardKey } }, next.cursor, next.hasMore)
-                                cursor = next.cursor
-                            }
-                            .onFailure { error = "继续搜索失败（" + it.javaClass.simpleName + "）" }
+                        runCatching { catalog.searchPage(query, old) }.onSuccess { next ->
+                            results = CatalogPageV2((results.items + next.items).distinctBy { it.hardKey }, next.cursor, next.hasMore); cursor = next.cursor
+                        }.onFailure { error = "继续搜索失败：" + it.javaClass.simpleName }
                         loading = false
                     }
                 }) { Text("加载更多") }
@@ -639,7 +553,6 @@ private fun SearchScreenV2(
         }
     }
 }
-
 @Composable
 private fun MineScreenV2(
     records: Map<String, LibraryRecord>,
