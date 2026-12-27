@@ -14,6 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
@@ -713,7 +714,14 @@ private fun FullscreenPlayerScreenV2(
     var sleepMinutes by rememberSaveable { mutableIntStateOf(0) }
     var orientationLocked by rememberSaveable { mutableStateOf(false) }
     var temporarilyFast by remember { mutableStateOf(false) }
+    var brightness by remember { mutableStateOf(0.5f) }
+    var gestureLabel by remember { mutableStateOf("") }
     val activity = context as? Activity
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
     LaunchedEffect(session.media.streamId, controlsVisible, playerState.isPlaying) {
         if (controlsVisible && playerState.isPlaying) {
             delay(5_000L)
@@ -749,7 +757,36 @@ private fun FullscreenPlayerScreenV2(
             )
         }
         Box(
-            Modifier.fillMaxSize().pointerInput(session.media.streamId, playbackSettings.speed) {
+            Modifier.fillMaxSize()
+                .pointerInput(session.media.streamId) {
+                    var adjustBrightness = false
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            adjustBrightness = offset.x < size.width / 2f
+                            gestureLabel = if (adjustBrightness) "亮度" else "进度"
+                        },
+                        onDragEnd = { gestureLabel = "" },
+                        onDragCancel = { gestureLabel = "" },
+                    ) { change, dragAmount ->
+                        if (adjustBrightness) {
+                            brightness = (brightness - dragAmount.y / size.height.coerceAtLeast(1f)).coerceIn(0.05f, 1f)
+                            activity?.window?.let { window ->
+                                val attrs = window.attributes
+                                attrs.screenBrightness = brightness
+                                window.attributes = attrs
+                            }
+                            gestureLabel = "亮度 " + (brightness * 100f).toInt() + "%"
+                        } else {
+                            val duration = position.durationMs.takeIf { it > 0L } ?: session.media.durationMs
+                            if (duration > 0L) {
+                                viewModel.seekFullscreenBy((-dragAmount.x / size.width.coerceAtLeast(1f) * duration).toLong())
+                                gestureLabel = "进度 " + formatTimeV2(viewModel.currentPlaybackPositionMs())
+                            }
+                        }
+                        change.consume()
+                    }
+                }
+                .pointerInput(session.media.streamId, playbackSettings.speed) {
                 detectTapGestures(
                     onTap = { controlsVisible = !controlsVisible },
                     onLongPress = {
@@ -767,6 +804,14 @@ private fun FullscreenPlayerScreenV2(
                 )
             }
         )
+        if (gestureLabel.isNotBlank()) {
+            Text(
+                gestureLabel,
+                color = Color.White,
+                fontSize = 18.sp,
+                modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(8.dp)).padding(14.dp),
+            )
+        }
         if (controlsVisible) {
             Column(
                 Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.58f)).padding(12.dp),

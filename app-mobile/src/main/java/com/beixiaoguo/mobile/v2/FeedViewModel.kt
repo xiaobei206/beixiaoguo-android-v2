@@ -332,6 +332,17 @@ class FeedViewModel(
     fun markNotInterested(card: WorkCardV2) {
         viewModelScope.launch {
             awaitLibraryReady()
+            if (libraryStore.records.value[card.hardKey] == null) {
+                libraryStore.upsert(
+                    LibraryRecord(
+                        workId = card.hardKey,
+                        title = card.title,
+                        coverUrl = card.coverUrl,
+                        episodeCount = card.episodeCount,
+                        updatedAtMs = System.currentTimeMillis(),
+                    )
+                )
+            }
             libraryStore.setNotInterested(card.hardKey, true)
             val snapshot = mutableState.value
             val remaining = snapshot.cards.filterNot { it.hardKey == card.hardKey }
