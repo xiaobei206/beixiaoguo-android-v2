@@ -10,7 +10,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -151,14 +150,13 @@ class LanHandoffNetworkV2(
         }
     }
 
-    fun sendPlay(
+    suspend fun sendPlay(
         target: HandoffDeviceV2,
         seriesId: String,
         episode: Int,
         positionMs: Long,
         seriesTitle: String,
-    ): HandoffSendResultV2 = kotlinx.coroutines.runBlocking {
-        withContext(Dispatchers.IO) {
+    ): HandoffSendResultV2 = withContext(Dispatchers.IO) {
             require(seriesId.isNotBlank() && seriesId.length <= 256)
             require(episode in 1..100_000)
             require(positionMs in 0L..HandoffProtocolV2.MAX_POSITION_MS)
@@ -179,7 +177,6 @@ class LanHandoffNetworkV2(
                 state = response.optString("state", "failed").take(40),
                 message = response.optString("message", "接力请求未确认").take(240),
             )
-        }
     }
 
     override fun close() {

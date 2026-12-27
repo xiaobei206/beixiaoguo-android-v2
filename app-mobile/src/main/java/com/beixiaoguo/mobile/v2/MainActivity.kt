@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -23,6 +24,7 @@ import com.beixiaoguo.mobile.v2.update.AppUpdater
 import com.beixiaoguo.mobile.v2.update.UpdateDialog
 import com.beixiaoguo.mobile.v2.update.UpdateInfo
 import com.beixiaoguo.mobile.v2.update.UpdateUiState
+import com.beixiaoguo.player.v2.LanHandoffNetworkV2
 import androidx.compose.material3.MaterialTheme
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -39,6 +41,7 @@ class MainActivity : ComponentActivity() {
     private var updateCheckInProgress = false
     private var updateJob: Job? = null
     private var installReceiverRegistered = false
+    private var handoffNetwork by mutableStateOf<LanHandoffNetworkV2?>(null)
 
     private val installStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -99,6 +102,7 @@ class MainActivity : ComponentActivity() {
                         gateway = app.coreGateway,
                         libraryStore = app.libraryStore,
                         onCheckUpdate = { checkForUpdates(manual = true) },
+                        handoffNetwork = handoffNetwork,
                     )
                     updateUiState?.let { state ->
                         UpdateDialog(
@@ -133,6 +137,7 @@ class MainActivity : ComponentActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         installReceiverRegistered = true
+        startHandoffNetwork()
         reconcileInstallStatus()
     }
 
@@ -151,12 +156,37 @@ class MainActivity : ComponentActivity() {
             runCatching { unregisterReceiver(installStateReceiver) }
             installReceiverRegistered = false
         }
+        stopHandoffNetwork()
         super.onStop()
         playerViewModel?.pauseForBackground()
         val app = application as BeixiaoguoMobileApp
         val feed = feedViewModel
         if (feed != null) feed.flushLibraryForBackground()
         else lifecycleScope.launch(Dispatchers.IO) { runCatching { app.flushLibrary() } }
+    }
+
+    private fun startHandoffNetwork() {
+        if (handoffNetwork != null) return
+        val feed = feedViewModel ?: return
+        val tablet = resources.configuration.smallestScreenWidthDp >= 600
+        val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "unknown"
+        val displayName = (Build.MANUFACTURER + " " + Build.MODEL).trim().take(60)
+        val network = LanHandoffNetworkV2(
+            context = this,
+            advertisedServiceType = LanHandoffNetworkV2.PHONE_SERVICE_TYPE,
+            discoveredServiceTypes = setOf(LanHandoffNetworkV2.TV_SERVICE_TYPE),
+            displayName = displayName,
+            deviceType = if (tablet) "tablet" else "phone",
+            appVersion = version,
+        )
+        handoffNetwork = network
+        network.start { request -> feed.acceptHandoff(request) }
+    }
+
+    private fun stopHandoffNetwork() {
+        val current = handoffNetwork ?: return
+        handoffNetwork = null
+        current.close()
     }
 
     private fun checkForUpdates(manual: Boolean) {

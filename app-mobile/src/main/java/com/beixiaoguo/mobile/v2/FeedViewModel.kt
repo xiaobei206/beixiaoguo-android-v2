@@ -13,6 +13,8 @@ import com.beixiaoguo.domain.v2.LibraryStoreV2
 import com.beixiaoguo.domain.v2.WorkCardV2
 import com.beixiaoguo.domain.v2.WorkDetailV2
 import com.beixiaoguo.ffi.v2.CoreV2Gateway
+import com.beixiaoguo.player.v2.HandoffPlayReplyV2
+import com.beixiaoguo.player.v2.HandoffPlayRequestV2
 import com.beixiaoguo.player.v2.PlayerPoolSnapshot
 import com.beixiaoguo.player.v2.PreparedMediaStream
 import com.beixiaoguo.player.v2.PlaybackStatus
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class FeedUiState(
     val cards: List<WorkCardV2> = emptyList(),
@@ -89,6 +92,7 @@ class FeedViewModel(
     private var loadMoreInProgress = false
     private var fullscreenJob: Job? = null
     private var fullscreenGeneration = 0L
+    private var feedWasPlayingBeforeHidden = false
     private val requestedDanmakuStreams = LinkedHashSet<String>()
     private val mobileQueueLazy = lazy(LazyThreadSafetyMode.NONE) {
         SeamlessEpisodeQueueController(
@@ -478,9 +482,54 @@ class FeedViewModel(
     fun onFeedVisibilityChanged(visible: Boolean) {
         if (mutableFullscreenPlayback.value != null) return
         if (!visible) {
+            feedWasPlayingBeforeHidden = player.uiState.value.isPlaying
             player.pauseForBackground()
-        } else if (player.activeKey().isNotBlank()) {
-            player.resumePlayback()
+        } else {
+            if (feedWasPlayingBeforeHidden && player.activeKey().isNotBlank()) player.resumePlayback()
+            feedWasPlayingBeforeHidden = false
+        }
+    }
+
+    /** Receives protocol-v1 handoff; replies success only after the requested episode is actually playing. */
+    suspend fun acceptHandoff(request: HandoffPlayRequestV2): HandoffPlayReplyV2 {
+        return try {
+            awaitLibraryReady()
+            val record = libraryStore.records.value.values.firstOrNull { it.workId.endsWith(":" + request.seriesId) }
+            val sourceId = record?.workId?.substringBefore(':')?.takeIf { it.isNotBlank() } ?: "beixiaoguo-core"
+            val card = WorkCardV2(
+                id = request.seriesId,
+                title = request.seriesTitle.ifBlank { record?.title.orEmpty() }.ifBlank { "接力短剧" },
+                coverUrl = record?.coverUrl.orEmpty(),
+                episodeCount = record?.episodeCount ?: 0,
+                sourceId = sourceId,
+            )
+            val detail = catalog.getSeriesDetailModel(card)
+            val index = request.episode - 1
+            val episode = detail.episodes.getOrNull(index)
+                ?: return HandoffPlayReplyV2(false, "failed", "目标剧集不存在")
+            if (!episode.playable) return HandoffPlayReplyV2(false, "failed", "目标剧集暂不可播放")
+            withContext(Dispatchers.Main.immediate) {
+                mutableState.value = mutableState.value.copy(playbackError = "")
+                startFullscreenPlayback(card, detail, index, request.positionMs.coerceAtLeast(0L))
+            }
+            repeat(150) {
+                delay(200L)
+                val session = mutableFullscreenPlayback.value
+                if (session?.card?.id == card.id && session.episode.id == episode.id &&
+                    player.isActiveBinding(session.logicalKey, session.media.streamId) &&
+                    player.isActuallyPlaying() &&
+                    (player.snapshot.value.activeFirstFrameRendered || session.media.width <= 0 || session.media.height <= 0)
+                ) return HandoffPlayReplyV2(true, "playing", "已开始播放")
+                val playerError = player.uiState.value.errorMessage
+                if (playerError.isNotBlank() && session?.card?.id == card.id) {
+                    return HandoffPlayReplyV2(false, "failed", playerError.take(200))
+                }
+            }
+            HandoffPlayReplyV2(false, "failed", "手机未能在时限内进入实际播放态")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            HandoffPlayReplyV2(false, "failed", "接力失败：" + error.javaClass.simpleName)
         }
     }
 

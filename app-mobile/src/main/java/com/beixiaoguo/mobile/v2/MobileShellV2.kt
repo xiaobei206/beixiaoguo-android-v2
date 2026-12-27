@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -83,6 +84,8 @@ import com.beixiaoguo.domain.v2.SeriesSeasonV2
 import com.beixiaoguo.domain.v2.WorkCardV2
 import com.beixiaoguo.domain.v2.WorkDetailV2
 import com.beixiaoguo.ffi.v2.CoreV2Gateway
+import com.beixiaoguo.player.v2.HandoffDeviceV2
+import com.beixiaoguo.player.v2.LanHandoffNetworkV2
 import com.beixiaoguo.player.v2.PlaybackPosition
 import com.beixiaoguo.player.v2.SmoothDanmakuLayer
 import kotlinx.coroutines.flow.StateFlow
@@ -180,6 +183,7 @@ fun MobileShellV2(
     gateway: CoreV2Gateway,
     libraryStore: LibraryStoreV2,
     onCheckUpdate: () -> Unit,
+    handoffNetwork: LanHandoffNetworkV2? = null,
 ) {
     val feedState by viewModel.state.collectAsState()
     val records by libraryStore.records.collectAsState()
@@ -247,6 +251,7 @@ fun MobileShellV2(
                 fullscreenSession != null -> FullscreenPlayerScreenV2(
                     session = fullscreenSession!!,
                     viewModel = viewModel,
+                    handoffNetwork = handoffNetwork,
                     playbackSettings = playbackSettings,
                     danmakuEnabled = playbackSettings.danmakuEnabled,
                     danmaku = feedState.danmaku,
@@ -814,6 +819,7 @@ private fun SeriesScreenV2(
 private fun FullscreenPlayerScreenV2(
     session: MobileEpisodeSessionV2,
     viewModel: FeedViewModel,
+    handoffNetwork: LanHandoffNetworkV2?,
     playbackSettings: LibraryPlaybackSettingsV2,
     danmakuEnabled: Boolean,
     danmaku: List<com.beixiaoguo.domain.v2.DanmakuMessageV2>,
@@ -828,6 +834,9 @@ private fun FullscreenPlayerScreenV2(
     val scope = rememberCoroutineScope()
     val playerState by viewModel.playbackUiState.collectAsState()
     val savedSpeed by androidx.compose.runtime.rememberUpdatedState(playbackSettings.speed)
+    val handoffDevices = handoffNetwork?.devices?.collectAsState()?.value.orEmpty().filter { it.deviceType == "tv" }
+    var handoffMessage by remember { mutableStateOf("") }
+    var handoffSending by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var episodesVisible by remember { mutableStateOf(false) }
     var diagnostics by remember { mutableStateOf("") }
@@ -1008,6 +1017,41 @@ private fun FullscreenPlayerScreenV2(
                             diagnosticsVisible = true
                         }
                     }) { Text("Stats") }
+                }
+                if (handoffDevices.isNotEmpty()) {
+                    Text("接力到 TV", color = Color.White, fontSize = 11.sp)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(handoffDevices, key = { it.deviceId }) { target ->
+                            OutlinedButton(
+                                enabled = !handoffSending,
+                                onClick = {
+                                    val network = handoffNetwork ?: return@OutlinedButton
+                                    handoffSending = true
+                                    handoffMessage = "正在接力到 ${target.displayName}…"
+                                    scope.launch {
+                                        val result = runCatching {
+                                            network.sendPlay(
+                                                target = target,
+                                                seriesId = session.card.id,
+                                                episode = session.episodeIndex + 1,
+                                                positionMs = viewModel.currentPlaybackPositionMs(),
+                                                seriesTitle = session.card.title,
+                                            )
+                                        }.getOrNull()
+                                        handoffMessage = if (result?.accepted == true) {
+                                            "已接力到 ${target.displayName}"
+                                        } else {
+                                            "接力失败：${result?.message ?: "网络不可用"}"
+                                        }
+                                        handoffSending = false
+                                    }
+                                },
+                            ) { Text("${target.displayName} · ${target.shortCode}") }
+                        }
+                    }
+                }
+                if (handoffMessage.isNotBlank()) {
+                    Text(handoffMessage, color = if (handoffMessage.startsWith("已接力")) Color(0xFFB8E5C5) else Color.LightGray, fontSize = 10.sp)
                 }
                 if (diagnosticsVisible) {
                     Text(diagnostics, color = Color.LightGray, fontSize = 9.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
