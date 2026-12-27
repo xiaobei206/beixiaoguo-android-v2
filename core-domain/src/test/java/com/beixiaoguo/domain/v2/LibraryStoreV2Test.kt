@@ -2,6 +2,7 @@ package com.beixiaoguo.domain.v2
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -15,7 +16,7 @@ class LibraryStoreV2Test {
     val temporaryFolder = TemporaryFolder()
 
     @Test
-    fun coalescesUpdatesAndRestoresOnlyCatalogMetadata() = runBlocking {
+    fun coalescesUpdatesAndRestoresSchemaV2Metadata() = runBlocking {
         val file = File(temporaryFolder.root, "library-v2.json")
         val store = LibraryStoreV2(file, debounceMs = 60_000L, ioDispatcher = Dispatchers.IO)
         store.upsert(LibraryRecord(workId = "work-1", title = "Old title", positionMs = -10L))
@@ -26,18 +27,23 @@ class LibraryStoreV2Test {
                 lastEpisodeId = "episode-8",
                 positionMs = 42_000L,
                 isFavorite = true,
+                isFollowing = true,
+                watchedEpisodeIndices = setOf(0, 2, 5),
+                episodeCount = 12,
+                coverUrl = "https://covers.example/work.jpg",
             ),
         )
+        store.addSearchHistory("search term")
+        store.setNotInterested("work-2", true)
+        store.updatePlaybackSettings(LibraryPlaybackSettingsV2(speed = 2.5f, autoplay = false, danmakuEnabled = false))
         assertEquals(1, store.records.value.size)
         assertEquals(42_000L, store.records.value.getValue("work-1").positionMs)
-
         store.flushNow()
-        assertTrue(file.isFile)
+
         val serialized = file.readText()
-        assertFalse(serialized.contains("http://"))
+        assertEquals(2, JSONObject(serialized).optInt("schema_version"))
         assertFalse(serialized.contains("path_token"))
         assertFalse(serialized.contains("media_bytes"))
-
         val restored = LibraryStoreV2(file, debounceMs = 60_000L, ioDispatcher = Dispatchers.IO)
         restored.restore()
         val record = restored.records.value.getValue("work-1")
@@ -45,8 +51,40 @@ class LibraryStoreV2Test {
         assertEquals("episode-8", record.lastEpisodeId)
         assertEquals(42_000L, record.positionMs)
         assertTrue(record.isFavorite)
-
+        assertTrue(record.isFollowing)
+        assertEquals(setOf(0, 2, 5), record.watchedEpisodeIndices)
+        assertEquals(12, record.episodeCount)
+        assertEquals(listOf("search term"), restored.searchHistory.value)
+        assertTrue("work-2" in restored.notInterestedWorkIds.value)
+        assertEquals(2.5f, restored.playbackSettings.value.speed)
+        assertFalse(restored.playbackSettings.value.autoplay)
+        assertFalse(restored.playbackSettings.value.danmakuEnabled)
         store.closeAndFlush()
         restored.closeAndFlush()
+    }
+
+    @Test
+    fun readsSchemaOneAndMergesBackupWithoutDeletingLocalRows() = runBlocking {
+        val file = File(temporaryFolder.root, "library-v1.json")
+        file.writeText("""{"schema_version":1,"records":[{"workId":"work-v1","title":"Legacy","positionMs":9000,"isFavorite":true}]}""")
+        val store = LibraryStoreV2(file, debounceMs = 60_000L)
+        store.restore()
+        assertTrue(store.records.value.getValue("work-v1").isFavorite)
+        assertFalse(store.records.value.getValue("work-v1").isFollowing)
+        assertTrue(store.records.value.getValue("work-v1").watchedEpisodeIndices.isEmpty())
+        store.addSearchHistory("local")
+        val backup = store.exportBackupJson()
+        val importedFile = File(temporaryFolder.root, "imported.json")
+        val imported = LibraryStoreV2(importedFile, debounceMs = 60_000L)
+        imported.restore()
+        imported.upsert(LibraryRecord(workId = "local-only", title = "Local"))
+        imported.importBackupJson(backup)
+        assertTrue("work-v1" in imported.records.value)
+        assertTrue("local-only" in imported.records.value)
+        assertEquals(listOf("local"), imported.searchHistory.value)
+        imported.flushNow()
+        assertEquals(2, JSONObject(importedFile.readText()).optInt("schema_version"))
+        store.closeAndFlush()
+        imported.closeAndFlush()
     }
 }

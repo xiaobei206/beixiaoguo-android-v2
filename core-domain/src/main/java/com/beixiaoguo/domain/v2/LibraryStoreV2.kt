@@ -18,10 +18,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/**
- * Asynchronous catalog-only library persistence. Its schema stores stable ids,
- * title/progress/favorite metadata only; never pass URLs, headers, keys or media here.
- */
+/** Catalog metadata only: URLs are artwork-only; playback URLs/headers/keys/media are never stored. */
 data class LibraryRecord(
     val workId: String,
     val title: String,
@@ -29,8 +26,31 @@ data class LibraryRecord(
     val positionMs: Long = 0L,
     val isFavorite: Boolean = false,
     val updatedAtMs: Long = System.currentTimeMillis(),
+    val isFollowing: Boolean = false,
+    val watchedEpisodeIndices: Set<Int> = emptySet(),
+    val episodeCount: Int = 0,
+    val coverUrl: String = "",
 )
 
+data class LibraryPlaybackSettingsV2(
+    val speed: Float = 1.0f,
+    val autoplay: Boolean = true,
+    val danmakuEnabled: Boolean = true,
+)
+
+private data class DecodedLibraryV2(
+    val records: Map<String, LibraryRecord> = emptyMap(),
+    val searchHistory: List<String> = emptyList(),
+    val notInterestedWorkIds: Set<String> = emptySet(),
+    val settings: LibraryPlaybackSettingsV2 = LibraryPlaybackSettingsV2(),
+    val schemaVersion: Int = LibraryStoreV2.CURRENT_SCHEMA_VERSION,
+)
+
+/**
+ * Versioned, debounced single-writer persistence for the anonymous local library.
+ * Schema v2 reads v1 files and adds following/watched/search/ignored/playback preferences.
+ * It never stores stream IDs, playback capability URLs, auth headers, CENC keys or media bytes.
+ */
 class LibraryStoreV2(
     private val file: File,
     private val debounceMs: Long = 3_000L,
@@ -42,33 +62,43 @@ class LibraryStoreV2(
     private val stateMutex = Mutex()
     private val writeMutex = Mutex()
     private val mutableRecords = MutableStateFlow<Map<String, LibraryRecord>>(emptyMap())
+    private val mutableSearchHistory = MutableStateFlow<List<String>>(emptyList())
+    private val mutableNotInterested = MutableStateFlow<Set<String>>(emptySet())
+    private val mutablePlaybackSettings = MutableStateFlow(LibraryPlaybackSettingsV2())
     private var revision = 0L
     private var persistedRevision = 0L
     private var pendingWrite: Job? = null
 
     val records: StateFlow<Map<String, LibraryRecord>> = mutableRecords.asStateFlow()
+    val searchHistory: StateFlow<List<String>> = mutableSearchHistory.asStateFlow()
+    val notInterestedWorkIds: StateFlow<Set<String>> = mutableNotInterested.asStateFlow()
+    val playbackSettings: StateFlow<LibraryPlaybackSettingsV2> = mutablePlaybackSettings.asStateFlow()
 
     init {
         require(debounceMs >= 0L) { "debounceMs must not be negative." }
     }
 
     suspend fun restore() {
-        val loaded = withContext(ioDispatcher) {
-            if (!file.isFile) emptyMap() else decode(file.readText(Charsets.UTF_8))
+        val decoded = withContext(ioDispatcher) {
+            if (!file.isFile) DecodedLibraryV2() else decode(file.readText(Charsets.UTF_8))
         }
         stateMutex.withLock {
-            mutableRecords.value = loaded
-            revision += 1
-            persistedRevision = revision
+            mutableRecords.value = decoded.records
+            mutableSearchHistory.value = decoded.searchHistory
+            mutableNotInterested.value = decoded.notInterestedWorkIds
+            mutablePlaybackSettings.value = decoded.settings
+            revision += 1L
+            persistedRevision = if (decoded.schemaVersion >= CURRENT_SCHEMA_VERSION) revision else revision - 1L
+            if (decoded.schemaVersion < CURRENT_SCHEMA_VERSION) scheduleWriteLocked()
         }
     }
 
     suspend fun upsert(record: LibraryRecord) {
         require(record.workId.isNotBlank()) { "workId must not be blank." }
-        val safeRecord = record.copy(positionMs = record.positionMs.coerceAtLeast(0L))
+        val safeRecord = sanitizeRecord(record)
         stateMutex.withLock {
             mutableRecords.value = mutableRecords.value + (safeRecord.workId to safeRecord)
-            revision += 1
+            revision += 1L
             scheduleWriteLocked()
         }
     }
@@ -77,7 +107,113 @@ class LibraryStoreV2(
         stateMutex.withLock {
             if (workId !in mutableRecords.value) return@withLock
             mutableRecords.value = mutableRecords.value - workId
-            revision += 1
+            revision += 1L
+            scheduleWriteLocked()
+        }
+    }
+
+    suspend fun setFollowing(workId: String, title: String, following: Boolean, coverUrl: String = "", episodeCount: Int = 0) {
+        require(workId.isNotBlank()) { "workId must not be blank." }
+        stateMutex.withLock {
+            val existing = mutableRecords.value[workId]
+            val record = sanitizeRecord(
+                (existing ?: LibraryRecord(workId, title)).copy(
+                    title = title.take(512),
+                    isFollowing = following,
+                    coverUrl = coverUrl.ifBlank { existing?.coverUrl.orEmpty() }.take(2048),
+                    episodeCount = episodeCount.takeIf { it > 0 } ?: (existing?.episodeCount ?: 0),
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+            )
+            mutableRecords.value = mutableRecords.value + (workId to record)
+            revision += 1L
+            scheduleWriteLocked()
+        }
+    }
+
+    suspend fun setEpisodeWatched(workId: String, title: String, episodeIndex: Int, watched: Boolean, coverUrl: String = "", episodeCount: Int = 0) {
+        require(workId.isNotBlank()) { "workId must not be blank." }
+        require(episodeIndex in 0..100_000) { "episodeIndex is out of range." }
+        stateMutex.withLock {
+            val existing = mutableRecords.value[workId]
+            val watchedIndices = (existing?.watchedEpisodeIndices ?: emptySet()).toMutableSet()
+            if (watched) watchedIndices += episodeIndex else watchedIndices -= episodeIndex
+            val record = sanitizeRecord(
+                (existing ?: LibraryRecord(workId, title)).copy(
+                    title = title.take(512),
+                    watchedEpisodeIndices = watchedIndices,
+                    coverUrl = coverUrl.ifBlank { existing?.coverUrl.orEmpty() }.take(2048),
+                    episodeCount = episodeCount.takeIf { it > 0 } ?: (existing?.episodeCount ?: 0),
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+            )
+            mutableRecords.value = mutableRecords.value + (workId to record)
+            revision += 1L
+            scheduleWriteLocked()
+        }
+    }
+
+    suspend fun setNotInterested(workId: String, notInterested: Boolean) {
+        require(workId.isNotBlank()) { "workId must not be blank." }
+        stateMutex.withLock {
+            val next = mutableNotInterested.value.toMutableSet()
+            if (notInterested) next += workId else next -= workId
+            mutableNotInterested.value = next.toSet()
+            revision += 1L
+            scheduleWriteLocked()
+        }
+    }
+
+    suspend fun addSearchHistory(query: String) {
+        val normalized = query.trim().take(128)
+        if (normalized.isBlank()) return
+        stateMutex.withLock {
+            mutableSearchHistory.value = (listOf(normalized) + mutableSearchHistory.value.filterNot { it == normalized })
+                .take(MAX_SEARCH_HISTORY)
+            revision += 1L
+            scheduleWriteLocked()
+        }
+    }
+
+    suspend fun clearSearchHistory() {
+        stateMutex.withLock {
+            if (mutableSearchHistory.value.isEmpty()) return@withLock
+            mutableSearchHistory.value = emptyList()
+            revision += 1L
+            scheduleWriteLocked()
+        }
+    }
+
+    suspend fun updatePlaybackSettings(settings: LibraryPlaybackSettingsV2) {
+        stateMutex.withLock {
+            mutablePlaybackSettings.value = settings.copy(speed = settings.speed.coerceIn(0.5f, 5.0f))
+            revision += 1L
+            scheduleWriteLocked()
+        }
+    }
+
+    suspend fun exportBackupJson(): String = stateMutex.withLock {
+        encode(mutableRecords.value, mutableSearchHistory.value, mutableNotInterested.value, mutablePlaybackSettings.value)
+            .also { require(it.toByteArray(Charsets.UTF_8).size <= MAX_BACKUP_BYTES) { "Library backup exceeds 8 MiB." } }
+    }
+
+    /** Merge a validated backup; importing never clears local-only data. */
+    suspend fun importBackupJson(raw: String) {
+        require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BACKUP_BYTES) { "Library backup exceeds 8 MiB." }
+        val incoming = decode(raw)
+        stateMutex.withLock {
+            val merged = mutableRecords.value.toMutableMap()
+            incoming.records.forEach { (key, record) ->
+                val existing = merged[key]
+                if (existing == null || record.updatedAtMs >= existing.updatedAtMs) merged[key] = record
+            }
+            require(merged.size <= MAX_RECORDS) { "Backup would exceed the local library limit." }
+            mutableRecords.value = merged
+            mutableSearchHistory.value = (incoming.searchHistory + mutableSearchHistory.value).distinct().take(MAX_SEARCH_HISTORY)
+            mutableNotInterested.value = (mutableNotInterested.value + incoming.notInterestedWorkIds)
+                .take(MAX_NOT_INTERESTED).toSet()
+            mutablePlaybackSettings.value = incoming.settings
+            revision += 1L
             scheduleWriteLocked()
         }
     }
@@ -87,18 +223,19 @@ class LibraryStoreV2(
             while (true) {
                 val snapshot = stateMutex.withLock stateLock@{
                     if (persistedRevision >= revision) return@stateLock null
-                    revision to encode(mutableRecords.value)
+                    revision to encode(
+                        mutableRecords.value,
+                        mutableSearchHistory.value,
+                        mutableNotInterested.value,
+                        mutablePlaybackSettings.value,
+                    )
                 } ?: return@writeLock
-
                 withContext(ioDispatcher) { atomicWrite(snapshot.second) }
-
                 val isLatest = stateMutex.withLock {
                     if (revision == snapshot.first) {
                         persistedRevision = snapshot.first
                         true
-                    } else {
-                        false
-                    }
+                    } else false
                 }
                 if (isLatest) return@writeLock
             }
@@ -106,6 +243,7 @@ class LibraryStoreV2(
     }
 
     suspend fun closeAndFlush() {
+        pendingWrite?.cancel()
         flushNow()
         if (ownsScope) scope.cancel()
     }
@@ -120,7 +258,7 @@ class LibraryStoreV2(
 
     private fun atomicWrite(content: String) {
         file.parentFile?.mkdirs()
-        val tmp = File(file.parentFile, "${file.name}.tmp")
+        val tmp = File(file.parentFile, file.name + ".tmp")
         tmp.writeText(content, Charsets.UTF_8)
         if (!tmp.renameTo(file)) {
             tmp.copyTo(file, overwrite = true)
@@ -128,39 +266,111 @@ class LibraryStoreV2(
         }
     }
 
-    private fun encode(records: Map<String, LibraryRecord>): String {
+    private fun sanitizeRecord(record: LibraryRecord): LibraryRecord = record.copy(
+        title = record.title.take(512),
+        lastEpisodeId = record.lastEpisodeId.take(256),
+        positionMs = record.positionMs.coerceAtLeast(0L),
+        updatedAtMs = record.updatedAtMs.coerceAtLeast(0L),
+        watchedEpisodeIndices = record.watchedEpisodeIndices.asSequence().filter { it in 0..100_000 }.take(2000).toSet(),
+        episodeCount = record.episodeCount.coerceIn(0, 100_000),
+        coverUrl = record.coverUrl.take(2048),
+    )
+
+    private fun encode(records: Map<String, LibraryRecord>, history: List<String>, ignored: Set<String>, settings: LibraryPlaybackSettingsV2): String {
         val array = JSONArray()
         records.values.sortedBy { it.workId }.forEach { record ->
             array.put(
                 JSONObject()
-                    .put("workId", record.workId)
-                    .put("title", record.title)
-                    .put("lastEpisodeId", record.lastEpisodeId)
+                    .put("workId", record.workId.take(512))
+                    .put("title", record.title.take(512))
+                    .put("lastEpisodeId", record.lastEpisodeId.take(256))
                     .put("positionMs", record.positionMs.coerceAtLeast(0L))
                     .put("isFavorite", record.isFavorite)
-                    .put("updatedAtMs", record.updatedAtMs),
+                    .put("updatedAtMs", record.updatedAtMs.coerceAtLeast(0L))
+                    .put("isFollowing", record.isFollowing)
+                    .put("watchedEpisodeIndices", JSONArray(record.watchedEpisodeIndices.sorted()))
+                    .put("episodeCount", record.episodeCount.coerceIn(0, 100_000))
+                    .put("coverUrl", record.coverUrl.take(2048)),
             )
         }
-        return JSONObject().put("schema_version", 1).put("records", array).toString()
+        return JSONObject()
+            .put("schema_version", CURRENT_SCHEMA_VERSION)
+            .put("records", array)
+            .put("searchHistory", JSONArray(history.take(MAX_SEARCH_HISTORY)))
+            .put("notInterestedWorkIds", JSONArray(ignored.take(MAX_NOT_INTERESTED)))
+            .put("playbackSettings", JSONObject()
+                .put("speed", settings.speed.coerceIn(0.5f, 5.0f).toDouble())
+                .put("autoplay", settings.autoplay)
+                .put("danmakuEnabled", settings.danmakuEnabled))
+            .toString()
     }
 
-    private fun decode(raw: String): Map<String, LibraryRecord> {
+    private fun decode(raw: String): DecodedLibraryV2 {
+        require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BACKUP_BYTES) { "Library file exceeds 8 MiB." }
         val root = JSONObject(raw)
-        require(root.optInt("schema_version", 0) == 1) { "Unsupported library schema." }
+        val schema = root.optInt("schema_version", 0)
+        require(schema in 1..CURRENT_SCHEMA_VERSION) { "Unsupported library schema." }
         val array = root.optJSONArray("records") ?: JSONArray()
+        require(array.length() <= MAX_RECORDS) { "Library contains too many records." }
         val result = LinkedHashMap<String, LibraryRecord>()
         for (index in 0 until array.length()) {
             val item = array.optJSONObject(index) ?: continue
-            val id = item.optString("workId").takeIf { it.isNotBlank() } ?: continue
-            result[id] = LibraryRecord(
-                workId = id,
-                title = item.optString("title"),
-                lastEpisodeId = item.optString("lastEpisodeId"),
-                positionMs = item.optLong("positionMs", 0L).coerceAtLeast(0L),
-                isFavorite = item.optBoolean("isFavorite", false),
-                updatedAtMs = item.optLong("updatedAtMs", 0L).coerceAtLeast(0L),
+            val id = item.optString("workId").trim().takeIf { it.isNotBlank() } ?: continue
+            if (id.length > 512) continue
+            val watched = linkedSetOf<Int>()
+            val watchedArray = item.optJSONArray("watchedEpisodeIndices") ?: JSONArray()
+            for (at in 0 until minOf(watchedArray.length(), 2000)) {
+                val value = watchedArray.optInt(at, -1)
+                if (value in 0..100_000) watched += value
+            }
+            result[id] = sanitizeRecord(
+                LibraryRecord(
+                    workId = id,
+                    title = item.optString("title").take(512),
+                    lastEpisodeId = item.optString("lastEpisodeId").take(256),
+                    positionMs = item.optLong("positionMs", 0L).coerceAtLeast(0L),
+                    isFavorite = item.optBoolean("isFavorite", false),
+                    updatedAtMs = item.optLong("updatedAtMs", 0L).coerceAtLeast(0L),
+                    isFollowing = item.optBoolean("isFollowing", false),
+                    watchedEpisodeIndices = watched,
+                    episodeCount = item.optInt("episodeCount", 0).coerceIn(0, 100_000),
+                    coverUrl = item.optString("coverUrl").take(2048),
+                )
             )
         }
-        return result
+        val history = readStringList(root.optJSONArray("searchHistory"), MAX_SEARCH_HISTORY, 128)
+        val ignored = readStringList(root.optJSONArray("notInterestedWorkIds"), MAX_NOT_INTERESTED, 512).toSet()
+        val settingsJson = root.optJSONObject("playbackSettings")
+        val speed = settingsJson?.optDouble("speed", 1.0)?.toFloat()?.takeIf { it.isFinite() } ?: 1f
+        return DecodedLibraryV2(
+            records = result,
+            searchHistory = history,
+            notInterestedWorkIds = ignored,
+            settings = LibraryPlaybackSettingsV2(
+                speed = speed.coerceIn(0.5f, 5.0f),
+                autoplay = settingsJson?.optBoolean("autoplay", true) ?: true,
+                danmakuEnabled = settingsJson?.optBoolean("danmakuEnabled", true) ?: true,
+            ),
+            schemaVersion = schema,
+        )
+    }
+
+    private fun readStringList(array: JSONArray?, limit: Int, maxLength: Int): List<String> {
+        if (array == null) return emptyList()
+        val output = LinkedHashSet<String>()
+        for (index in 0 until minOf(array.length(), limit * 2)) {
+            val value = array.optString(index).trim()
+            if (value.isNotBlank() && value.length <= maxLength && value.none { Character.isISOControl(it) }) output += value
+            if (output.size >= limit) break
+        }
+        return output.toList()
+    }
+
+    companion object {
+        const val CURRENT_SCHEMA_VERSION = 2
+        const val MAX_RECORDS = 5_000
+        const val MAX_SEARCH_HISTORY = 30
+        const val MAX_NOT_INTERESTED = 2_000
+        const val MAX_BACKUP_BYTES = 8 * 1024 * 1024
     }
 }

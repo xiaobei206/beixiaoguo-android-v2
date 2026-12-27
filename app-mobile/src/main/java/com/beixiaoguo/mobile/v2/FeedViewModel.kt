@@ -115,7 +115,7 @@ class FeedViewModel(
                 val currentKey = mutableState.value.cards.getOrNull(mutableState.value.currentIndex)?.hardKey
                 val recovered = playbackState.errorMessage.isBlank() &&
                     playbackState.status == PlaybackStatus.PLAYING &&
-                    currentKey.isNotBlank() && currentKey == player.activeKey()
+                    !currentKey.isNullOrBlank() && currentKey == player.activeKey()
                 mutableState.value = mutableState.value.copy(
                     availableVariants = playbackState.availableVariants,
                     selectedVariantLabel = playbackState.variantTitle,
