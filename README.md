@@ -15,7 +15,7 @@
 
 Core V2 当前绑定的 ABI 是 `BeixiaoguoClient.ABI_VERSION = 2L`。Android 调用使用 `newClient`、`resolvePlayback`、`registerMediaProxyStream`、`unregisterMediaProxyStream`、`mediaProxyStatus`、`cancelPlayback` 和 `resetNetworkPool` 等已存在方法；不猜测或伪造 JNI 方法名。Rust 原生 HTTP 默认负责 API 与媒体网络访问，无需 V1 的 JVM HTTP 回调。
 
-Core AAR 不提交到 Git。运行 `bash scripts/fetch-core-v2-aar.sh` 会从固定 Core V2 commit 构建 AAR、校验打包 ABI 与 SHA-256，并生成构建 provenance。需要 JDK 17、Rust 1.88+、Android SDK API 35、NDK 27.2.12479018、CMake 3.22.1 和 Gradle 8.9。
+Core AAR 不提交到 Git。运行 `bash scripts/fetch-core-v2-aar.sh` 会下载 Core V2 `v1.0.0` 的不可变 Release AAR，校验 Release sums 清单和 SHA-256，并生成构建 provenance；不从浮动分支或未经核验的产物取依赖。需要 JDK 17、Android SDK API 35、NDK 27.2.12479018、CMake 3.22.1 和 Gradle 8.9。
 
 ## 架构红线
 
@@ -34,7 +34,7 @@ bash scripts/fetch-core-v2-aar.sh
 ./gradlew --no-daemon testDebugUnitTest :app-mobile:assembleDebug :app-mobile:assembleRelease :app-tv:assembleDebug
 ```
 
-CI 会从固定 Core V2 commit 重新构建 AAR，而不是下载一个不存在或未核验的 Release 资产。
+CI 会下载并核验 Core V2 `v1.0.0` Release AAR 与 sums 清单，再打入 Android APK。
 
 ## 许可证说明
 
