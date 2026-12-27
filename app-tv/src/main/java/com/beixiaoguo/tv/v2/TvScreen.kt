@@ -3,6 +3,7 @@ package com.beixiaoguo.tv.v2
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.app.Activity
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.TextureView
@@ -89,57 +90,61 @@ fun TvScreen(viewModel: TvViewModel, handoffNetwork: LanHandoffNetworkV2? = null
     }
 
     MaterialTheme {
-        if (immersive) {
-            TvImmersivePlayerOverlay(
-                viewModel = viewModel,
-                handoffNetwork = handoffNetwork,
-                onExitFullscreen = {
-                    viewModel.pauseForBackground()
-                    immersive = false
-                },
-                onBuildDiagnostics = {
-                    diagnostics = viewModel.buildDiagnosticsReport()
-                    diagnosticsVisible = true
-                },
-                onHandoffMessage = { handoffMessage = it },
-            )
-        } else {
-            TvHomeScreen(
-                viewModel = viewModel,
-                onShowDiagnostics = {
-                    scope.launch {
-                        diagnostics = runCatching { viewModel.buildDiagnosticsReport() }
-                            .getOrElse { "{\"error\":\"" + it.javaClass.simpleName + "\"}" }
-                        diagnosticsVisible = true
-                    }
-                },
-                onOpenFullscreen = { card ->
-                    viewModel.selectWork(card, autoplay = true)
-                    immersive = true
-                },
-            )
-        }
-        if (handoffMessage.isNotBlank() && !immersive) {
-            Text(
-                handoffMessage,
-                color = Color.White,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(20.dp)
-                    .background(Color(0xEE20242B), RoundedCornerShape(8.dp)).padding(12.dp),
-            )
-        }
-        if (diagnosticsVisible) {
-            TvDiagnosticsOverlay(
-                text = diagnostics,
-                onDismiss = { diagnosticsVisible = false },
-                onCopy = {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Beixiaoguo TV diagnostics", diagnostics))
-                },
-            )
+        Box(Modifier.fillMaxSize()) {
+            if (immersive) {
+                TvImmersivePlayerOverlay(
+                    viewModel = viewModel,
+                    handoffNetwork = handoffNetwork,
+                    onExitFullscreen = {
+                        viewModel.pauseForBackground()
+                        immersive = false
+                    },
+                    onBuildDiagnostics = {
+                        scope.launch {
+                            diagnostics = runCatching { viewModel.buildDiagnosticsReport() }
+                                .getOrElse { "{\"error\":\"" + it.javaClass.simpleName + "\"}" }
+                            diagnosticsVisible = true
+                        }
+                    },
+                    onHandoffMessage = { handoffMessage = it },
+                )
+            } else {
+                TvHomeScreen(
+                    viewModel = viewModel,
+                    onShowDiagnostics = {
+                        scope.launch {
+                            diagnostics = runCatching { viewModel.buildDiagnosticsReport() }
+                                .getOrElse { "{\"error\":\"" + it.javaClass.simpleName + "\"}" }
+                            diagnosticsVisible = true
+                        }
+                    },
+                    onOpenFullscreen = { card ->
+                        viewModel.selectWork(card, autoplay = true)
+                        immersive = true
+                    },
+                )
+            }
+            if (handoffMessage.isNotBlank() && !immersive) {
+                Text(
+                    handoffMessage,
+                    color = Color.White,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(20.dp)
+                        .background(Color(0xEE20242B), RoundedCornerShape(8.dp)).padding(12.dp),
+                )
+            }
+            if (diagnosticsVisible) {
+                TvDiagnosticsOverlay(
+                    text = diagnostics,
+                    onDismiss = { diagnosticsVisible = false },
+                    onCopy = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Beixiaoguo TV diagnostics", diagnostics))
+                    },
+                )
+            }
         }
     }
 }
-
 @Composable
 private fun TvHomeScreen(
     viewModel: TvViewModel,
@@ -270,6 +275,7 @@ private fun TvShelfV2(
     onOpen: (WorkCardV2) -> Unit,
     onPlay: (WorkCardV2) -> Unit,
 ) {
+    val state by viewModel.state.collectAsState()
     if (cards.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
@@ -277,8 +283,8 @@ private fun TvShelfV2(
             items(cards.take(24), key = { it.hardKey }) { card ->
                 TvShelfCardV2(
                     card = card,
-                    favorite = card.hardKey in viewModel.state.collectAsState().value.favoriteKeys,
-                    following = card.hardKey in viewModel.state.collectAsState().value.followingKeys,
+                    favorite = card.hardKey in state.favoriteKeys,
+                    following = card.hardKey in state.followingKeys,
                     onOpen = { onOpen(card) },
                     onPlay = { onPlay(card) },
                     onToggleFavorite = { viewModel.toggleFavorite(card) },
@@ -302,7 +308,7 @@ private fun TvShelfCardV2(
     var focused by remember(card.hardKey) { mutableStateOf(false) }
     Column(
         Modifier.width(210.dp)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .border(
                 width = if (focused) 3.dp else 1.dp,
                 color = if (focused) Color(0xFF8DD7FF) else Color(0xFF393D46),
@@ -341,7 +347,9 @@ private fun TvImmersivePlayerOverlay(
     val state by viewModel.state.collectAsState()
     val snapshot by viewModel.playerSnapshot.collectAsState()
     val devices = handoffNetwork?.devices?.collectAsState()?.value.orEmpty()
+    val activity = LocalContext.current as? Activity
     val scope = rememberCoroutineScope()
+    var handoffStatus by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
     var controlsVisible by remember { mutableStateOf(true) }
     var episodesVisible by remember { mutableStateOf(false) }
@@ -361,8 +369,8 @@ private fun TvImmersivePlayerOverlay(
             episodesVisible = false
         }
     }
-    DisposableEffect(Unit) {
-        val decor = (LocalContext.current as? android.app.Activity)?.window?.decorView
+    DisposableEffect(activity) {
+        val decor = activity?.window?.decorView
         val old = decor?.systemUiVisibility ?: 0
         decor?.systemUiVisibility = old or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
             View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
@@ -471,6 +479,9 @@ private fun TvImmersivePlayerOverlay(
                     }
                 }
                 val phoneTargets = devices.filter { it.deviceType == "phone" || it.deviceType == "tablet" }
+                if (handoffStatus.isNotBlank()) {
+                    Text(handoffStatus, color = if (handoffStatus.startsWith("已接力")) Color(0xFFB8E5C5) else Color.LightGray, fontSize = 11.sp)
+                }
                 if (phoneTargets.isNotEmpty()) {
                     Text("接力到手机", color = Color.White, fontSize = 12.sp)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -490,10 +501,12 @@ private fun TvImmersivePlayerOverlay(
                                                 )
                                             }
                                         }.getOrNull()
-                                        onHandoffMessage(
-                                            if (result?.accepted == true) "已接力到 ${target.displayName}"
-                                            else "接力失败：${result?.message ?: "网络不可用"}",
-                                        )
+                                        handoffStatus = if (result?.accepted == true) {
+                                            "已接力到 ${target.displayName}"
+                                        } else {
+                                            "接力失败：${result?.message ?: "网络不可用"}"
+                                        }
+                                        onHandoffMessage(handoffStatus)
                                         sendBusy = false
                                         touch()
                                     }

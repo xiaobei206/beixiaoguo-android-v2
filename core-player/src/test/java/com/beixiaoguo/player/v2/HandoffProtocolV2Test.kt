@@ -10,7 +10,7 @@ import java.io.ByteArrayInputStream
 class HandoffProtocolV2Test {
     @Test
     fun readsNewlineTerminatedRequestsWithinEightKiB() {
-        assertEquals("""{"type":"play"}""", HandoffProtocolV2.readLineBounded(ByteArrayInputStream("""{"type":"play"}\nnext""".toByteArray())))
+        assertEquals("""{"type":"play"}""", HandoffProtocolV2.readLineBounded(ByteArrayInputStream("{\"type\":\"play\"}\nnext".toByteArray())))
     }
 
     @Test(expected = IllegalArgumentException::class)

@@ -634,7 +634,7 @@ class TvViewModel(
     suspend fun buildDiagnosticsReport(): String {
         val proxy = runCatching { gateway.mediaProxyStatusJson() }
             .getOrElse { "{\"unavailable\":\"" + it.javaClass.simpleName + "\"}" }
-        JSONObject()
+        return JSONObject()
             .put("app", "beixiaoguo-android-tv-v2")
             .put("createdAtMs", System.currentTimeMillis())
             .put("deviceModel", Build.MODEL.take(100))
@@ -644,7 +644,6 @@ class TvViewModel(
             .put("positionMs", currentPlaybackPositionMs())
             .put("speed", mutableState.value.speed.toDouble())
             .put("mediaProxyStatus", runCatching { JSONObject(proxy) }.getOrElse { JSONObject().put("status", "unparsed") })
-            .toString()
             .toString()
             .take(48 * 1024)
     }
