@@ -57,12 +57,15 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Leaderboard
@@ -89,10 +92,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
@@ -224,6 +229,7 @@ fun MobileShellV2(
     val playbackSettings by libraryStore.playbackSettings.collectAsState()
     val fullscreenSession by viewModel.fullscreenPlayback.collectAsState()
     var tab by rememberSaveable { mutableStateOf(MobileTabV2.FEED) }
+    val tabStateHolder = rememberSaveableStateHolder()
     var selectedCard by remember { mutableStateOf<WorkCardV2?>(null) }
     var detail by remember { mutableStateOf<WorkDetailV2?>(null) }
     var seasons by remember { mutableStateOf<List<SeriesSeasonV2>>(emptyList()) }
@@ -267,7 +273,7 @@ fun MobileShellV2(
         containerColor = Color.Black,
         bottomBar = {
             if (fullscreenSession == null && selectedCard == null) {
-                NavigationBar(containerColor = Color(0xFF101014)) {
+                NavigationBar(containerColor = if (tab == MobileTabV2.FEED) Color(0xFF0B0B0D) else MaterialTheme.colorScheme.surface) {
                     MobileTabV2.values().forEach { item ->
                         NavigationBarItem(
                             selected = tab == item,
@@ -354,7 +360,8 @@ fun MobileShellV2(
                         )
                     }
                 }
-                else -> when (tab) {
+                else -> tabStateHolder.SaveableStateProvider(tab.name) {
+                    when (tab) {
                     MobileTabV2.FEED -> FeedScreen(
                         viewModel = viewModel,
                         onCheckUpdate = onCheckUpdate,
@@ -382,6 +389,7 @@ fun MobileShellV2(
                         handoffEnabled = handoffEnabled,
                         onHandoffEnabledChange = onHandoffEnabledChange,
                     )
+                    }
                 }
             }
     
@@ -440,7 +448,7 @@ private fun RankingScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2) -
             error.isNotBlank() && page.items.isEmpty() -> Text(error, modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
             page.items.isEmpty() -> V2EmptyState("这个榜单暂时没有内容")
             else -> androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 112.dp), state = gridState, modifier = Modifier.fillMaxSize(),
+                columns = GridCells.Adaptive(minSize = 100.dp), state = gridState, modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -506,7 +514,7 @@ private fun NewReleaseScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2
             error.isNotBlank() && page.items.isEmpty() -> Text(error, modifier = Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
             page.items.isEmpty() -> V2EmptyState("这一天暂时没有新剧")
             else -> androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 112.dp), state = gridState, modifier = Modifier.fillMaxSize(),
+                columns = GridCells.Adaptive(minSize = 100.dp), state = gridState, modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -605,7 +613,7 @@ private fun SearchScreenV2(catalog: CoreCatalogV2, libraryStore: LibraryStoreV2,
         if (loading) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
         if (results.items.isNotEmpty()) androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 112.dp), state = gridState, modifier = Modifier.fillMaxSize(),
+            columns = GridCells.Adaptive(minSize = 100.dp), state = gridState, modifier = Modifier.fillMaxSize(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -686,7 +694,8 @@ private fun MineScreenV2(
             message = runCatching { libraryStore.importBackupJson(raw); "备份已合并导入" }.getOrElse { "导入失败：" + it.javaClass.simpleName }
         }
     }
-    val recent = records.values.filter { it.lastEpisodeId.isNotBlank() }.sortedByDescending { it.updatedAtMs }.take(12)
+    val recent = records.values.filter { it.lastEpisodeId.isNotBlank() }.sortedByDescending { it.updatedAtMs }.take(50)
+    val recentPreview = recent.take(12)
     val filtered = when (section) {
         "收藏" -> records.values.filter { it.isFavorite }
         "追更" -> records.values.filter { it.isFollowing }
@@ -695,7 +704,7 @@ private fun MineScreenV2(
         else -> emptyList()
     }.distinctBy { it.workId }.sortedByDescending { it.updatedAtMs }.take(50)
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("我的", color = MaterialTheme.colorScheme.onBackground, fontSize = 25.sp, fontWeight = FontWeight.Bold)
@@ -723,7 +732,7 @@ private fun MineScreenV2(
                 }
             }
         }
-        if (recent.isNotEmpty()) {
+        if (recentPreview.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("最近观看", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                 Spacer(Modifier.weight(1f))
@@ -733,7 +742,7 @@ private fun MineScreenV2(
                 Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 14.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                items(recent, key = { it.workId }) { record ->
+                items(recentPreview, key = { it.workId }) { record ->
                     val card = cardFromRecord(record)
                     Box(Modifier.width(124.dp)) {
                         PosterGridCardV2(
@@ -756,25 +765,34 @@ private fun MineScreenV2(
                 FilterPillV2(value, section == value) { section = value }
             }
         }
-        if (filtered.isEmpty()) V2EmptyState("这里还没有内容")
-        else androidx.compose.foundation.lazy.LazyRow(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+        if (filtered.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                V2EmptyState("这里还没有内容")
+            }
+        } else androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 100.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(filtered, key = { it.workId }) { record ->
+            gridItems(filtered, key = { it.workId }) { record ->
                 val card = cardFromRecord(record)
-                Box(Modifier.width(124.dp)) {
-                    PosterGridCardV2(
-                        card = card,
-                        subtitle = when {
-                            record.lastEpisodeId.isNotBlank() && record.lastEpisodeNumber > 0 -> "看到第 ${record.lastEpisodeNumber} 集"
-                            record.isFollowing -> "追更中"
-                            else -> if (record.episodeCount > 0) "全${record.episodeCount}集" else "已收藏"
-                        },
-                        onClick = { onOpenSeries(card) },
-                        onLongClick = { scope.launch { libraryStore.clearHistoryEntry(record.workId); message = "已清除续播进度" } },
-                    )
-                }
+                PosterGridCardV2(
+                    card = card,
+                    subtitle = when {
+                        record.lastEpisodeId.isNotBlank() && record.lastEpisodeNumber > 0 -> "看到第 ${record.lastEpisodeNumber} 集"
+                        record.isFollowing -> "追更中"
+                        else -> if (record.episodeCount > 0) "全${record.episodeCount}集" else "已收藏"
+                    },
+                    onClick = { onOpenSeries(card) },
+                    onLongClick = {
+                        scope.launch {
+                            libraryStore.clearHistoryEntry(record.workId)
+                            message = "已清除续播进度"
+                        }
+                    },
+                )
             }
         }
         if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(16.dp))
@@ -1016,16 +1034,24 @@ private fun FullscreenPlayerScreenV2(
     var searchLoading by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf("") }
     var currentClock by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.ROOT).format(Date())) }
-    val batteryPercent = remember(context) {
+    fun readBatteryStatus(): Pair<Int, Boolean> {
         val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
-        if (level >= 0 && scale > 0) (level * 100 / scale).coerceIn(0, 100) else -1
+        val percentage = if (level >= 0 && scale > 0) (level * 100 / scale).coerceIn(0, 100) else -1
+        val status = battery?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+        return percentage to charging
     }
+    var batteryPercent by remember(context) { mutableStateOf(readBatteryStatus().first) }
+    var batteryCharging by remember(context) { mutableStateOf(readBatteryStatus().second) }
     val localView = LocalView.current
     LaunchedEffect(Unit) {
         while (true) {
             currentClock = SimpleDateFormat("HH:mm", Locale.ROOT).format(Date())
+            val battery = readBatteryStatus()
+            batteryPercent = battery.first
+            batteryCharging = battery.second
             delay(30_000L)
         }
     }
@@ -1231,8 +1257,22 @@ private fun FullscreenPlayerScreenV2(
                         Text(session.episode.title, color = Color.LightGray, fontSize = 12.sp)
                     }
                     Surface(shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = 0.12f), contentColor = Color.White) {
-                        Text(if (batteryPercent >= 0) "$currentClock · ▰ $batteryPercent%" else currentClock,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp), fontSize = 11.sp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Text(currentClock, fontSize = 11.sp)
+                            if (batteryPercent >= 0) {
+                                Icon(
+                                    imageVector = if (batteryCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryFull,
+                                    contentDescription = if (batteryCharging) "正在充电" else "电量",
+                                    modifier = Modifier.size(19.dp).rotate(90f),
+                                    tint = when { batteryCharging -> Color(0xFFFFD54F); batteryPercent <= 20 -> Color(0xFFE57373); else -> Color(0xFF9BD66E) },
+                                )
+                                Text("$batteryPercent%", fontSize = 10.sp)
+                            }
+                        }
                     }
                     TextButton(onClick = {
                         orientationLocked = !orientationLocked
@@ -1416,20 +1456,49 @@ private fun FullscreenPlayerScreenV2(
             confirmButton = { TextButton(onClick = { searchDialogVisible = false }) { Text("关闭") } },
         )
         if (episodesVisible) {
-            Column(Modifier.align(Alignment.Center).fillMaxWidth(0.9f).fillMaxSize(0.78f).background(Color(0xFF17171D), RoundedCornerShape(12.dp)).padding(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("选集", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { episodesVisible = false }) { Text("关闭") }
-                }
-                LazyColumn {
-                    itemsIndexed(session.detail.episodes) { index, episode ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable(enabled = episode.playable) { episodesVisible = false; onPlayEpisode(index) }.padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("${index + 1}. " + episode.title, modifier = Modifier.weight(1f), color = if (index == session.episodeIndex) Color(0xFFB8E5C5) else Color.White)
-                            if (index == session.episodeIndex) Text("播放中", color = Color(0xFFB8E5C5), fontSize = 11.sp)
+            ModalBottomSheet(
+                onDismissRequest = { episodesVisible = false },
+                containerColor = Color(0xFF17171D),
+                contentColor = Color.White,
+                dragHandle = {
+                    androidx.compose.material3.BottomSheetDefaults.DragHandle(color = Color(0xFF777983))
+                },
+            ) {
+                Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(horizontal = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column {
+                            Text("选集", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text("共 ${session.detail.episodes.size} 集", color = Color.LightGray, fontSize = 11.sp)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { episodesVisible = false }) { Text("关闭") }
+                    }
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 470.dp).padding(bottom = 20.dp)) {
+                        itemsIndexed(session.detail.episodes) { index, episode ->
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (index == session.episodeIndex) Color(0xFF30452C) else Color.Transparent)
+                                    .clickable(enabled = episode.playable) { episodesVisible = false; onPlayEpisode(index) }
+                                    .padding(horizontal = 10.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    (index + 1).toString().padStart(2, '0'),
+                                    modifier = Modifier.padding(end = 12.dp),
+                                    color = if (index == session.episodeIndex) Color(0xFFB8E5C5) else Color(0xFFB5B7BF),
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    episode.title,
+                                    modifier = Modifier.weight(1f),
+                                    color = if (index == session.episodeIndex) Color(0xFFB8E5C5) else Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (index == session.episodeIndex) Text("播放中", color = Color(0xFFB8E5C5), fontSize = 11.sp)
+                                else if (!episode.playable) Text("不可播", color = Color(0xFFECA6A6), fontSize = 11.sp)
+                            }
                         }
                     }
                 }
