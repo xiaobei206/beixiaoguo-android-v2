@@ -80,7 +80,6 @@ import com.beixiaoguo.domain.v2.CoreCatalogV2
 import com.beixiaoguo.domain.v2.LibraryPlaybackSettingsV2
 import com.beixiaoguo.domain.v2.LibraryRecord
 import com.beixiaoguo.domain.v2.LibraryStoreV2
-import com.beixiaoguo.domain.v2.withPlaybackProgress
 import com.beixiaoguo.domain.v2.SeriesSeasonV2
 import com.beixiaoguo.domain.v2.WorkCardV2
 import com.beixiaoguo.domain.v2.WorkDetailV2
