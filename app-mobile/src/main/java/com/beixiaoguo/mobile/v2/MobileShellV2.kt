@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.widget.Toast
 import android.view.TextureView
+import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,6 +44,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -80,7 +82,9 @@ import com.beixiaoguo.domain.v2.SeriesSeasonV2
 import com.beixiaoguo.domain.v2.WorkCardV2
 import com.beixiaoguo.domain.v2.WorkDetailV2
 import com.beixiaoguo.ffi.v2.CoreV2Gateway
+import com.beixiaoguo.player.v2.PlaybackPosition
 import com.beixiaoguo.player.v2.SmoothDanmakuLayer
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -150,107 +154,115 @@ fun MobileShellV2(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        when {
-            fullscreenSession != null -> FullscreenPlayerScreenV2(
-                session = fullscreenSession!!,
-                viewModel = viewModel,
-                playbackSettings = playbackSettings,
-                danmakuEnabled = playbackSettings.danmakuEnabled,
-                danmaku = feedState.danmaku,
-                onClose = viewModel::closeFullscreenPlayback,
-                onToggleDanmaku = viewModel::toggleDanmaku,
-                onToggleAutoplay = viewModel::toggleFullscreenAutoplay,
-                onCycleQuality = viewModel::cycleFullscreenQuality,
-                onPlayEpisode = viewModel::playEpisodeFromFullscreen,
-                onBuildDiagnostics = viewModel::buildDiagnosticsReport,
-            )
-            selectedCard != null -> {
-                val card = selectedCard!!
-                when {
-                    detailLoading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                    detail == null -> Column(
-                        Modifier.align(Alignment.Center).padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(detailError.ifBlank { "详情暂不可用" }, color = Color.White)
-                        Button(onClick = { selectedCard = null }) { Text("返回") }
-                    }
-                    else -> SeriesScreenV2(
-                        card = card,
-                        detail = detail!!,
-                        seasons = seasons,
-                        record = records[card.hardKey],
-                        onBack = { selectedCard = null },
-                        onSelectSeason = { season ->
-                            selectedCard = WorkCardV2(
-                                id = season.seriesId,
-                                title = season.title,
-                                coverUrl = season.coverUrl,
-                                episodeCount = season.episodeCount,
-                                sourceId = card.sourceId,
-                            )
-                        },
-                        onPlayEpisode = { index ->
-                            val currentDetail = detail
-                            val episode = currentDetail?.episodes?.getOrNull(index)
-                            if (currentDetail != null && episode != null) {
-                                val saved = records[card.hardKey]
-                                val savedPosition = if (saved?.lastEpisodeId == episode.id) saved.positionMs else 0L
-                                val resume = safeResumePosition(savedPosition, episode.durationMs)
-                                viewModel.startFullscreenPlayback(card, currentDetail, index, resume)
-                            }
-                        },
-                        onToggleFavorite = { viewModel.toggleFavorite(card) },
-                        onToggleFollowing = { viewModel.toggleFollowing(card) },
-                        onMarkWatched = { index, watched -> viewModel.toggleEpisodeWatched(card, index, watched) },
-                    )
-                }
-            }
-            else -> when (tab) {
-                MobileTabV2.FEED -> FeedScreen(
-                    viewModel = viewModel,
-                    onCheckUpdate = onCheckUpdate,
-                    onOpenSeries = { selectedCard = it },
-                    onOpenFullscreen = viewModel::loadDetailAndStartFullscreen,
-                )
-                MobileTabV2.RANK -> RankingScreenV2(catalog, onOpenSeries = { selectedCard = it })
-                MobileTabV2.NEW -> NewReleaseScreenV2(catalog, onOpenSeries = { selectedCard = it })
-                MobileTabV2.SEARCH -> SearchScreenV2(
-                    catalog = catalog,
-                    libraryStore = libraryStore,
-                    history = libraryStore.searchHistory.collectAsState().value,
-                    onOpenSeries = { selectedCard = it },
-                )
-                MobileTabV2.MINE -> MineScreenV2(
-                    records = records,
-                    history = libraryStore.searchHistory.collectAsState().value,
-                    settings = playbackSettings,
-                    ignoredKeys = libraryStore.notInterestedWorkIds.collectAsState().value,
-                    libraryStore = libraryStore,
-                    catalog = catalog,
-                    viewModel = viewModel,
-                    onOpenSeries = { selectedCard = it },
-                    onCheckUpdate = onCheckUpdate,
-                )
-            }
-        }
+    val feedVisible = fullscreenSession == null && selectedCard == null && tab == MobileTabV2.FEED
+    LaunchedEffect(feedVisible) { viewModel.onFeedVisibilityChanged(feedVisible) }
 
-        if (fullscreenSession == null && selectedCard == null) {
-            NavigationBar(
-                modifier = Modifier.align(Alignment.BottomCenter),
-                containerColor = Color(0xFF101014),
-            ) {
-                MobileTabV2.values().forEach { item ->
-                    NavigationBarItem(
-                        selected = tab == item,
-                        onClick = { tab = item },
-                        icon = { Text(item.glyph, fontWeight = FontWeight.Bold) },
-                        label = { Text(item.label, fontSize = 10.sp) },
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = Color.Black,
+        bottomBar = {
+            if (fullscreenSession == null && selectedCard == null) {
+                NavigationBar(containerColor = Color(0xFF101014)) {
+                    MobileTabV2.values().forEach { item ->
+                        NavigationBarItem(
+                            selected = tab == item,
+                            onClick = { tab = item },
+                            icon = { Text(item.glyph, fontWeight = FontWeight.Bold) },
+                            label = { Text(item.label, fontSize = 10.sp) },
+                        )
+                    }
+                }
+            }
+        },
+    ) { innerPadding ->
+        Box(Modifier.fillMaxSize().padding(innerPadding).background(Color.Black)) {
+            when {
+                fullscreenSession != null -> FullscreenPlayerScreenV2(
+                    session = fullscreenSession!!,
+                    viewModel = viewModel,
+                    playbackSettings = playbackSettings,
+                    danmakuEnabled = playbackSettings.danmakuEnabled,
+                    danmaku = feedState.danmaku,
+                    onClose = viewModel::closeFullscreenPlayback,
+                    onToggleDanmaku = viewModel::toggleDanmaku,
+                    onToggleAutoplay = viewModel::toggleFullscreenAutoplay,
+                    onCycleQuality = viewModel::cycleFullscreenQuality,
+                    onPlayEpisode = viewModel::playEpisodeFromFullscreen,
+                    onBuildDiagnostics = viewModel::buildDiagnosticsReport,
+                )
+                selectedCard != null -> {
+                    val card = selectedCard!!
+                    when {
+                        detailLoading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                        detail == null -> Column(
+                            Modifier.align(Alignment.Center).padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(detailError.ifBlank { "详情暂不可用" }, color = Color.White)
+                            Button(onClick = { selectedCard = null }) { Text("返回") }
+                        }
+                        else -> SeriesScreenV2(
+                            card = card,
+                            detail = detail!!,
+                            seasons = seasons,
+                            record = records[card.hardKey],
+                            onBack = { selectedCard = null },
+                            onSelectSeason = { season ->
+                                selectedCard = WorkCardV2(
+                                    id = season.seriesId,
+                                    title = season.title,
+                                    coverUrl = season.coverUrl,
+                                    episodeCount = season.episodeCount,
+                                    sourceId = card.sourceId,
+                                )
+                            },
+                            onPlayEpisode = { index ->
+                                val currentDetail = detail
+                                val episode = currentDetail?.episodes?.getOrNull(index)
+                                if (currentDetail != null && episode != null) {
+                                    val saved = records[card.hardKey]
+                                    val savedPosition = if (saved?.lastEpisodeId == episode.id) saved.positionMs else 0L
+                                    val resume = safeResumePosition(savedPosition, episode.durationMs)
+                                    viewModel.startFullscreenPlayback(card, currentDetail, index, resume)
+                                }
+                            },
+                            onToggleFavorite = { viewModel.toggleFavorite(card) },
+                            onToggleFollowing = { viewModel.toggleFollowing(card) },
+                            onMarkWatched = { index, watched -> viewModel.toggleEpisodeWatched(card, index, watched) },
+                        )
+                    }
+                }
+                else -> when (tab) {
+                    MobileTabV2.FEED -> FeedScreen(
+                        viewModel = viewModel,
+                        onCheckUpdate = onCheckUpdate,
+                        onOpenSeries = { selectedCard = it },
+                        onOpenFullscreen = viewModel::loadDetailAndStartFullscreen,
+                    )
+                    MobileTabV2.RANK -> RankingScreenV2(catalog, onOpenSeries = { selectedCard = it })
+                    MobileTabV2.NEW -> NewReleaseScreenV2(catalog, onOpenSeries = { selectedCard = it })
+                    MobileTabV2.SEARCH -> SearchScreenV2(
+                        catalog = catalog,
+                        libraryStore = libraryStore,
+                        history = libraryStore.searchHistory.collectAsState().value,
+                        onOpenSeries = { selectedCard = it },
+                    )
+                    MobileTabV2.MINE -> MineScreenV2(
+                        records = records,
+                        history = libraryStore.searchHistory.collectAsState().value,
+                        settings = playbackSettings,
+                        ignoredKeys = libraryStore.notInterestedWorkIds.collectAsState().value,
+                        libraryStore = libraryStore,
+                        catalog = catalog,
+                        viewModel = viewModel,
+                        onOpenSeries = { selectedCard = it },
+                        onCheckUpdate = onCheckUpdate,
                     )
                 }
             }
+    
+    
         }
     }
 }
@@ -281,7 +293,7 @@ private fun RankingScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2) -
             loading = false
         }
     }
-    Column(Modifier.fillMaxSize().padding(bottom = 84.dp)) {
+    Column(Modifier.fillMaxSize()) {
         Text("排行榜", modifier = Modifier.padding(16.dp), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("all" to "全部", "human" to "真人剧").forEach { (value, label) ->
@@ -303,7 +315,18 @@ private fun RankingScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2) -
             loading -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(24.dp))
             error.isNotBlank() -> Text(error, modifier = Modifier.padding(16.dp), color = Color(0xFFFFB4AB))
             else -> LazyColumn {
-                items(page.items, key = { it.hardKey }) { card -> CatalogRowV2(card, onClick = { onOpenSeries(card) }) }
+                items(page.items, key = { it.hardKey }) { card ->
+                    CatalogRowV2(
+                        card,
+                        subtitle = buildString {
+                            append(if (card.episodeCount > 0) "全${card.episodeCount}集" else "短剧")
+                            if (card.publishAt.isNotBlank()) append(" · ").append(card.publishAt)
+                            if (card.online.isNotBlank()) append(" · ").append(card.online)
+                            if (card.heat.isNotBlank()) append(" · 热度 ").append(card.heat)
+                        },
+                        onClick = { onOpenSeries(card) },
+                    )
+                }
                 if (page.hasMore && cursor.isNotBlank()) item {
                     Button(onClick = {
                         val oldCursor = cursor
@@ -327,7 +350,7 @@ private fun RankingScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2) -
 @Composable
 private fun NewReleaseScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2) -> Unit) {
     val scope = rememberCoroutineScope()
-    var date by rememberSaveable { mutableStateOf(SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())) }
+    var date by rememberSaveable { mutableStateOf(SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date())) }
     var page by remember { mutableStateOf(CatalogPageV2(emptyList())) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -346,18 +369,29 @@ private fun NewReleaseScreenV2(catalog: CoreCatalogV2, onOpenSeries: (WorkCardV2
             loading = false
         }
     }
-    Column(Modifier.fillMaxSize().padding(bottom = 84.dp)) {
+    Column(Modifier.fillMaxSize()) {
         Text("新剧日历", modifier = Modifier.padding(16.dp), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = { date = shiftDate(date, -1) }) { Text("前一天") }
-            Text(date, color = Color.White, modifier = Modifier.weight(1f))
+            Text(date.take(4) + "-" + date.substring(4, 6) + "-" + date.substring(6, 8), color = Color.White, modifier = Modifier.weight(1f))
             OutlinedButton(onClick = { date = shiftDate(date, 1) }) { Text("后一天") }
         }
         when {
             loading -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally).padding(24.dp))
             error.isNotBlank() -> Text(error, modifier = Modifier.padding(16.dp), color = Color(0xFFFFB4AB))
             else -> LazyColumn {
-                items(page.items, key = { it.hardKey }) { card -> CatalogRowV2(card, onClick = { onOpenSeries(card) }) }
+                items(page.items, key = { it.hardKey }) { card ->
+                    CatalogRowV2(
+                        card,
+                        subtitle = buildString {
+                            append(if (card.episodeCount > 0) "全${card.episodeCount}集" else "短剧")
+                            if (card.publishAt.isNotBlank()) append(" · ").append(card.publishAt)
+                            if (card.online.isNotBlank()) append(" · ").append(card.online)
+                            if (card.heat.isNotBlank()) append(" · 热度 ").append(card.heat)
+                        },
+                        onClick = { onOpenSeries(card) },
+                    )
+                }
                 if (page.hasMore && cursor.isNotBlank()) item {
                     Button(onClick = {
                         val oldCursor = cursor
@@ -425,7 +459,7 @@ private fun SearchScreenV2(
         }
     }
 
-    Column(Modifier.fillMaxSize().padding(bottom = 84.dp)) {
+    Column(Modifier.fillMaxSize()) {
         Text("搜索", modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
@@ -635,7 +669,12 @@ private fun SeriesScreenV2(
             TextButton(onClick = onToggleFollowing) { Text(if (record?.isFollowing == true) "已追更" else "追更") }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            AsyncImage(model = card.coverUrl, contentDescription = card.title, modifier = Modifier.size(104.dp, 140.dp).clip(RoundedCornerShape(10.dp)))
+            AsyncImage(
+                model = secureArtworkUrl(card.coverUrl),
+                contentDescription = card.title,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.size(104.dp, 140.dp).clip(RoundedCornerShape(10.dp)),
+            )
             Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(card.title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text(if (card.episodeCount > 0) "共 " + card.episodeCount + " 集" else "短剧", color = Color.Gray, fontSize = 12.sp)
@@ -705,8 +744,8 @@ private fun FullscreenPlayerScreenV2(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val position by viewModel.position.collectAsState()
     val playerState by viewModel.playbackUiState.collectAsState()
+    val savedSpeed by androidx.compose.runtime.rememberUpdatedState(playbackSettings.speed)
     var controlsVisible by remember { mutableStateOf(true) }
     var episodesVisible by remember { mutableStateOf(false) }
     var diagnostics by remember { mutableStateOf("") }
@@ -717,8 +756,21 @@ private fun FullscreenPlayerScreenV2(
     var brightness by remember { mutableStateOf(0.5f) }
     var gestureLabel by remember { mutableStateOf("") }
     val activity = context as? Activity
-    androidx.compose.runtime.DisposableEffect(Unit) {
+    androidx.compose.runtime.DisposableEffect(activity) {
+        val window = activity?.window
+        val decor = window?.decorView
+        val oldSystemUi = decor?.systemUiVisibility ?: 0
+        decor?.systemUiVisibility = oldSystemUi or
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        window?.decorView?.keepScreenOn = true
         onDispose {
+            decor?.systemUiVisibility = oldSystemUi
+            window?.decorView?.keepScreenOn = false
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
@@ -739,10 +791,16 @@ private fun FullscreenPlayerScreenV2(
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
+        val vw = playerState.videoWidth.takeIf { it > 0 } ?: session.media.width
+        val vh = playerState.videoHeight.takeIf { it > 0 } ?: session.media.height
+        val videoRatio = if (vw > 0 && vh > 0) vw.toFloat() / vh.toFloat() else null
+        val videoModifier = if (videoRatio != null && videoRatio > 0f) {
+            Modifier.align(Alignment.Center).aspectRatio(videoRatio, matchHeightConstraintsFirst = videoRatio < 1f)
+        } else Modifier.fillMaxSize()
         AndroidView(
-            factory = { TextureView(it).apply { isOpaque = true } },
-            modifier = Modifier.fillMaxSize(),
-            update = { viewModel.attachFullscreenTexture(session, it) },
+            factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
+            modifier = videoModifier,
+            update = { it.keepScreenOn = playerState.isPlaying; viewModel.attachFullscreenTexture(session, it) },
             onRelease = viewModel::detachFullscreenTexture,
         )
         if (danmakuEnabled && danmaku.isNotEmpty()) {
@@ -763,10 +821,17 @@ private fun FullscreenPlayerScreenV2(
                     detectDragGestures(
                         onDragStart = { offset ->
                             adjustBrightness = offset.x < size.width / 2f
+                            if (!adjustBrightness) viewModel.setScrubbingSeekMode(true)
                             gestureLabel = if (adjustBrightness) "亮度" else "进度"
                         },
-                        onDragEnd = { gestureLabel = "" },
-                        onDragCancel = { gestureLabel = "" },
+                        onDragEnd = {
+                            if (!adjustBrightness) viewModel.setScrubbingSeekMode(false)
+                            gestureLabel = ""
+                        },
+                        onDragCancel = {
+                            if (!adjustBrightness) viewModel.setScrubbingSeekMode(false)
+                            gestureLabel = ""
+                        },
                     ) { change, dragAmount ->
                         if (adjustBrightness) {
                             brightness = (brightness - dragAmount.y / size.height.coerceAtLeast(1)).coerceIn(0.05f, 1f)
@@ -777,27 +842,27 @@ private fun FullscreenPlayerScreenV2(
                             }
                             gestureLabel = "亮度 " + (brightness * 100f).toInt() + "%"
                         } else {
-                            val duration = position.durationMs.takeIf { it > 0L } ?: session.media.durationMs
+                            val duration = viewModel.position.value.durationMs.takeIf { it > 0L } ?: session.media.durationMs
                             if (duration > 0L) {
-                                viewModel.seekFullscreenBy((-dragAmount.x / size.width.coerceAtLeast(1) * duration).toLong())
+                                viewModel.seekFullscreenBy((dragAmount.x / size.width.coerceAtLeast(1) * duration).toLong())
                                 gestureLabel = "进度 " + formatTimeV2(viewModel.currentPlaybackPositionMs())
                             }
                         }
                         change.consume()
                     }
                 }
-                .pointerInput(session.media.streamId, playbackSettings.speed) {
+                .pointerInput(session.media.streamId) {
                 detectTapGestures(
                     onTap = { controlsVisible = !controlsVisible },
                     onLongPress = {
                         temporarilyFast = true
-                        viewModel.setFullscreenSpeed(2.0f)
+                        viewModel.setTemporaryFullscreenSpeed(2.0f)
                     },
                     onPress = {
                         try { awaitRelease() } finally {
                             if (temporarilyFast) {
                                 temporarilyFast = false
-                                viewModel.setFullscreenSpeed(playbackSettings.speed)
+                                viewModel.setTemporaryFullscreenSpeed(savedSpeed)
                             }
                         }
                     },
@@ -840,19 +905,14 @@ private fun FullscreenPlayerScreenV2(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.62f)).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                val duration = position.durationMs.takeIf { it > 0L } ?: session.media.durationMs
-                if (duration > 0L) {
-                    Slider(
-                        value = (position.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f),
-                        onValueChange = { value ->
-                            viewModel.setScrubbingSeekMode(true)
-                            viewModel.seekFullscreen((duration.toDouble() * value.toDouble()).roundToLong())
-                        },
-                        onValueChangeFinished = { viewModel.setScrubbingSeekMode(false) },
-                    )
-                }
+                FullscreenSeekBarOverlay(
+                    positionFlow = viewModel.position,
+                    fallbackDurationMs = session.media.durationMs,
+                    onSeek = viewModel::seekFullscreen,
+                    onScrubbing = viewModel::setScrubbingSeekMode,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(formatTimeV2(position.positionMs) + " / " + formatTimeV2(if (duration > 0L) duration else 0L), color = Color.White, fontSize = 11.sp)
                     Spacer(Modifier.weight(1f))
                     OutlinedButton(onClick = { viewModel.setFullscreenSpeed(nextSpeed(playbackSettings.speed)) }) { Text("%.2f".format(Locale.ROOT, playbackSettings.speed) + "×") }
                     OutlinedButton(onClick = onToggleAutoplay) { Text(if (playbackSettings.autoplay) "连播开" else "连播关") }
@@ -910,7 +970,12 @@ private fun CatalogRowV2(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AsyncImage(model = card.coverUrl, contentDescription = card.title, modifier = Modifier.size(72.dp, 96.dp).clip(RoundedCornerShape(8.dp)))
+        AsyncImage(
+            model = secureArtworkUrl(card.coverUrl),
+            contentDescription = card.title,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = Modifier.size(72.dp, 96.dp).clip(RoundedCornerShape(8.dp)),
+        )
         Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(card.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(subtitle, color = Color.Gray, fontSize = 12.sp)
@@ -950,9 +1015,9 @@ private fun formatTimeV2(ms: Long): String {
 
 private fun shiftDate(raw: String, amount: Int): String {
     val cal = Calendar.getInstance()
-    cal.time = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).parse(raw) ?: Date()
+    cal.time = SimpleDateFormat("yyyyMMdd", Locale.ROOT).parse(raw) ?: Date()
     cal.add(Calendar.DAY_OF_MONTH, amount)
-    return SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(cal.time)
+    return SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(cal.time)
 }
 
 private fun parseSuggestionTerms(raw: String): List<String> {
@@ -986,4 +1051,35 @@ private fun parseHotSearchTerms(raw: String): List<String> {
         }
     }
     return values.take(12)
+}
+
+
+/** Only this overlay subscribes to the 250 ms player position flow. */
+@Composable
+private fun FullscreenSeekBarOverlay(
+    positionFlow: StateFlow<PlaybackPosition>,
+    fallbackDurationMs: Long,
+    onSeek: (Long) -> Unit,
+    onScrubbing: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val position by positionFlow.collectAsState()
+    val duration = position.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        if (duration > 0L) {
+            Slider(
+                value = (position.positionMs.toFloat() / duration.toFloat()).coerceIn(0f, 1f),
+                onValueChange = { fraction ->
+                    onScrubbing(true)
+                    onSeek((duration.toDouble() * fraction.toDouble()).roundToLong())
+                },
+                onValueChangeFinished = { onScrubbing(false) },
+            )
+        }
+        Text(
+            formatTimeV2(position.positionMs) + " / " + formatTimeV2(duration),
+            color = Color.White,
+            fontSize = 11.sp,
+        )
+    }
 }

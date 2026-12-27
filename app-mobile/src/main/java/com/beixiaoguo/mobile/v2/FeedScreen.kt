@@ -36,7 +36,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.beixiaoguo.domain.v2.DanmakuMessageV2
 import com.beixiaoguo.domain.v2.WorkCardV2
+import com.beixiaoguo.player.v2.PlaybackPosition
 import com.beixiaoguo.player.v2.SmoothDanmakuLayer
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToLong
 
 @Composable
@@ -47,7 +49,6 @@ fun FeedScreen(
     onOpenFullscreen: (WorkCardV2) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsState()
-    val position by viewModel.position.collectAsState()
     val playbackState by viewModel.playbackUiState.collectAsState()
     val pagerState = rememberPagerState(pageCount = { state.cards.size })
 
@@ -101,7 +102,6 @@ fun FeedScreen(
                         else -> 0
                     }
                     val playingCard = isCurrent && viewModel.isPlayingFeed(card.hardKey)
-                    val positionMs = if (playingCard) viewModel.currentPlaybackPositionMs() else position.positionMs
                     FeedVideoPage(
                         card = card,
                         isCurrent = isCurrent,
@@ -115,8 +115,7 @@ fun FeedScreen(
                         selectedVariantLabel = state.selectedVariantLabel,
                         danmaku = state.danmaku,
                         danmakuEnabled = state.playbackSettings.danmakuEnabled,
-                        positionMs = positionMs,
-                        durationMs = position.durationMs,
+                        positionFlow = viewModel.position,
                         isPlaying = playingCard,
                         onSwitchQuality = viewModel::cycleQuality,
                         onToggleFavorite = { viewModel.toggleFavorite(card) },
@@ -177,8 +176,7 @@ private fun FeedVideoPage(
     selectedVariantLabel: String,
     danmaku: List<DanmakuMessageV2>,
     danmakuEnabled: Boolean,
-    positionMs: Long,
-    durationMs: Long,
+    positionFlow: StateFlow<PlaybackPosition>,
     isPlaying: Boolean,
     onSwitchQuality: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -262,27 +260,14 @@ private fun FeedVideoPage(
                 Button(onClick = onRetry) { Text("重试播放") }
             }
         }
-        if (isCurrent && durationMs > 0L) {
-            Column(
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(0.dp),
-            ) {
-                Slider(
-                    value = (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
-                    onValueChange = { fraction ->
-                        onScrubbing(true)
-                        onSeek((durationMs.toDouble() * fraction.toDouble()).roundToLong())
-                    },
-                    onValueChangeFinished = { onScrubbing(false) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    formatFeedPosition(positionMs) + " / " + formatFeedPosition(durationMs),
-                    color = Color.White.copy(alpha = 0.85f),
-                    fontSize = 10.sp,
-                    modifier = Modifier.align(Alignment.End),
-                )
-            }
+        if (isCurrent) {
+            FeedSeekBarOverlay(
+                positionFlow = positionFlow,
+                onSeek = onSeek,
+                onScrubbing = onScrubbing,
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+            )
         }
         if (isCurrent) {
             Column(
@@ -331,11 +316,41 @@ private fun formatFeedPosition(ms: Long): String {
     return "%02d:%02d".format(totalSeconds / 60, totalSeconds % 60)
 }
 
-private fun secureArtworkUrl(raw: String): String {
+internal fun secureArtworkUrl(raw: String): String {
     val uri = runCatching { Uri.parse(raw.trim()) }.getOrNull() ?: return ""
     return when (uri.scheme?.lowercase()) {
         "https" -> raw
         "http" -> runCatching { uri.buildUpon().scheme("https").build().toString() }.getOrDefault("")
         else -> ""
+    }
+}
+
+
+/** High-frequency position is collected only by this tiny overlay, not by the pager/page tree. */
+@Composable
+private fun FeedSeekBarOverlay(
+    positionFlow: StateFlow<PlaybackPosition>,
+    onSeek: (Long) -> Unit,
+    onScrubbing: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val position by positionFlow.collectAsState()
+    if (position.durationMs <= 0L) return
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        Slider(
+            value = (position.positionMs.toFloat() / position.durationMs.toFloat()).coerceIn(0f, 1f),
+            onValueChange = { fraction ->
+                onScrubbing(true)
+                onSeek((position.durationMs.toDouble() * fraction.toDouble()).roundToLong())
+            },
+            onValueChangeFinished = { onScrubbing(false) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            formatFeedPosition(position.positionMs) + " / " + formatFeedPosition(position.durationMs),
+            color = Color.White.copy(alpha = 0.85f),
+            fontSize = 10.sp,
+            modifier = Modifier.align(Alignment.End),
+        )
     }
 }
