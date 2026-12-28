@@ -70,6 +70,7 @@ import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Leaderboard
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -233,9 +234,23 @@ fun MobileShellV2(
     val records by libraryStore.records.collectAsState()
     val playbackSettings by libraryStore.playbackSettings.collectAsState()
     val fullscreenSession by viewModel.fullscreenPlayback.collectAsState()
-    var tab by rememberSaveable { mutableStateOf(MobileTabV2.FEED) }
+    val router = remember { UiAppRouter() }
+    fun routerTab(target: MobileTabV2): UiAppTab = when (target) {
+        MobileTabV2.FEED -> UiAppTab.FEED
+        MobileTabV2.RANK -> UiAppTab.RANK
+        MobileTabV2.NEW -> UiAppTab.NEW
+        MobileTabV2.SEARCH -> UiAppTab.SEARCH
+        MobileTabV2.MINE -> UiAppTab.MINE
+    }
+    val tab = when (router.tab) {
+        UiAppTab.FEED -> MobileTabV2.FEED
+        UiAppTab.RANK -> MobileTabV2.RANK
+        UiAppTab.NEW -> MobileTabV2.NEW
+        UiAppTab.SEARCH -> MobileTabV2.SEARCH
+        UiAppTab.MINE -> MobileTabV2.MINE
+    }
     val tabStateHolder = rememberSaveableStateHolder()
-    var selectedCard by remember { mutableStateOf<WorkCardV2?>(null) }
+    val selectedCard = (router.top as? UiAppRoute.Series)?.card
     var detail by remember { mutableStateOf<WorkDetailV2?>(null) }
     var seasons by remember { mutableStateOf<List<SeriesSeasonV2>>(emptyList()) }
     var detailLoading by remember { mutableStateOf(false) }
@@ -263,10 +278,10 @@ fun MobileShellV2(
         }
     }
 
-    BackHandler(enabled = fullscreenSession != null || selectedCard != null) {
+    BackHandler(enabled = fullscreenSession != null || router.canGoBack) {
         when {
             fullscreenSession != null -> viewModel.closeFullscreenPlayback()
-            selectedCard != null -> selectedCard = null
+            else -> router.back()
         }
     }
 
@@ -283,7 +298,7 @@ fun MobileShellV2(
                     MobileTabV2.values().forEach { item ->
                         NavigationBarItem(
                             selected = tab == item,
-                            onClick = { tab = item },
+                            onClick = { if (tab == item) router.reselect(routerTab(item)) else router.select(routerTab(item)) },
                             icon = {
                                 val selected = tab == item
                                 val image = when (item) {
@@ -310,7 +325,7 @@ fun MobileShellV2(
                     catalog = catalog,
                     onOpenSeriesResult = { result ->
                         viewModel.closeFullscreenPlayback()
-                        selectedCard = result
+                        router.openSeries(result)
                     },
                     handoffNetwork = handoffNetwork,
                     playbackSettings = playbackSettings,
@@ -333,22 +348,22 @@ fun MobileShellV2(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(detailError.ifBlank { "详情暂不可用" }, color = Color.White)
-                            Button(onClick = { selectedCard = null }) { Text("返回") }
+                            Button(onClick = { router.back() }) { Text("返回") }
                         }
                         else -> SeriesScreenV2(
                             card = card,
                             detail = detail!!,
                             seasons = seasons,
                             record = records[card.hardKey],
-                            onBack = { selectedCard = null },
+                            onBack = { router.back() },
                             onSelectSeason = { season ->
-                                selectedCard = WorkCardV2(
+                                router.openSeries(WorkCardV2(
                                     id = season.seriesId,
                                     title = season.title,
                                     coverUrl = season.coverUrl,
                                     episodeCount = season.episodeCount,
                                     sourceId = card.sourceId,
-                                )
+                                ))
                             },
                             onPlayEpisode = { index ->
                                 val currentDetail = detail
@@ -371,27 +386,27 @@ fun MobileShellV2(
                     MobileTabV2.FEED -> FeedScreen(
                         viewModel = viewModel,
                         onCheckUpdate = onCheckUpdate,
-                        onOpenSeries = { selectedCard = it },
+                        onOpenSeries = { router.openSeries(it) },
                         onOpenFullscreen = viewModel::loadDetailAndStartFullscreen,
                     )
                     MobileTabV2.RANK -> com.beixiaoguo.mobile.v2.ui.RankingScreenV2(
                         catalog = catalog,
                         libraryStore = libraryStore,
                         viewModel = viewModel,
-                        onOpenSeries = { selectedCard = it },
+                        onOpenSeries = { router.openSeries(it) },
                     )
                     MobileTabV2.NEW -> com.beixiaoguo.mobile.v2.ui.NewReleasesScreenV2(
                         catalog = catalog,
                         libraryStore = libraryStore,
                         viewModel = viewModel,
-                        onOpenSeries = { selectedCard = it },
+                        onOpenSeries = { router.openSeries(it) },
                     )
                     MobileTabV2.SEARCH -> com.beixiaoguo.mobile.v2.ui.SearchScreenV2(
                         catalog = catalog,
                         libraryStore = libraryStore,
                         history = libraryStore.searchHistory.collectAsState().value,
                         viewModel = viewModel,
-                        onOpenSeries = { selectedCard = it },
+                        onOpenSeries = { router.openSeries(it) },
                     )
                     MobileTabV2.MINE -> MineScreenV2(
                         records = records,
@@ -401,7 +416,7 @@ fun MobileShellV2(
                         libraryStore = libraryStore,
                         catalog = catalog,
                         viewModel = viewModel,
-                        onOpenSeries = { selectedCard = it },
+                        onOpenSeries = { router.openSeries(it) },
                         onCheckUpdate = onCheckUpdate,
                         handoffEnabled = handoffEnabled,
                         onHandoffEnabledChange = onHandoffEnabledChange,
@@ -415,6 +430,23 @@ fun MobileShellV2(
     
     
         }
+    }
+}
+
+@Composable
+private fun MineMenuSwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, maxLines = 1)
+        Spacer(Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -671,7 +703,6 @@ private fun MineScreenV2(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var section by rememberSaveable { mutableStateOf("收藏") }
     var message by remember { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
     var settingsDialog by remember { mutableStateOf(false) }
@@ -716,30 +747,30 @@ private fun MineScreenV2(
     }
     val recent = records.values.filter { it.lastEpisodeId.isNotBlank() }.sortedByDescending { it.updatedAtMs }.take(50)
     val recentPreview = recent.take(12)
-    val filtered = when (section) {
-        "收藏" -> records.values.filter { it.isFavorite }
-        "追更" -> records.values.filter { it.isFollowing }
-        "历史" -> recent
-        "不感兴趣" -> ignoredKeys.mapNotNull { records[it] }
-        else -> emptyList()
-    }.distinctBy { it.workId }.sortedByDescending { it.updatedAtMs }.take(50)
+    val following = records.values.filter { it.isFollowing }.sortedByDescending { it.updatedAtMs }.take(100)
+    val favorites = records.values.filter { it.isFavorite }.sortedByDescending { it.updatedAtMs }.take(100)
+    val ignored = ignoredKeys.mapNotNull { records[it] }.sortedByDescending { it.updatedAtMs }.take(100)
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("我的", color = MaterialTheme.colorScheme.onBackground, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                Text("收藏、追更与播放偏好", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            }
+    com.beixiaoguo.mobile.v2.ui.PageScaffold(
+        title = "我的",
+        actions = {
             Box {
-                TextButton(onClick = { menuExpanded = true }) { Text("⋮", fontSize = 28.sp, color = MaterialTheme.colorScheme.onBackground) }
+                androidx.compose.material3.IconButton(onClick = { menuExpanded = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "更多")
+                }
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                     DropdownMenuItem(text = { Text("播放引擎设置") }, onClick = { menuExpanded = false; settingsDialog = true })
-                    DropdownMenuItem(text = { Text("立即检查更新") }, onClick = { menuExpanded = false; onCheckUpdate() })
-                    DropdownMenuItem(text = { Text(if (handoffEnabled) "局域网接力：开启" else "局域网接力：关闭") }, onClick = { menuExpanded = false; onHandoffEnabledChange(!handoffEnabled) })
-                    DropdownMenuItem(text = { Text(if (diagnosticsEnabled) "接收诊断：开启" else "接收诊断：关闭") }, onClick = {
-                        onDiagnosticsEnabledChange(!diagnosticsEnabled)
-                        menuExpanded = false
-                    })
+                    DropdownMenuItem(text = { Text("检查更新") }, onClick = { menuExpanded = false; onCheckUpdate() })
+                    MineMenuSwitchRow(
+                        label = "局域网接力",
+                        checked = handoffEnabled,
+                        onCheckedChange = { onHandoffEnabledChange(it); menuExpanded = false },
+                    )
+                    com.beixiaoguo.mobile.v2.ui.MineMenuSwitchRow(
+                        label = "接收诊断",
+                        checked = diagnosticsEnabled,
+                        onCheckedChange = { onDiagnosticsEnabledChange(it); menuExpanded = false },
+                    )
                     DropdownMenuItem(text = { Text("诊断与日志中心") }, onClick = {
                         menuExpanded = false
                         scope.launch { diagnosticReport = runCatching { viewModel.buildDiagnosticsReport() }.getOrElse { "诊断生成失败：" + it.javaClass.simpleName }; diagnosticsVisible = true }
@@ -750,72 +781,87 @@ private fun MineScreenV2(
                     DropdownMenuItem(text = { Text("关于贝小果") }, onClick = { menuExpanded = false; aboutDialog = true })
                 }
             }
-        }
-        if (recentPreview.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("最近观看", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-                Spacer(Modifier.weight(1f))
-                Text("长按移除记录", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
-            }
-            androidx.compose.foundation.lazy.LazyRow(
-                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(recentPreview, key = { it.workId }) { record ->
-                    val card = cardFromRecord(record)
-                    Box(Modifier.width(124.dp)) {
-                        PosterGridCardV2(
-                            card = card,
-                            subtitle = if (record.lastEpisodeNumber > 0) "看到第 ${record.lastEpisodeNumber} 集" else "继续观看",
-                            onClick = { onOpenSeries(card) },
-                            onLongClick = {
-                                scope.launch { libraryStore.clearHistoryEntry(record.workId); message = "已从最近观看移除" }
-                            },
-                        )
+        },
+    ) {
+        com.beixiaoguo.mobile.v2.ui.PosterGrid {
+            if (recentPreview.isNotEmpty()) {
+                fullLine("mine-recent-heading") {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("最近观看", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                        Spacer(Modifier.weight(1f))
+                        Text("长按操作", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+                    }
+                }
+                com.beixiaoguo.mobile.v2.ui.fullLine("mine-recent-row") {
+                    androidx.compose.foundation.lazy.LazyRow(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(recentPreview, key = { it.workId }) { record ->
+                            val card = cardFromRecord(record)
+                            com.beixiaoguo.mobile.v2.ui.HistoryWatchCardV2(
+                                card = card,
+                                episodeLabel = if (record.lastEpisodeNumber > 0) "第 ${record.lastEpisodeNumber} 集" else "继续观看",
+                                progress = if (record.episodeCount > 0) (record.lastEpisodeNumber.toFloat() / record.episodeCount).coerceIn(0f, 1f) else 0f,
+                                onClick = { onOpenSeries(card) },
+                                onContinue = { viewModel.loadDetailAndStartFullscreen(card) },
+                                onRemove = { scope.launch { libraryStore.clearHistoryEntry(record.workId); message = "已从最近观看移除" } },
+                            )
+                        }
                     }
                 }
             }
-        }
-        androidx.compose.foundation.lazy.LazyRow(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
-        ) {
-            items(listOf("收藏", "追更", "历史", "不感兴趣"), key = { it }) { value ->
-                FilterPillV2(value, section == value) { section = value }
+            if (following.isNotEmpty()) {
+                com.beixiaoguo.mobile.v2.ui.fullLine("mine-following-heading") {
+                    Text("追更预约", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+                }
+                gridItems(following, key = { "following:${it.workId}" }) { record ->
+                    val card = cardFromRecord(record)
+                    com.beixiaoguo.mobile.v2.ui.DramaGridCard(
+                        card = card, subtitle = "追更中" + if (record.episodeCount > 0) " · 全${record.episodeCount}集" else "",
+                        isFavorite = record.isFavorite, onClick = { onOpenSeries(card) },
+                        onToggleFavorite = { scope.launch { libraryStore.upsert(record.copy(isFavorite = !record.isFavorite)) } },
+                    )
+                }
+            }
+            if (favorites.isNotEmpty()) {
+                com.beixiaoguo.mobile.v2.ui.fullLine("mine-favorites-heading") {
+                    Text("我的收藏", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+                }
+                gridItems(favorites, key = { "favorite:${it.workId}" }) { record ->
+                    val card = cardFromRecord(record)
+                    com.beixiaoguo.mobile.v2.ui.DramaGridCard(
+                        card = card, subtitle = if (record.episodeCount > 0) "全${record.episodeCount}集" else "",
+                        isFavorite = true, onClick = { onOpenSeries(card) },
+                        onToggleFavorite = { scope.launch { libraryStore.upsert(record.copy(isFavorite = false)) } },
+                    )
+                }
+            }
+            if (ignored.isNotEmpty()) {
+                com.beixiaoguo.mobile.v2.ui.fullLine("mine-ignored-heading") {
+                    Text("不感兴趣", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+                }
+                gridItems(ignored, key = { "ignored:${it.workId}" }) { record ->
+                    val card = cardFromRecord(record)
+                    com.beixiaoguo.mobile.v2.ui.DramaGridCard(
+                        card = card, subtitle = "不感兴趣", isFavorite = record.isFavorite,
+                        onClick = { onOpenSeries(card) },
+                        onToggleFavorite = { scope.launch { libraryStore.upsert(record.copy(isFavorite = !record.isFavorite)) } },
+                    )
+                }
+            }
+            if (following.isEmpty() && favorites.isEmpty() && ignored.isEmpty() && recentPreview.isEmpty()) {
+                com.beixiaoguo.mobile.v2.ui.fullLine("mine-empty") {
+                    com.beixiaoguo.mobile.v2.ui.EmptyView(Icons.Outlined.StarOutline, "片单还是空的", "浏览短剧后可以收藏或追更")
+                }
+            }
+            if (message.isNotBlank()) com.beixiaoguo.mobile.v2.ui.fullLine("mine-message") {
+                Text(message, color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth().padding(16.dp))
             }
         }
-        if (filtered.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                V2EmptyState("这里还没有内容")
-            }
-        } else androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 100.dp),
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            gridItems(filtered, key = { it.workId }) { record ->
-                val card = cardFromRecord(record)
-                PosterGridCardV2(
-                    card = card,
-                    subtitle = when {
-                        record.lastEpisodeId.isNotBlank() && record.lastEpisodeNumber > 0 -> "看到第 ${record.lastEpisodeNumber} 集"
-                        record.isFollowing -> "追更中"
-                        else -> if (record.episodeCount > 0) "全${record.episodeCount}集" else "已收藏"
-                    },
-                    onClick = { onOpenSeries(card) },
-                    onLongClick = {
-                        scope.launch {
-                            libraryStore.clearHistoryEntry(record.workId)
-                            message = "已清除续播进度"
-                        }
-                    },
-                )
-            }
-        }
-        if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(16.dp))
-        Spacer(Modifier.height(24.dp))
     }
     if (settingsDialog) AlertDialog(
         onDismissRequest = { settingsDialog = false },

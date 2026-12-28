@@ -684,7 +684,7 @@ private fun SettingSwitchRow(label: String, description: String, value: Boolean,
 }
 
 @Composable
-private fun HistoryWatchCardV2(
+internal fun HistoryWatchCardV2(
     card: WorkCardV2,
     episodeLabel: String,
     progress: Float,
