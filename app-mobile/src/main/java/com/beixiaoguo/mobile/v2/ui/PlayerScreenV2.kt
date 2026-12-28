@@ -150,8 +150,12 @@ import kotlin.math.abs
 import kotlin.math.roundToLong
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import com.beixiaoguo.mobile.v2.*
 import com.beixiaoguo.mobile.v2.secureArtworkUrl
+
+private enum class PlayerMorePageV2 { MAIN, SPEED, QUALITY, SLEEP }
 
 @Composable
 fun FullscreenPlayerScreenV2(
@@ -192,9 +196,11 @@ fun FullscreenPlayerScreenV2(
     var temporarilyFast by remember { mutableStateOf(false) }
     var brightness by remember { mutableStateOf(0.5f) }
     var gestureLabel by remember { mutableStateOf("") }
+    var isSeeking by remember { mutableStateOf(false) }
+    var seekPreviewMs by remember { mutableStateOf(0L) }
     var moreMenuExpanded by remember { mutableStateOf(false) }
-    var speedDialogVisible by remember { mutableStateOf(false) }
-    var qualityDialogVisible by remember { mutableStateOf(false) }
+    var morePage by remember { mutableStateOf(PlayerMorePageV2.MAIN) }
+    var touchLocked by rememberSaveable { mutableStateOf(false) }
     var searchDialogVisible by remember { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<WorkCardV2>>(emptyList()) }
@@ -348,21 +354,29 @@ fun FullscreenPlayerScreenV2(
         }
         Box(
             Modifier.fillMaxSize()
-                .pointerInput(session.media.streamId) {
+                .pointerInput(session.media.streamId, touchLocked) {
+                    if (!touchLocked) {
                     var mode = 0 // 0 undecided, 1 brightness, 2 seek, 3 episode swipe
                     var start = Offset.Zero
                     var totalX = 0f
                     var totalY = 0f
+                    var dragStartMs = 0L
                     detectDragGestures(
                         onDragStart = { offset ->
                             start = offset
+                            dragStartMs = viewModel.currentPlaybackPositionMs()
+                            seekPreviewMs = dragStartMs
+                            isSeeking = false
                             totalX = 0f
                             totalY = 0f
                             mode = 0
                             gestureLabel = ""
                         },
                         onDragEnd = {
-                            if (mode == 2) viewModel.setScrubbingSeekMode(false)
+                            if (mode == 2) {
+                                viewModel.setScrubbingSeekMode(false)
+                                isSeeking = false
+                            }
                             if (mode == 3 && abs(totalY) >= 55.dp.toPx()) {
                                 val target = if (totalY < 0f) {
                                     ((session.episodeIndex + 1) until session.detail.episodes.size)
@@ -381,6 +395,7 @@ fun FullscreenPlayerScreenV2(
                         },
                         onDragCancel = {
                             if (mode == 2) viewModel.setScrubbingSeekMode(false)
+                            isSeeking = false
                             gestureLabel = ""
                         },
                     ) { change, dragAmount ->
@@ -407,25 +422,32 @@ fun FullscreenPlayerScreenV2(
                             2 -> {
                                 val duration = viewModel.position.value.durationMs.takeIf { it > 0L } ?: session.media.durationMs
                                 if (duration > 0L) {
-                                    viewModel.seekFullscreenBy((dragAmount.x / size.width.coerceAtLeast(1) * duration).toLong())
-                                    gestureLabel = "进度 " + formatTimeV2(viewModel.currentPlaybackPositionMs())
+                                    isSeeking = true
+                                    seekPreviewMs = (dragStartMs + totalX / size.width.coerceAtLeast(1) * duration)
+                                        .toLong().coerceIn(0L, duration)
+                                    viewModel.seekFullscreen(seekPreviewMs)
+                                    gestureLabel = "进度 " + formatTimeV2(seekPreviewMs)
                                 }
                             }
                             3 -> gestureLabel = if (totalY < 0f) "上滑下一集" else "下滑上一集"
                         }
                         change.consume()
                     }
+                    }
                 }
-                .pointerInput(session.media.streamId) {
+                .pointerInput(session.media.streamId, touchLocked) {
                     detectTapGestures(
                         onTap = {
-                            if (controlsVisible) viewModel.toggleFullscreenPlayback() else controlsVisible = true
+                            if (touchLocked) controlsVisible = true
+                            else if (controlsVisible) viewModel.toggleFullscreenPlayback() else controlsVisible = true
                         },
                         onLongPress = {
-                            temporarilyFast = true
-                            localView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                            gestureLabel = "2× 临时加速"
-                            viewModel.setTemporaryFullscreenSpeed(2.0f)
+                            if (!touchLocked) {
+                                temporarilyFast = true
+                                localView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                gestureLabel = "2× 临时加速"
+                                viewModel.setTemporaryFullscreenSpeed(2.0f)
+                            }
                         },
                         onPress = {
                             try { awaitRelease() } finally {
@@ -451,6 +473,11 @@ fun FullscreenPlayerScreenV2(
                 }
             }
         }
+        if (isSeeking) SeekPreviewOverlayV2(
+            positionMs = seekPreviewMs,
+            durationMs = viewModel.position.value.durationMs.takeIf { it > 0L } ?: session.media.durationMs,
+            modifier = Modifier.align(Alignment.Center),
+        )
         if (gestureLabel.isNotBlank()) {
             Text(
                 gestureLabel,
@@ -496,39 +523,149 @@ fun FullscreenPlayerScreenV2(
                         }
                     }
                     TextButton(onClick = {
-                        orientationLocked = !orientationLocked
-                        activity?.requestedOrientation = if (orientationLocked) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                    }) { Text(if (orientationLocked) "🔒 横屏" else "旋转锁") }
+                        val lock = !touchLocked
+                        touchLocked = lock
+                        orientationLocked = lock
+                        activity?.requestedOrientation = if (lock) {
+                            if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                        } else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }) {
+                        androidx.compose.material3.Icon(
+                            imageVector = if (touchLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                            contentDescription = if (touchLocked) "解锁触摸与旋转" else "锁定触摸与旋转",
+                            tint = if (touchLocked) Color(0xFFE2C27A) else Color.White,
+                        )
+                    }
                     Box {
-                        TextButton(onClick = { moreMenuExpanded = true }) { Text("更多 ⋮") }
-                        DropdownMenu(expanded = moreMenuExpanded, onDismissRequest = { moreMenuExpanded = false }) {
-                            DropdownMenuItem(text = { Text("播中搜索") }, onClick = { moreMenuExpanded = false; searchDialogVisible = true })
-                            DropdownMenuItem(text = { Text("投屏 / 接力") }, onClick = { moreMenuExpanded = false; handoffDialogVisible = true })
-                            DropdownMenuItem(text = { Text("倍速设置") }, onClick = { moreMenuExpanded = false; speedDialogVisible = true })
-                            DropdownMenuItem(text = { Text("清晰度选择") }, onClick = { moreMenuExpanded = false; qualityDialogVisible = true })
-                            DropdownMenuItem(text = { Text(if (playbackSettings.autoplay) "关闭自动连播" else "开启自动连播") }, onClick = { moreMenuExpanded = false; onToggleAutoplay() })
-                            DropdownMenuItem(text = { Text(if (danmakuEnabled) "关闭弹幕" else "开启弹幕") }, onClick = { moreMenuExpanded = false; onToggleDanmaku() })
-                            DropdownMenuItem(text = { Text(if (feedState.stopAtEndOfEpisode) "取消播完本集停止" else "播完本集后停止") }, onClick = {
-                                moreMenuExpanded = false
-                                viewModel.setStopAtEndOfEpisode(!feedState.stopAtEndOfEpisode)
-                                Toast.makeText(context, if (!feedState.stopAtEndOfEpisode) "本集结束后停止连播" else "已取消本集结束停止", Toast.LENGTH_SHORT).show()
-                            })
-                            DropdownMenuItem(text = { Text("定时关闭：${if (sleepMinutes == 0) "不开启" else "${sleepMinutes} 分钟"}") }, onClick = {
-                                moreMenuExpanded = false
-                                sleepMinutes = when (sleepMinutes) { 0 -> 15; 15 -> 30; 30 -> 60; 60 -> 90; else -> 0 }
-                            })
-                            DropdownMenuItem(text = { Text(if (statsVisible) "关闭 Stats for nerds" else "Stats for nerds") }, onClick = {
-                                moreMenuExpanded = false
-                                statsVisible = !statsVisible
-                            })
-                            DropdownMenuItem(text = { Text("诊断报告 / 复制") }, onClick = {
-                                moreMenuExpanded = false
-                                scope.launch {
-                                    diagnostics = runCatching { onBuildDiagnostics() }.getOrElse { "诊断失败：" + it.javaClass.simpleName }
-                                    diagnosticsVisible = true
+                        TextButton(onClick = { morePage = PlayerMorePageV2.MAIN; moreMenuExpanded = true }) { Text("更多 ⋮") }
+                        DropdownMenu(
+                            expanded = moreMenuExpanded,
+                            onDismissRequest = { moreMenuExpanded = false; morePage = PlayerMorePageV2.MAIN },
+                        ) {
+                            when (morePage) {
+                                PlayerMorePageV2.MAIN -> {
+                                    DropdownMenuItem(
+                                        text = { Text("倍速") },
+                                        trailingIcon = { Text("${"%.1f".format(Locale.ROOT, playbackSettings.speed)}×") },
+                                        onClick = { morePage = PlayerMorePageV2.SPEED },
+                                    )
+                                    if (session.media.variants.isNotEmpty()) DropdownMenuItem(
+                                        text = { Text("清晰度") },
+                                        trailingIcon = { Text(session.media.variantLabel.ifBlank { "自动" }) },
+                                        onClick = { morePage = PlayerMorePageV2.QUALITY },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("定时关闭") },
+                                        trailingIcon = { Text(if (sleepMinutes == 0) "不开启" else "${sleepMinutes} 分钟") },
+                                        onClick = { morePage = PlayerMorePageV2.SLEEP },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("播中搜索") },
+                                        onClick = { moreMenuExpanded = false; searchDialogVisible = true },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("投屏 / 接力") },
+                                        onClick = { moreMenuExpanded = false; handoffDialogVisible = true },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (playbackSettings.autoplay) "自动连播：开" else "自动连播：关") },
+                                        onClick = onToggleAutoplay,
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (danmakuEnabled) "弹幕：开" else "弹幕：关") },
+                                        onClick = onToggleDanmaku,
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (feedState.stopAtEndOfEpisode) "取消播完本集停止" else "播完本集后停止") },
+                                        onClick = {
+                                            viewModel.setStopAtEndOfEpisode(!feedState.stopAtEndOfEpisode)
+                                            Toast.makeText(
+                                                context,
+                                                if (!feedState.stopAtEndOfEpisode) "本集结束后停止连播" else "已取消本集结束停止",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (statsVisible) "关闭 Stats for nerds" else "Stats for nerds") },
+                                        onClick = { statsVisible = !statsVisible },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("诊断报告 / 复制") },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            scope.launch {
+                                                diagnostics = runCatching { onBuildDiagnostics() }
+                                                    .getOrElse { "诊断失败：" + it.javaClass.simpleName }
+                                                diagnosticsVisible = true
+                                            }
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (episodesVisible) "隐藏选集" else "显示选集") },
+                                        onClick = { moreMenuExpanded = false; episodesVisible = !episodesVisible },
+                                    )
                                 }
-                            })
-                            DropdownMenuItem(text = { Text(if (episodesVisible) "隐藏选集" else "显示选集") }, onClick = { moreMenuExpanded = false; episodesVisible = !episodesVisible })
+                                PlayerMorePageV2.SPEED -> {
+                                    DropdownMenuItem(text = { Text("‹ 返回更多") }, onClick = { morePage = PlayerMorePageV2.MAIN })
+                                    Column(
+                                        Modifier.width(260.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Text("倍速：${"%.1f".format(Locale.ROOT, playbackSettings.speed)}×", fontWeight = FontWeight.SemiBold)
+                                        Slider(
+                                            value = playbackSettings.speed.coerceIn(0.5f, 5f),
+                                            onValueChange = { viewModel.setFullscreenSpeed(kotlin.math.round(it * 10f) / 10f) },
+                                            valueRange = 0.5f..5f,
+                                            steps = 44,
+                                        )
+                                        listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f, 5f).chunked(3).forEach { speeds ->
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                speeds.forEach { speed ->
+                                                    val selected = kotlin.math.abs(playbackSettings.speed - speed) < 0.01f
+                                                    Box(
+                                                        Modifier.weight(1f).height(30.dp).clip(RoundedCornerShape(7.dp))
+                                                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
+                                                            .clickable { viewModel.setFullscreenSpeed(speed) },
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Text(
+                                                            "${speed}×",
+                                                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                                            fontSize = 11.sp,
+                                                        )
+                                                    }
+                                                }
+                                                repeat(3 - speeds.size) { Spacer(Modifier.weight(1f)) }
+                                            }
+                                        }
+                                    }
+                                }
+                                PlayerMorePageV2.QUALITY -> {
+                                    DropdownMenuItem(text = { Text("‹ 返回更多") }, onClick = { morePage = PlayerMorePageV2.MAIN })
+                                    session.media.variants.forEach { variant ->
+                                        DropdownMenuItem(
+                                            text = { Text(variant.label) },
+                                            trailingIcon = { if (variant.label == session.media.variantLabel) Text("✓") },
+                                            onClick = {
+                                                viewModel.selectFullscreenVariant(variant.label)
+                                                moreMenuExpanded = false
+                                                morePage = PlayerMorePageV2.MAIN
+                                            },
+                                        )
+                                    }
+                                }
+                                PlayerMorePageV2.SLEEP -> {
+                                    DropdownMenuItem(text = { Text("‹ 返回更多") }, onClick = { morePage = PlayerMorePageV2.MAIN })
+                                    listOf(0, 15, 30, 60, 90).forEach { minutes ->
+                                        DropdownMenuItem(
+                                            text = { Text(if (minutes == 0) "不开启" else "$minutes 分钟") },
+                                            trailingIcon = { if (sleepMinutes == minutes) Text("✓") },
+                                            onClick = { sleepMinutes = minutes; moreMenuExpanded = false; morePage = PlayerMorePageV2.MAIN },
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -573,55 +710,6 @@ fun FullscreenPlayerScreenV2(
             status = handoffMessage,
             onSend = sendHandoff,
             onDismiss = { handoffDialogVisible = false },
-        )
-        if (speedDialogVisible) AlertDialog(
-            onDismissRequest = { speedDialogVisible = false },
-            title = { Text("播放倍速") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("${"%.2f".format(Locale.ROOT, playbackSettings.speed)}×")
-                    Slider(
-                        value = playbackSettings.speed.coerceIn(0.5f, 5f),
-                        onValueChange = { viewModel.setFullscreenSpeed(kotlin.math.round(it * 10f) / 10f) },
-                        valueRange = 0.5f..5.0f,
-                        steps = 44,
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f, 5f).chunked(3).forEach { rowSpeeds ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                rowSpeeds.forEach { speed ->
-                                    val selected = kotlin.math.abs(playbackSettings.speed - speed) < 0.01f
-                                    Box(
-                                        Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(8.dp))
-                                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
-                                            .clickable { viewModel.setFullscreenSpeed(speed) },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text("${speed}×", color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                            fontSize = 12.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
-                                    }
-                                }
-                                repeat(3 - rowSpeeds.size) { Spacer(Modifier.weight(1f)) }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { speedDialogVisible = false }) { Text("完成") } },
-        )
-        if (qualityDialogVisible) AlertDialog(
-            onDismissRequest = { qualityDialogVisible = false },
-            title = { Text("选择清晰度") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    session.media.variants.forEach { variant ->
-                        TextButton(onClick = { viewModel.selectFullscreenVariant(variant.label); qualityDialogVisible = false }) {
-                            Text(variant.label + if (variant.label == session.media.variantLabel) "  ✓" else "")
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { qualityDialogVisible = false }) { Text("关闭") } },
         )
         if (searchDialogVisible) SearchInPlayerDialogV2(
             query = searchQuery,
@@ -766,6 +854,25 @@ private fun FullscreenSeekBarOverlay(
             onScrubbing = onScrubbing,
             modifier = Modifier.fillMaxWidth(),
         )
+    }
+}
+
+@Composable
+private fun SeekPreviewOverlayV2(positionMs: Long, durationMs: Long, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        color = Color.Black.copy(alpha = 0.64f),
+        contentColor = Color.White,
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(
+            Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Text("进度预览", fontSize = 12.sp, color = Color.LightGray)
+            Text("${formatTimeV2(positionMs)} / ${formatTimeV2(durationMs)}", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
