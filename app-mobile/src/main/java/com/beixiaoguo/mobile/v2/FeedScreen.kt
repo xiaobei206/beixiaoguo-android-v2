@@ -1,5 +1,7 @@
 package com.beixiaoguo.mobile.v2
 
+import com.beixiaoguo.mobile.v2.ui.FilterChipPill
+
 import android.graphics.Bitmap
 import android.net.Uri
 import android.view.TextureView
@@ -193,19 +195,15 @@ fun FeedScreen(
                         horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         items(listOf("推荐", "真人剧", "漫剧", "找剧"), key = { it }) { channel ->
-                            Surface(
-                                onClick = { viewModel.setChannel(channel) },
-                                shape = CircleShape,
-                                color = if (state.selectedChannel == channel) Color(0xFF4A8C2A) else Color.Black.copy(alpha = 0.42f),
-                                contentColor = Color.White,
-                            ) {
-                                Text(channel, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp), fontSize = 12.sp)
+                            FilterChipPill(channel, state.selectedChannel == channel) {
+                                viewModel.setChannel(channel)
                             }
                         }
                     }
-                    Surface(onClick = viewModel::loadDifferentBatch, shape = CircleShape, color = Color.Black.copy(alpha = 0.56f), contentColor = Color.White) {
-                        Text("换一批 ↻", modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp), fontSize = 12.sp)
-                    }
+                    TextButton(
+                        onClick = viewModel::loadDifferentBatch,
+                        colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = Color.White),
+                    ) { Text("换一批") }
                 }
             }
         }
