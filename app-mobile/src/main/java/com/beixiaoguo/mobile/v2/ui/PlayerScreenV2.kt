@@ -174,12 +174,44 @@ fun FullscreenPlayerScreenV2(
     val context = LocalContext.current
     val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val scope = rememberCoroutineScope()
+    val playHandoffDevices = handoffDevices.filterNot { it.serviceType.trim().lowercase().startsWith("_kaixinguo-diagnostic._tcp") }
+    val sendHandoff: (HandoffDeviceV2) -> Unit = { target ->
+        val network = handoffNetwork
+        if (network == null) {
+            handoffMessage = "接力服务未启动"
+        } else if (!handoffSending) {
+            handoffSending = true
+            handoffMessage = "正在接力到 ${target.displayName}…"
+            scope.launch {
+                val wasPlayingBeforeHandoff = playerState.isPlaying
+                if (wasPlayingBeforeHandoff) viewModel.pauseFullscreenPlayback()
+                val result = runCatching {
+                    network.sendPlay(
+                        target = target,
+                        seriesId = session.card.id,
+                        episode = session.episodeIndex + 1,
+                        positionMs = viewModel.currentPlaybackPositionMs(),
+                        seriesTitle = session.card.title,
+                    )
+                }.getOrNull()
+                handoffMessage = if (result?.accepted == true) {
+                    handoffDialogVisible = false
+                    "已接力到 ${target.displayName}"
+                } else {
+                    if (wasPlayingBeforeHandoff) viewModel.toggleFullscreenPlayback()
+                    "接力失败：${result?.message ?: "网络不可用"}"
+                }
+                handoffSending = false
+            }
+        }
+    }
     val playerState by viewModel.playbackUiState.collectAsState()
     val feedState by viewModel.state.collectAsState()
     val savedSpeed by androidx.compose.runtime.rememberUpdatedState(playbackSettings.speed)
     val handoffDevices = handoffNetwork?.devices?.collectAsState()?.value.orEmpty()
     var handoffMessage by remember { mutableStateOf("") }
     var handoffSending by remember { mutableStateOf(false) }
+    var handoffDialogVisible by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var episodesVisible by remember { mutableStateOf(false) }
     var episodeSegment by rememberSaveable(session.card.hardKey) { mutableIntStateOf(session.episodeIndex / 100) }
@@ -471,6 +503,7 @@ fun FullscreenPlayerScreenV2(
                         TextButton(onClick = { moreMenuExpanded = true }) { Text("更多 ⋮") }
                         DropdownMenu(expanded = moreMenuExpanded, onDismissRequest = { moreMenuExpanded = false }) {
                             DropdownMenuItem(text = { Text("播中搜索") }, onClick = { moreMenuExpanded = false; searchDialogVisible = true })
+                            DropdownMenuItem(text = { Text("投屏 / 接力") }, onClick = { moreMenuExpanded = false; handoffDialogVisible = true })
                             DropdownMenuItem(text = { Text("倍速设置") }, onClick = { moreMenuExpanded = false; speedDialogVisible = true })
                             DropdownMenuItem(text = { Text("清晰度选择") }, onClick = { moreMenuExpanded = false; qualityDialogVisible = true })
                             DropdownMenuItem(text = { Text(if (playbackSettings.autoplay) "关闭自动连播" else "开启自动连播") }, onClick = { moreMenuExpanded = false; onToggleAutoplay() })
@@ -515,43 +548,10 @@ fun FullscreenPlayerScreenV2(
                     onForward = { viewModel.seekFullscreenBy(10_000L) },
                     modifier = Modifier.fillMaxWidth(),
                 )
-            if (handoffDevices.isNotEmpty()) {
-                    Text("局域网接力设备", color = Color.White, fontSize = 11.sp)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(handoffDevices, key = { it.deviceId }) { target ->
-                            OutlinedButton(
-                                enabled = !handoffSending,
-                                onClick = {
-                                    val network = handoffNetwork ?: return@OutlinedButton
-                                    handoffSending = true
-                                    handoffMessage = "正在接力到 ${target.displayName}…"
-                                    scope.launch {
-                                        val wasPlayingBeforeHandoff = playerState.isPlaying
-                                        if (wasPlayingBeforeHandoff) viewModel.pauseFullscreenPlayback()
-                                        val result = runCatching {
-                                            network.sendPlay(
-                                                target = target,
-                                                seriesId = session.card.id,
-                                                episode = session.episodeIndex + 1,
-                                                positionMs = viewModel.currentPlaybackPositionMs(),
-                                                seriesTitle = session.card.title,
-                                            )
-                                        }.getOrNull()
-                                        handoffMessage = if (result?.accepted == true) {
-                                            "已接力到 ${target.displayName}"
-                                        } else {
-                                            if (wasPlayingBeforeHandoff) viewModel.toggleFullscreenPlayback()
-                                            "接力失败：${result?.message ?: "网络不可用"}"
-                                        }
-                                        handoffSending = false
-                                    }
-                                },
-                            ) { Text("${target.displayName} · ${target.shortCode}") }
-                        }
+            if (playHandoffDevices.isNotEmpty()) {
+                    TextButton(onClick = { handoffDialogVisible = true }) {
+                        Text("投屏 / 接力（${playHandoffDevices.size} 台设备）", color = Color.White)
                     }
-                }
-                if (handoffMessage.isNotBlank()) {
-                    Text(handoffMessage, color = if (handoffMessage.startsWith("已接力")) Color(0xFFB8E5C5) else Color.LightGray, fontSize = 10.sp)
                 }
                 if (diagnosticsVisible) {
                     Text(diagnostics, color = Color.LightGray, fontSize = 9.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
@@ -567,6 +567,13 @@ fun FullscreenPlayerScreenV2(
             BottomEpisodeBarV2(total = session.detail.episodes.size, onOpen = { episodesVisible = true },
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 4.dp))
         }
+        if (handoffDialogVisible) CastHandoffDialogV2(
+            devices = playHandoffDevices,
+            busy = handoffSending,
+            status = handoffMessage,
+            onSend = sendHandoff,
+            onDismiss = { handoffDialogVisible = false },
+        )
         if (speedDialogVisible) AlertDialog(
             onDismissRequest = { speedDialogVisible = false },
             title = { Text("播放倍速") },

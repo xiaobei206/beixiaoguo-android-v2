@@ -450,6 +450,11 @@ fun MineScreenV2(
             reports = inbox,
             diagnosticsEnabled = diagnosticsEnabled,
             onRequestClearAll = { confirmClearInbox = true },
+            onDeleteReport = { reportId ->
+                val deleted = com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReceiverV2.deleteInboxReport(context, reportId)
+                message = if (deleted) "诊断报告已删除" else "删除诊断报告失败"
+                inboxVisible = false
+            },
             onDismiss = { inboxVisible = false },
         )
     }
