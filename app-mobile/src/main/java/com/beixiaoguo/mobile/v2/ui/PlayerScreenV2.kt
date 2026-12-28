@@ -172,6 +172,7 @@ fun FullscreenPlayerScreenV2(
     onReadMediaProxyStatus: suspend () -> String,
 ) {
     val context = LocalContext.current
+    val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val scope = rememberCoroutineScope()
     val playerState by viewModel.playbackUiState.collectAsState()
     val feedState by viewModel.state.collectAsState()
@@ -181,6 +182,7 @@ fun FullscreenPlayerScreenV2(
     var handoffSending by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var episodesVisible by remember { mutableStateOf(false) }
+    var episodeSegment by rememberSaveable(session.card.hardKey) { mutableIntStateOf(session.episodeIndex / 100) }
     var diagnostics by remember { mutableStateOf("") }
     var diagnosticsVisible by remember { mutableStateOf(false) }
     var statsVisible by remember { mutableStateOf(false) }
@@ -243,6 +245,7 @@ fun FullscreenPlayerScreenV2(
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
+    LaunchedEffect(session.episodeIndex) { episodeSegment = session.episodeIndex / 100 }
     LaunchedEffect(session.media.streamId, controlsVisible, playerState.isPlaying) {
         if (controlsVisible && playerState.isPlaying) {
             delay(5_000L)
@@ -455,12 +458,7 @@ fun FullscreenPlayerScreenV2(
                         ) {
                             Text(currentClock, fontSize = 11.sp)
                             if (batteryPercent >= 0) {
-                                Icon(
-                                    imageVector = if (batteryCharging) Icons.Filled.BatteryChargingFull else Icons.Filled.BatteryFull,
-                                    contentDescription = if (batteryCharging) "正在充电" else "电量",
-                                    modifier = Modifier.size(19.dp).rotate(90f),
-                                    tint = when { batteryCharging -> Color(0xFFFFD54F); batteryPercent <= 20 -> Color(0xFFE57373); else -> Color(0xFF9BD66E) },
-                                )
+                                BatteryGlyphV2(batteryPercent, batteryCharging)
                                 Text("$batteryPercent%", fontSize = 10.sp)
                             }
                         }
@@ -503,7 +501,9 @@ fun FullscreenPlayerScreenV2(
                 }
             }
             Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().background(Color.Black.copy(alpha = 0.62f)).padding(12.dp),
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
+                    .padding(bottom = if (isLandscape) 0.dp else 52.dp)
+                    .background(Color.Black.copy(alpha = 0.62f)).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FullscreenSeekBarOverlay(
@@ -515,22 +515,6 @@ fun FullscreenPlayerScreenV2(
                     onForward = { viewModel.seekFullscreenBy(10_000L) },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                androidx.compose.material3.Surface(
-                    onClick = { episodesVisible = true },
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
-                    shape = RoundedCornerShape(4.dp),
-                    color = Color(0xFF262626),
-                    contentColor = Color.White,
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("选集 · 全 ${session.detail.episodes.size} 集", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.weight(1f))
-                        Text("⌃", fontSize = 18.sp)
-                    }
-                }
             if (handoffDevices.isNotEmpty()) {
                     Text("局域网接力设备", color = Color.White, fontSize = 11.sp)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -579,16 +563,39 @@ fun FullscreenPlayerScreenV2(
                 }
             }
         }
+        if (!isLandscape) {
+            BottomEpisodeBarV2(total = session.detail.episodes.size, onOpen = { episodesVisible = true },
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 4.dp))
+        }
         if (speedDialogVisible) AlertDialog(
             onDismissRequest = { speedDialogVisible = false },
             title = { Text("播放倍速") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("${"%.2f".format(Locale.ROOT, playbackSettings.speed)}×")
-                    Slider(value = playbackSettings.speed, onValueChange = viewModel::setFullscreenSpeed, valueRange = 0.5f..5.0f, steps = 8)
-                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 5f)) { speed ->
-                            FilterPillV2("${speed}×", playbackSettings.speed == speed) { viewModel.setFullscreenSpeed(speed) }
+                    Slider(
+                        value = playbackSettings.speed.coerceIn(0.5f, 5f),
+                        onValueChange = { viewModel.setFullscreenSpeed((it * 10f).toInt() / 10f) },
+                        valueRange = 0.5f..5.0f,
+                        steps = 44,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f, 5f).chunked(3).forEach { rowSpeeds ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                rowSpeeds.forEach { speed ->
+                                    val selected = kotlin.math.abs(playbackSettings.speed - speed) < 0.01f
+                                    Box(
+                                        Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(8.dp))
+                                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
+                                            .clickable { viewModel.setFullscreenSpeed(speed) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("${speed}×", color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                            fontSize = 12.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                                    }
+                                }
+                                repeat(3 - rowSpeeds.size) { Spacer(Modifier.weight(1f)) }
+                            }
                         }
                     }
                 }
@@ -658,6 +665,11 @@ fun FullscreenPlayerScreenV2(
                     androidx.compose.material3.BottomSheetDefaults.DragHandle(color = Color(0xFF777983))
                 },
             ) {
+                val episodeCount = session.detail.episodes.size
+                val segmentCount = ((episodeCount + 99) / 100).coerceAtLeast(1)
+                val safeSegment = episodeSegment.coerceIn(0, segmentCount - 1)
+                val segmentStart = safeSegment * 100
+                val visibleEpisodes = session.detail.episodes.drop(segmentStart).take(100)
                 Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(horizontal = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column {
@@ -667,6 +679,18 @@ fun FullscreenPlayerScreenV2(
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = { episodesVisible = false }) { Text("关闭") }
                     }
+                    if (segmentCount > 1) {
+                        androidx.compose.foundation.lazy.LazyRow(
+                            Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            items((0 until segmentCount).toList(), key = { it }) { segment ->
+                                val first = segment * 100 + 1
+                                val last = minOf((segment + 1) * 100, episodeCount)
+                                FilterPillV2("$first–$last 集", safeSegment == segment) { episodeSegment = segment }
+                            }
+                        }
+                    }
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = 40.dp),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 470.dp).padding(bottom = 20.dp),
@@ -674,7 +698,8 @@ fun FullscreenPlayerScreenV2(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        gridItemsIndexed(session.detail.episodes, key = { _, episode -> episode.id }) { index, episode ->
+                        gridItemsIndexed(visibleEpisodes, key = { _, episode -> episode.id }) { localIndex, episode ->
+                            val index = segmentStart + localIndex
                             Column(
                                 Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(6.dp))
                                     .background(if (index == session.episodeIndex) Color(0xFF30452C) else Color(0xFF24242A))
@@ -762,4 +787,71 @@ private fun FullscreenSeekBarOverlay(
             modifier = Modifier.fillMaxWidth(),
         )
     }
+@Composable
+private fun BottomEpisodeBarV2(total: Int, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        onClick = onOpen,
+        modifier = modifier.height(44.dp),
+        shape = RoundedCornerShape(7.dp),
+        color = Color(0xFF262626),
+        contentColor = Color.White,
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (total > 0) "选集 · 全 $total 集" else "选集", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+            Text("⌃", fontSize = 18.sp)
+        }
+    }
+}
+
+@Composable
+private fun BatteryGlyphV2(percent: Int, charging: Boolean) {
+    val tint = when {
+        charging -> Color(0xFFFFD54F)
+        percent in 0..20 -> Color(0xFFE57373)
+        else -> Color(0xFF9BD66E)
+    }
+    androidx.compose.foundation.Canvas(Modifier.size(22.dp, 13.dp)) {
+        val strokeWidth = 1.1.dp.toPx()
+        val bodyWidth = size.width * 0.82f
+        val bodyHeight = size.height * 0.72f
+        val top = (size.height - bodyHeight) / 2f
+        val radius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.82f),
+            topLeft = androidx.compose.ui.geometry.Offset(0f, top),
+            size = androidx.compose.ui.geometry.Size(bodyWidth, bodyHeight),
+            cornerRadius = radius,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(strokeWidth),
+        )
+        val inset = strokeWidth * 1.7f
+        val innerWidth = (bodyWidth - inset * 2f).coerceAtLeast(0f)
+        val innerHeight = (bodyHeight - inset * 2f).coerceAtLeast(0f)
+        drawRoundRect(
+            color = tint,
+            topLeft = androidx.compose.ui.geometry.Offset(inset, top + inset),
+            size = androidx.compose.ui.geometry.Size(innerWidth * (percent.coerceIn(0, 100) / 100f), innerHeight),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.dp.toPx()),
+        )
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.82f),
+            topLeft = androidx.compose.ui.geometry.Offset(bodyWidth + strokeWidth * 0.25f, size.height * 0.36f),
+            size = androidx.compose.ui.geometry.Size((size.width - bodyWidth - strokeWidth * 0.25f).coerceAtLeast(0f), size.height * 0.28f),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.dp.toPx()),
+        )
+        if (charging) {
+            val bolt = androidx.compose.ui.graphics.Path().apply {
+                moveTo(bodyWidth * 0.52f, top + inset * 0.6f)
+                lineTo(bodyWidth * 0.37f, top + bodyHeight * 0.51f)
+                lineTo(bodyWidth * 0.52f, top + bodyHeight * 0.51f)
+                lineTo(bodyWidth * 0.43f, top + bodyHeight - inset * 0.4f)
+                lineTo(bodyWidth * 0.68f, top + bodyHeight * 0.42f)
+                lineTo(bodyWidth * 0.53f, top + bodyHeight * 0.42f)
+                close()
+            }
+            drawPath(bolt, Color(0xFF202020))
+        }
+    }
+}
+
 }
