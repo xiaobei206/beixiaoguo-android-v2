@@ -575,7 +575,7 @@ fun FullscreenPlayerScreenV2(
                     Text("${"%.2f".format(Locale.ROOT, playbackSettings.speed)}×")
                     Slider(
                         value = playbackSettings.speed.coerceIn(0.5f, 5f),
-                        onValueChange = { viewModel.setFullscreenSpeed((it * 10f).toInt() / 10f) },
+                        onValueChange = { viewModel.setFullscreenSpeed(kotlin.math.round(it * 10f) / 10f) },
                         valueRange = 0.5f..5.0f,
                         steps = 44,
                     )
@@ -787,6 +787,8 @@ private fun FullscreenSeekBarOverlay(
             modifier = Modifier.fillMaxWidth(),
         )
     }
+}
+
 @Composable
 private fun BottomEpisodeBarV2(total: Int, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
@@ -852,6 +854,4 @@ private fun BatteryGlyphV2(percent: Int, charging: Boolean) {
             drawPath(bolt, Color(0xFF202020))
         }
     }
-}
-
 }
