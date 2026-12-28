@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -139,7 +140,7 @@ fun SeriesScreenV2(
             if (chooseSeason) item(key = "series-seasons") {
                 androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     items(seasons, key = { it.seriesId }) { season ->
-                        FilterPillV2(season.title, selectedSeasonId == season.seriesId) {
+                        SeriesFilterPillV2(season.title, selectedSeasonId == season.seriesId) {
                             selectedSeasonId = season.seriesId
                             onSelectSeason(season)
                             episodeSegment = 0
@@ -160,7 +161,7 @@ fun SeriesScreenV2(
                 items((0 until segmentCount).toList(), key = { it }) { segment ->
                     val start = segment * 100 + 1
                     val end = minOf((segment + 1) * 100, detail.episodes.size)
-                    FilterPillV2("$start–$end 集", safeSegment == segment) { episodeSegment = segment }
+                    SeriesFilterPillV2("$start–$end 集", safeSegment == segment) { episodeSegment = segment }
                 }
             }
         }
@@ -193,4 +194,14 @@ fun SeriesScreenV2(
             }
         }
     }
+}
+
+
+@Composable
+private fun SeriesFilterPillV2(label: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+    )
 }
