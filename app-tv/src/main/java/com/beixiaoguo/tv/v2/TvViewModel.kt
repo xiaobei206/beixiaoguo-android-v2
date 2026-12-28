@@ -53,6 +53,9 @@ data class TvUiState(
     val hasMore: Boolean = false,
     val speed: Float = 1f,
     val query: String = "",
+    val searchResults: List<WorkCardV2> = emptyList(),
+    val searchLoading: Boolean = false,
+    val searchError: String = "",
     val error: String = "",
     val playbackError: String = "",
     val danmaku: List<DanmakuMessageV2> = emptyList(),
@@ -87,6 +90,7 @@ class TvViewModel(
     private var fallbackAttemptedStreamId: String? = null
     private var fallbackInProgressStreamId: String? = null
     private var queryCursor = ""
+    private var searchCursor = ""
     private var detailJob: kotlinx.coroutines.Job? = null
     private var mediaChangeJob: Job? = null
     private var playGeneration: Long = 0L
@@ -251,19 +255,19 @@ class TvViewModel(
     fun search() {
         val query = mutableState.value.query.trim()
         if (query.isEmpty()) {
-            refresh()
+            mutableState.value = mutableState.value.copy(searchResults = emptyList(), searchLoading = false, searchError = "")
             return
         }
         viewModelScope.launch {
-            mutableState.value = mutableState.value.copy(loading = true, error = "")
+            mutableState.value = mutableState.value.copy(searchLoading = true, searchError = "")
             try {
-                queryCursor = ""
                 val page = catalog.searchPage(query)
-                applyPage(page, append = false)
+                searchCursor = page.cursor
+                mutableState.value = mutableState.value.copy(searchResults = page.items, searchLoading = false, searchError = "")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.value = mutableState.value.copy(loading = false, error = "搜索失败（" + error.javaClass.simpleName + "）")
+                mutableState.value = mutableState.value.copy(searchLoading = false, searchError = "搜索失败（" + error.javaClass.simpleName + "）")
             }
         }
     }

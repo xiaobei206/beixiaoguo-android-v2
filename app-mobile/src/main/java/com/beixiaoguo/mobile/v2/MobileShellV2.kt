@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -270,7 +271,8 @@ fun MobileShellV2(
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        containerColor = Color.Black,
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
         bottomBar = {
             if (fullscreenSession == null && selectedCard == null) {
                 NavigationBar(containerColor = if (tab == MobileTabV2.FEED) Color(0xFF0B0B0D) else MaterialTheme.colorScheme.surface) {
@@ -296,7 +298,7 @@ fun MobileShellV2(
             }
         },
     ) { innerPadding ->
-        Box(Modifier.fillMaxSize().padding(innerPadding).background(Color.Black)) {
+        Box(Modifier.fillMaxSize().padding(bottom = innerPadding.calculateBottomPadding()).background(MaterialTheme.colorScheme.background)) {
             when {
                 fullscreenSession != null -> FullscreenPlayerScreenV2(
                     session = fullscreenSession!!,

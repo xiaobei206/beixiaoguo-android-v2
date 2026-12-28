@@ -57,7 +57,7 @@ private val AppShapes = Shapes(
 )
 
 @Composable
-fun BeixiaoguoTheme(content: @Composable () -> Unit) {
+fun BeixiaoguoThemeV1(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
         shapes = AppShapes,
@@ -66,6 +66,6 @@ fun BeixiaoguoTheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun PlayerTheme(content: @Composable () -> Unit) {
+fun PlayerThemeV1(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = PlayerColors, shapes = AppShapes, content = content)
 }

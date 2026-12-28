@@ -212,11 +212,11 @@ private fun TvSearchPage(
             )
             Button(onClick = { viewModel.setQuery(query); viewModel.search() }) { Text("搜索") }
         }
-        if (state.error.isNotBlank()) Text(state.error, color = Color(0xFFFFD180))
-        if (state.loading) Text("搜索中…", color = Color.LightGray)
-        if (state.cards.isEmpty() && !state.loading) Text("输入关键词并搜索", color = Color.LightGray)
+        if (state.searchError.isNotBlank()) Text(state.searchError, color = Color(0xFFFFD180))
+        if (state.searchLoading) Text("搜索中…", color = Color.LightGray)
+        if (state.searchResults.isEmpty() && !state.searchLoading) Text("输入关键词并搜索", color = Color.LightGray)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            items(state.cards, key = { it.hardKey }) { card ->
+            items(state.searchResults, key = { it.hardKey }) { card ->
                 TvShelfCardV2(
                     card = card,
                     favorite = card.hardKey in state.favoriteKeys,
@@ -314,7 +314,7 @@ private fun TvHomeScreen(
 ) {
     val state by viewModel.state.collectAsState()
     Column(
-        Modifier.fillMaxSize().background(Color(0xFF101114)).padding(horizontal = 28.dp, vertical = 20.dp),
+        Modifier.fillMaxSize().background(Color(0xFF08090C)).padding(horizontal = 28.dp, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -338,7 +338,7 @@ private fun TvHomeScreen(
                     title = "继续观看",
                     cards = state.continueWatchingCards,
                     viewModel = viewModel,
-                    onOpen = viewModel::selectWork,
+                    onOpen = onOpenFullscreen,
                     onPlay = onOpenFullscreen,
                 )
             }
@@ -347,7 +347,7 @@ private fun TvHomeScreen(
                     title = "为你精选",
                     cards = state.cards,
                     viewModel = viewModel,
-                    onOpen = viewModel::selectWork,
+                    onOpen = onOpenFullscreen,
                     onPlay = onOpenFullscreen,
                 )
             }
@@ -356,7 +356,7 @@ private fun TvHomeScreen(
                     title = "短剧榜单",
                     cards = state.rankCards,
                     viewModel = viewModel,
-                    onOpen = viewModel::selectWork,
+                    onOpen = onOpenFullscreen,
                     onPlay = onOpenFullscreen,
                 )
             }
@@ -365,7 +365,7 @@ private fun TvHomeScreen(
                     title = "新剧上线",
                     cards = state.newReleaseCards,
                     viewModel = viewModel,
-                    onOpen = viewModel::selectWork,
+                    onOpen = onOpenFullscreen,
                     onPlay = onOpenFullscreen,
                 )
             }
@@ -374,7 +374,7 @@ private fun TvHomeScreen(
                     title = "我的收藏",
                     cards = state.favoriteCards,
                     viewModel = viewModel,
-                    onOpen = viewModel::selectWork,
+                    onOpen = onOpenFullscreen,
                     onPlay = onOpenFullscreen,
                 )
             }
@@ -383,7 +383,7 @@ private fun TvHomeScreen(
                     title = "追更",
                     cards = state.followingCards,
                     viewModel = viewModel,
-                    onOpen = viewModel::selectWork,
+                    onOpen = onOpenFullscreen,
                     onPlay = onOpenFullscreen,
                 )
             }
@@ -463,38 +463,40 @@ private fun TvShelfCardV2(
     rank: Int? = null,
 ) {
     var focused by remember(card.hardKey) { mutableStateOf(false) }
-    Box(
+    Column(
         Modifier.width(192.dp).height(292.dp)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .border(if (focused) 3.dp else 1.dp, if (focused) Color(0xFF75C8FF) else Color(0xFF343842), RoundedCornerShape(12.dp))
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF08090C))
+            .background(Color(0xFF17191F))
             .clickable(onClick = onOpen)
             .focusable(),
     ) {
-        val cover = secureArtworkUrlTv(card.coverUrl)
-        if (cover.isNotBlank()) AsyncImage(
-            model = cover, contentDescription = card.title, contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x22000000), Color(0x19000000), Color(0xFF08090C)))))
-        if (rank != null && rank in 1..3) {
-            Box(Modifier.align(Alignment.TopStart).padding(10.dp).background(
-                when (rank) { 1 -> Color(0xFFD9AE45); 2 -> Color(0xFFB8C2CB); else -> Color(0xFFB77A4F) },
-                RoundedCornerShape(6.dp),
-            ).padding(horizontal = 9.dp, vertical = 5.dp)) {
-                Text("NO.$rank", color = Color(0xFF111111), fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+        Box(Modifier.fillMaxWidth().height(214.dp).background(Color(0xFF0B0C10))) {
+            val cover = secureArtworkUrlTv(card.coverUrl)
+            if (cover.isNotBlank()) AsyncImage(
+                model = cover, contentDescription = card.title, contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (rank != null && rank > 0) {
+                Box(Modifier.align(Alignment.TopStart).padding(8.dp).background(
+                    when (rank) { 1 -> Color(0xFFD9AE45); 2 -> Color(0xFFB8C2CB); 3 -> Color(0xFFB77A4F); else -> Color(0xCC08090C) },
+                    RoundedCornerShape(5.dp),
+                ).padding(horizontal = 7.dp, vertical = 4.dp)) {
+                    Text("NO.$rank", color = Color(0xFF111111), fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                }
             }
         }
         Column(
-            Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Color(0xCC08090C)).padding(horizontal = 12.dp, vertical = 11.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            Modifier.fillMaxWidth().weight(1f).background(Color(0xFF17191F)).padding(horizontal = 11.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Text(card.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(card.episodeCount.takeIf { it > 0 }?.let { "全${it}集" } ?: "短剧", color = Color(0xFFB9C1CD), fontSize = 12.sp)
+            Text(card.title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.weight(1f))
+            Text(card.episodeCount.takeIf { it > 0 }?.let { "全${it}集" } ?: "短剧", color = Color(0xFFB9C1CD), fontSize = 11.sp)
             if (favorite || following) Text(
                 listOfNotNull(if (favorite) "★ 收藏" else null, if (following) "追更中" else null).joinToString(" · "),
-                color = Color(0xFF9BD66E), fontSize = 10.sp,
+                color = Color(0xFF9BD66E), fontSize = 10.sp, maxLines = 1,
             )
         }
     }
