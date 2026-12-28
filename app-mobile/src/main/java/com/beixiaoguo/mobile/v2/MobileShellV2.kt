@@ -2,6 +2,22 @@
 
 package com.beixiaoguo.mobile.v2
 
+import com.beixiaoguo.mobile.v2.ui.EmptyView
+
+import com.beixiaoguo.mobile.v2.ui.PosterGrid
+
+import com.beixiaoguo.mobile.v2.ui.DramaGridCard
+
+import com.beixiaoguo.mobile.v2.ui.HistoryWatchCardV2
+
+import com.beixiaoguo.mobile.v2.ui.fullLine
+
+import com.beixiaoguo.mobile.v2.ui.AppRoute as UiAppRoute
+
+import com.beixiaoguo.mobile.v2.ui.AppTab as UiAppTab
+
+import com.beixiaoguo.mobile.v2.ui.AppRouter as UiAppRouter
+
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -65,6 +81,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -792,7 +809,7 @@ private fun MineScreenV2(
                         Text("长按操作", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
                     }
                 }
-                com.beixiaoguo.mobile.v2.ui.fullLine("mine-recent-row") {
+                fullLine("mine-recent-row") {
                     androidx.compose.foundation.lazy.LazyRow(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -812,7 +829,7 @@ private fun MineScreenV2(
                 }
             }
             if (following.isNotEmpty()) {
-                com.beixiaoguo.mobile.v2.ui.fullLine("mine-following-heading") {
+                fullLine("mine-following-heading") {
                     Text("追更预约", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
                 }
@@ -826,7 +843,7 @@ private fun MineScreenV2(
                 }
             }
             if (favorites.isNotEmpty()) {
-                com.beixiaoguo.mobile.v2.ui.fullLine("mine-favorites-heading") {
+                fullLine("mine-favorites-heading") {
                     Text("我的收藏", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
                 }
@@ -840,7 +857,7 @@ private fun MineScreenV2(
                 }
             }
             if (ignored.isNotEmpty()) {
-                com.beixiaoguo.mobile.v2.ui.fullLine("mine-ignored-heading") {
+                fullLine("mine-ignored-heading") {
                     Text("不感兴趣", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
                 }
@@ -854,11 +871,11 @@ private fun MineScreenV2(
                 }
             }
             if (following.isEmpty() && favorites.isEmpty() && ignored.isEmpty() && recentPreview.isEmpty()) {
-                com.beixiaoguo.mobile.v2.ui.fullLine("mine-empty") {
+                fullLine("mine-empty") {
                     com.beixiaoguo.mobile.v2.ui.EmptyView(Icons.Outlined.StarOutline, "片单还是空的", "浏览短剧后可以收藏或追更")
                 }
             }
-            if (message.isNotBlank()) com.beixiaoguo.mobile.v2.ui.fullLine("mine-message") {
+            if (message.isNotBlank()) fullLine("mine-message") {
                 Text(message, color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth().padding(16.dp))
             }
         }
