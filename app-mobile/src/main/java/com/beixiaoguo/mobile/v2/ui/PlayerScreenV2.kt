@@ -108,6 +108,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -817,7 +818,7 @@ private fun EpisodePickerContentsV2(
                 items((0 until segmentCount).toList(), key = { it }) { segment ->
                     val first = segment * 100 + 1
                     val last = minOf((segment + 1) * 100, episodeCount)
-                    FilterPillV2("$first–$last 集", safeSegment == segment) { onSegmentChange(segment) }
+                    PlayerFilterPillV2("$first–$last 集", safeSegment == segment) { onSegmentChange(segment) }
                 }
             }
         }
@@ -907,7 +908,7 @@ private fun FullscreenSeekBarOverlay(
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onForward) { Text("+10s", color = Color.White, fontSize = 12.sp) }
         }
-        if (duration > 0L) FineSeekBarV2(
+        if (duration > 0L) FullscreenFineSeekBarV2(
             currentPositionMs = position.positionMs,
             durationMs = duration,
             onSeek = onSeek,
@@ -915,6 +916,105 @@ private fun FullscreenSeekBarOverlay(
             modifier = Modifier.fillMaxWidth(),
         )
     }
+}
+
+
+@Composable
+private fun PlayerFilterPillV2(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(24.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        tonalElevation = if (selected) 2.dp else 0.dp) {
+        Text(label, modifier = Modifier.padding(horizontal = 15.dp, vertical = 9.dp), fontSize = 12.sp, maxLines = 1)
+    }
+}
+
+/** Thin, touch-friendly player progress control. Position collection stays in the leaf composable. */
+@Composable
+private fun FullscreenFineSeekBarV2(
+    currentPositionMs: Long,
+    durationMs: Long,
+    onSeek: (Long) -> Unit,
+    onScrubbing: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (durationMs <= 0L) return
+    var dragging by remember(durationMs) { mutableStateOf(false) }
+    var previewPositionMs by remember(durationMs) { mutableStateOf(currentPositionMs.coerceIn(0L, durationMs)) }
+    fun seekAt(x: Float, width: Float) {
+        if (width <= 0f) return
+        val fraction = (x / width).coerceIn(0f, 1f)
+        val target = (durationMs.toDouble() * fraction.toDouble()).toLong().coerceIn(0L, durationMs)
+        previewPositionMs = target
+        onSeek(target)
+    }
+    val positionForDraw = if (dragging) previewPositionMs else currentPositionMs.coerceIn(0L, durationMs)
+    val fraction = (positionForDraw.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    Box(modifier.fillMaxWidth().height(if (dragging) 34.dp else 20.dp)) {
+        androidx.compose.foundation.Canvas(
+            Modifier.fillMaxWidth().height(20.dp).align(Alignment.Center)
+                .pointerInput(durationMs) {
+                    detectTapGestures { offset -> seekAt(offset.x, size.width.toFloat()) }
+                }
+                .pointerInput(durationMs) {
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            dragging = true
+                            previewPositionMs = currentPositionMs.coerceIn(0L, durationMs)
+                            onScrubbing(true)
+                            seekAt(offset.x, size.width.toFloat())
+                        },
+                        onDragEnd = { dragging = false; onScrubbing(false) },
+                        onDragCancel = { dragging = false; onScrubbing(false) },
+                    ) { change, _ ->
+                        seekAt(change.position.x, size.width.toFloat())
+                        change.consume()
+                    }
+                },
+        ) {
+            val y = size.height / 2f
+            val progressWidth = size.width * fraction
+            drawLine(
+                color = Color.White.copy(alpha = 0.32f),
+                start = Offset(0f, y), end = Offset(size.width, y),
+                strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round,
+            )
+            if (progressWidth > 0f) drawLine(
+                color = Color(0xFF8BCF55),
+                start = Offset(0f, y), end = Offset(progressWidth, y),
+                strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round,
+            )
+            drawCircle(
+                color = if (dragging) Color(0xFFB4EA82) else Color.White,
+                radius = (if (dragging) 4.dp else 2.5.dp).toPx(),
+                center = Offset(progressWidth.coerceIn(0f, size.width), y),
+            )
+        }
+        if (dragging) {
+            Surface(
+                modifier = Modifier.align(Alignment.TopCenter),
+                shape = RoundedCornerShape(8.dp),
+                color = Color.Black.copy(alpha = 0.82f),
+                contentColor = Color.White,
+            ) {
+                Text(
+                    formatFullscreenSeekTimeV2(previewPositionMs),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                    fontSize = 10.sp,
+                )
+            }
+        }
+    }
+}
+
+
+private fun formatFullscreenSeekTimeV2(ms: Long): String {
+    val seconds = ms.coerceAtLeast(0L) / 1000L
+    val hours = seconds / 3600L
+    val minutes = (seconds % 3600L) / 60L
+    val rest = seconds % 60L
+    return if (hours > 0L) "%d:%02d:%02d".format(Locale.ROOT, hours, minutes, rest)
+    else "%d:%02d".format(Locale.ROOT, minutes, rest)
 }
 
 @Composable
