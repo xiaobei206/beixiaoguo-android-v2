@@ -226,6 +226,9 @@ fun MobileShellV2(
     handoffEnabled: Boolean = false,
     onHandoffEnabledChange: (Boolean) -> Unit = {},
     handoffNetwork: LanHandoffNetworkV2? = null,
+    diagnosticsEnabled: Boolean = false,
+    onDiagnosticsEnabledChange: (Boolean) -> Unit = {},
+    diagnosticInboxRevision: Int = 0,
 ) {
     val feedState by viewModel.state.collectAsState()
     val records by libraryStore.records.collectAsState()
@@ -403,6 +406,9 @@ fun MobileShellV2(
                         onCheckUpdate = onCheckUpdate,
                         handoffEnabled = handoffEnabled,
                         onHandoffEnabledChange = onHandoffEnabledChange,
+                        diagnosticsEnabled = diagnosticsEnabled,
+                        onDiagnosticsEnabledChange = onDiagnosticsEnabledChange,
+                        diagnosticInboxRevision = diagnosticInboxRevision,
                     )
                     }
                 }
@@ -660,6 +666,9 @@ private fun MineScreenV2(
     onCheckUpdate: () -> Unit,
     handoffEnabled: Boolean,
     onHandoffEnabledChange: (Boolean) -> Unit,
+    diagnosticsEnabled: Boolean,
+    onDiagnosticsEnabledChange: (Boolean) -> Unit,
+    diagnosticInboxRevision: Int,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -675,9 +684,6 @@ private fun MineScreenV2(
     var inboxVisible by remember { mutableStateOf(false) }
     var licenseVisible by remember { mutableStateOf(false) }
     var licenseText by remember { mutableStateOf("") }
-    var receiveDiagnostics by remember {
-        mutableStateOf(context.getSharedPreferences("beixiaoguo-v2-diagnostics", Context.MODE_PRIVATE).getBoolean("receive", false))
-    }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) scope.launch {
             val raw = runCatching { libraryStore.exportBackupJson() }.getOrElse { message = "导出失败：" + it.javaClass.simpleName; return@launch }
@@ -731,9 +737,8 @@ private fun MineScreenV2(
                     DropdownMenuItem(text = { Text("播放引擎设置") }, onClick = { menuExpanded = false; settingsDialog = true })
                     DropdownMenuItem(text = { Text("立即检查更新") }, onClick = { menuExpanded = false; onCheckUpdate() })
                     DropdownMenuItem(text = { Text(if (handoffEnabled) "局域网接力：开启" else "局域网接力：关闭") }, onClick = { menuExpanded = false; onHandoffEnabledChange(!handoffEnabled) })
-                    DropdownMenuItem(text = { Text(if (receiveDiagnostics) "接收诊断：开启" else "接收诊断：关闭") }, onClick = {
-                        receiveDiagnostics = !receiveDiagnostics
-                        context.getSharedPreferences("beixiaoguo-v2-diagnostics", Context.MODE_PRIVATE).edit().putBoolean("receive", receiveDiagnostics).apply()
+                    DropdownMenuItem(text = { Text(if (diagnosticsEnabled) "接收诊断：开启" else "接收诊断：关闭") }, onClick = {
+                        onDiagnosticsEnabledChange(!diagnosticsEnabled)
                         menuExpanded = false
                     })
                     DropdownMenuItem(text = { Text("诊断与日志中心") }, onClick = {
@@ -901,12 +906,37 @@ private fun MineScreenV2(
         }) { Text("复制报告") } },
         dismissButton = { TextButton(onClick = { diagnosticsVisible = false }) { Text("关闭") } },
     )
-    if (inboxVisible) AlertDialog(
-        onDismissRequest = { inboxVisible = false },
-        title = { Text("诊断收件箱") },
-        text = { Text(if (receiveDiagnostics) "已允许接收诊断报告。此版本只保存接收偏好，暂无待处理报告。" else "诊断接收目前关闭。可在右上角菜单中开启。") },
-        confirmButton = { TextButton(onClick = { inboxVisible = false }) { Text("关闭") } },
-    )
+    if (inboxVisible) {
+        val inbox = remember(inboxVisible, diagnosticInboxRevision) {
+            com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReceiverV2.readInbox(context)
+        }
+        AlertDialog(
+            onDismissRequest = { inboxVisible = false },
+            title = { Text("诊断收件箱（${inbox.size}）") },
+            text = {
+                if (inbox.isEmpty()) {
+                    Text(if (diagnosticsEnabled) "接收器已启用，暂无已接收报告。" else "暂无报告。可在右上角菜单启用局域网诊断接收。")
+                } else {
+                    Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        inbox.take(20).forEach { item ->
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(item.sourceName + " · " + item.receivedAt, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                                Text(item.report.take(1200), fontSize = 10.sp, maxLines = 6, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                androidx.compose.material3.HorizontalDivider()
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReceiverV2.clearInbox(context)
+                    inboxVisible = false
+                }) { Text("清空并关闭") }
+            },
+            dismissButton = { TextButton(onClick = { inboxVisible = false }) { Text("关闭") } },
+        )
+    }
 }
 
 @Composable

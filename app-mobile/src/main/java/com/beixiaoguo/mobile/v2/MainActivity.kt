@@ -26,6 +26,7 @@ import com.beixiaoguo.mobile.v2.update.UpdateDialog
 import com.beixiaoguo.mobile.v2.update.UpdateInfo
 import com.beixiaoguo.mobile.v2.update.UpdateUiState
 import com.beixiaoguo.player.v2.LanHandoffNetworkV2
+import com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReceiverV2
 import com.beixiaoguo.mobile.v2.ui.BeixiaoguoTheme
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
@@ -45,6 +46,9 @@ class MainActivity : ComponentActivity() {
     private var installReceiverRegistered = false
     private var handoffEnabled by mutableStateOf(false)
     private var handoffNetwork by mutableStateOf<LanHandoffNetworkV2?>(null)
+    private var diagnosticsEnabled by mutableStateOf(false)
+    private var diagnosticInboxRevision by androidx.compose.runtime.mutableIntStateOf(0)
+    private var diagnosticReceiver: PhoneDiagnosticReceiverV2? = null
 
     private val installStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -79,6 +83,8 @@ class MainActivity : ComponentActivity() {
         val app = application as BeixiaoguoMobileApp
         handoffEnabled = getSharedPreferences("beixiaoguo-v2-handoff", MODE_PRIVATE)
             .getBoolean("enabled", false)
+        diagnosticsEnabled = getSharedPreferences("beixiaoguo-v2-diagnostics", MODE_PRIVATE)
+            .getBoolean("receive", false)
         val playerFactory = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 if (modelClass.isAssignableFrom(PlayerViewModel::class.java)) {
@@ -111,6 +117,9 @@ class MainActivity : ComponentActivity() {
                         handoffEnabled = handoffEnabled,
                         onHandoffEnabledChange = ::updateHandoffEnabled,
                         handoffNetwork = handoffNetwork,
+                        diagnosticsEnabled = diagnosticsEnabled,
+                        onDiagnosticsEnabledChange = ::updateDiagnosticsEnabled,
+                        diagnosticInboxRevision = diagnosticInboxRevision,
                     )
                     updateUiState?.let { state ->
                         UpdateDialog(
@@ -146,6 +155,7 @@ class MainActivity : ComponentActivity() {
         )
         installReceiverRegistered = true
         if (handoffEnabled) startHandoffNetwork()
+        if (diagnosticsEnabled) startDiagnosticReceiver()
         reconcileInstallStatus()
     }
 
@@ -165,6 +175,7 @@ class MainActivity : ComponentActivity() {
             installReceiverRegistered = false
         }
         stopHandoffNetwork()
+        stopDiagnosticReceiver()
         super.onStop()
         playerViewModel?.pauseForBackground()
         val app = application as BeixiaoguoMobileApp
@@ -185,12 +196,39 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun updateDiagnosticsEnabled(enabled: Boolean) {
+        diagnosticsEnabled = enabled
+        getSharedPreferences("beixiaoguo-v2-diagnostics", MODE_PRIVATE).edit()
+            .putBoolean("receive", enabled)
+            .apply()
+        if (!enabled) {
+            stopDiagnosticReceiver()
+        } else if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            startDiagnosticReceiver()
+        }
+    }
+
+    private fun startDiagnosticReceiver() {
+        if (!diagnosticsEnabled || diagnosticReceiver != null) return
+        val receiver = PhoneDiagnosticReceiverV2(applicationContext)
+        diagnosticReceiver = receiver
+        receiver.start {
+            runOnUiThread { diagnosticInboxRevision++ }
+        }
+    }
+
+    private fun stopDiagnosticReceiver() {
+        val current = diagnosticReceiver ?: return
+        diagnosticReceiver = null
+        current.stop()
+    }
+
     private fun startHandoffNetwork() {
         if (!handoffEnabled || handoffNetwork != null) return
         val feed = feedViewModel ?: return
         val tablet = resources.configuration.smallestScreenWidthDp >= 600
         val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "unknown"
-        val displayName = (Build.MANUFACTURER + " " + Build.MODEL).trim().take(60)
+        val displayName = com.beixiaoguo.mobile.v2.cast.RelayDeviceNames.currentPhoneModel()
         val network = LanHandoffNetworkV2(
             context = this,
             advertisedServiceType = LanHandoffNetworkV2.PHONE_SERVICE_TYPE,
