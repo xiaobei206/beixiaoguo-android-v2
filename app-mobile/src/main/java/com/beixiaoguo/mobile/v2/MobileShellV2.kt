@@ -2,6 +2,14 @@
 
 package com.beixiaoguo.mobile.v2
 
+import com.beixiaoguo.mobile.v2.ui.PlaybackStatsOverlayV2
+
+import androidx.compose.animation.slideOutVertically
+
+import androidx.compose.animation.slideInVertically
+
+import androidx.compose.animation.AnimatedVisibility
+
 import com.beixiaoguo.mobile.v2.ui.EmptyView
 
 import com.beixiaoguo.mobile.v2.ui.PosterGrid
@@ -305,6 +313,7 @@ fun MobileShellV2(
     val feedVisible = fullscreenSession == null && selectedCard == null && tab == MobileTabV2.FEED
     LaunchedEffect(feedVisible) { viewModel.onFeedVisibilityChanged(feedVisible) }
 
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -336,25 +345,7 @@ fun MobileShellV2(
     ) { innerPadding ->
         Box(Modifier.fillMaxSize().padding(bottom = innerPadding.calculateBottomPadding()).background(MaterialTheme.colorScheme.background)) {
             when {
-                fullscreenSession != null -> FullscreenPlayerScreenV2(
-                    session = fullscreenSession!!,
-                    viewModel = viewModel,
-                    catalog = catalog,
-                    onOpenSeriesResult = { result ->
-                        viewModel.closeFullscreenPlayback()
-                        router.openSeries(result)
-                    },
-                    handoffNetwork = handoffNetwork,
-                    playbackSettings = playbackSettings,
-                    danmakuEnabled = playbackSettings.danmakuEnabled,
-                    danmaku = feedState.danmaku,
-                    onClose = viewModel::closeFullscreenPlayback,
-                    onToggleDanmaku = viewModel::toggleDanmaku,
-                    onToggleAutoplay = viewModel::toggleFullscreenAutoplay,
-                    onCycleQuality = viewModel::cycleFullscreenQuality,
-                    onPlayEpisode = viewModel::playEpisodeFromFullscreen,
-                    onBuildDiagnostics = viewModel::buildDiagnosticsReport,
-                )
+                fullscreenSession != null -> Unit
                 selectedCard != null -> {
                     val card = selectedCard!!
                     when {
@@ -448,6 +439,37 @@ fun MobileShellV2(
     
         }
     }
+    AnimatedVisibility(
+        visible = fullscreenSession != null,
+        modifier = Modifier.fillMaxSize(),
+        enter = slideInVertically { it },
+        exit = slideOutVertically { it },
+    ) {
+        val activeSession = fullscreenSession
+        if (activeSession != null) {
+            FullscreenPlayerScreenV2(
+                session = activeSession,
+                viewModel = viewModel,
+                catalog = catalog,
+                onOpenSeriesResult = { result ->
+                    viewModel.closeFullscreenPlayback()
+                    router.openSeries(result)
+                },
+                handoffNetwork = handoffNetwork,
+                playbackSettings = playbackSettings,
+                danmakuEnabled = playbackSettings.danmakuEnabled,
+                danmaku = feedState.danmaku,
+                onClose = viewModel::closeFullscreenPlayback,
+                onToggleDanmaku = viewModel::toggleDanmaku,
+                onToggleAutoplay = viewModel::toggleFullscreenAutoplay,
+                onCycleQuality = viewModel::cycleFullscreenQuality,
+                onPlayEpisode = viewModel::playEpisodeFromFullscreen,
+                onBuildDiagnostics = viewModel::buildDiagnosticsReport,
+                onReadMediaProxyStatus = { gateway.mediaProxyStatusJson() },
+            )
+        }
+    }
+}
 }
 
 @Composable
@@ -1136,6 +1158,7 @@ private fun FullscreenPlayerScreenV2(
     onCycleQuality: () -> Unit,
     onPlayEpisode: (Int) -> Unit,
     onBuildDiagnostics: suspend () -> String,
+    onReadMediaProxyStatus: suspend () -> String,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1149,6 +1172,7 @@ private fun FullscreenPlayerScreenV2(
     var episodesVisible by remember { mutableStateOf(false) }
     var diagnostics by remember { mutableStateOf("") }
     var diagnosticsVisible by remember { mutableStateOf(false) }
+    var statsVisible by remember { mutableStateOf(false) }
     var sleepMinutes by rememberSaveable { mutableIntStateOf(0) }
     var orientationLocked by rememberSaveable { mutableStateOf(false) }
     var temporarilyFast by remember { mutableStateOf(false) }
@@ -1374,6 +1398,18 @@ private fun FullscreenPlayerScreenV2(
                 modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(8.dp)).padding(14.dp),
             )
         }
+        if (statsVisible) {
+            PlaybackStatsOverlayV2(
+                positionFlow = viewModel.position,
+                resolutionFallback = if (vw > 0 && vh > 0) "${vw}×${vh}" else "",
+                activeSlot = feedState.playerSnapshot.activeKey,
+                warmupSlot = feedState.playerSnapshot.warmupKey,
+                activeFirstFrameRendered = feedState.playerSnapshot.activeFirstFrameRendered,
+                warmupFirstFrameRendered = feedState.playerSnapshot.warmupFirstFrameRendered,
+                onReadMediaProxyStatus = onReadMediaProxyStatus,
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 74.dp),
+            )
+        }
         if (controlsVisible) {
             Column(
                 Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.58f)).padding(12.dp),
@@ -1420,7 +1456,15 @@ private fun FullscreenPlayerScreenV2(
                                 viewModel.setStopAtEndOfEpisode(!feedState.stopAtEndOfEpisode)
                                 Toast.makeText(context, if (!feedState.stopAtEndOfEpisode) "本集结束后停止连播" else "已取消本集结束停止", Toast.LENGTH_SHORT).show()
                             })
-                            DropdownMenuItem(text = { Text("Stats for nerds") }, onClick = {
+                            DropdownMenuItem(text = { Text("定时关闭：${if (sleepMinutes == 0) "不开启" else "${sleepMinutes} 分钟"}") }, onClick = {
+                                moreMenuExpanded = false
+                                sleepMinutes = when (sleepMinutes) { 0 -> 15; 15 -> 30; 30 -> 60; 60 -> 90; else -> 0 }
+                            })
+                            DropdownMenuItem(text = { Text(if (statsVisible) "关闭 Stats for nerds" else "Stats for nerds") }, onClick = {
+                                moreMenuExpanded = false
+                                statsVisible = !statsVisible
+                            })
+                            DropdownMenuItem(text = { Text("诊断报告 / 复制") }, onClick = {
                                 moreMenuExpanded = false
                                 scope.launch {
                                     diagnostics = runCatching { onBuildDiagnostics() }.getOrElse { "诊断失败：" + it.javaClass.simpleName }
@@ -1430,13 +1474,6 @@ private fun FullscreenPlayerScreenV2(
                             DropdownMenuItem(text = { Text(if (episodesVisible) "隐藏选集" else "显示选集") }, onClick = { moreMenuExpanded = false; episodesVisible = !episodesVisible })
                         }
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Button(onClick = { viewModel.seekFullscreenBy(-15_000L) }) { Text("⏪15s") }
-                    Button(onClick = viewModel::toggleFullscreenPlayback) { Text(if (playerState.isPlaying) "暂停" else "播放") }
-                    Button(onClick = { viewModel.seekFullscreenBy(15_000L) }) { Text("15s⏩") }
-                    Button(onClick = onCycleQuality) { Text("画质") }
-                    Button(onClick = { episodesVisible = true }) { Text("选集") }
                 }
             }
             Column(
@@ -1448,27 +1485,27 @@ private fun FullscreenPlayerScreenV2(
                     fallbackDurationMs = session.media.durationMs,
                     onSeek = viewModel::seekFullscreen,
                     onScrubbing = viewModel::setScrubbingSeekMode,
+                    onReplay = { viewModel.seekFullscreenBy(-10_000L) },
+                    onForward = { viewModel.seekFullscreenBy(10_000L) },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(Modifier.weight(1f))
-                    OutlinedButton(onClick = { viewModel.setFullscreenSpeed(nextSpeed(playbackSettings.speed)) }) { Text("%.2f".format(Locale.ROOT, playbackSettings.speed) + "×") }
-                    OutlinedButton(onClick = onToggleAutoplay) { Text(if (playbackSettings.autoplay) "连播开" else "连播关") }
-                    OutlinedButton(onClick = onToggleDanmaku) { Text(if (danmakuEnabled) "弹幕开" else "弹幕关") }
-                    OutlinedButton(onClick = { sleepMinutes = when (sleepMinutes) { 0 -> 15; 15 -> 30; 30 -> 60; else -> 0 } }) {
-                        Text(if (sleepMinutes == 0) "定时" else "${sleepMinutes}分")
+                androidx.compose.material3.Surface(
+                    onClick = { episodesVisible = true },
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = RoundedCornerShape(4.dp),
+                    color = Color(0xFF262626),
+                    contentColor = Color.White,
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("选集 · 全 ${session.detail.episodes.size} 集", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.weight(1f))
+                        Text("⌃", fontSize = 18.sp)
                     }
-                    OutlinedButton(onClick = { viewModel.setStopAtEndOfEpisode(!feedState.stopAtEndOfEpisode) }) {
-                        Text(if (feedState.stopAtEndOfEpisode) "播完停止：开" else "播完停止")
-                    }
-                    OutlinedButton(onClick = {
-                        scope.launch {
-                            diagnostics = runCatching { onBuildDiagnostics() }.getOrElse { "诊断失败：" + it.javaClass.simpleName }
-                            diagnosticsVisible = true
-                        }
-                    }) { Text("Stats") }
                 }
-                if (handoffDevices.isNotEmpty()) {
+            if (handoffDevices.isNotEmpty()) {
                     Text("局域网接力设备", color = Color.White, fontSize = 11.sp)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(handoffDevices, key = { it.deviceId }) { target ->
@@ -1602,31 +1639,28 @@ private fun FullscreenPlayerScreenV2(
                         Spacer(Modifier.weight(1f))
                         TextButton(onClick = { episodesVisible = false }) { Text("关闭") }
                     }
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 470.dp).padding(bottom = 20.dp)) {
-                        itemsIndexed(session.detail.episodes) { index, episode ->
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (index == session.episodeIndex) Color(0xFF30452C) else Color.Transparent)
-                                    .clickable(enabled = episode.playable) { episodesVisible = false; onPlayEpisode(index) }
-                                    .padding(horizontal = 10.dp, vertical = 11.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 40.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 470.dp).padding(bottom = 20.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        gridItemsIndexed(session.detail.episodes, key = { _, episode -> episode.id }) { index, episode ->
+                            Column(
+                                Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(6.dp))
+                                    .background(if (index == session.episodeIndex) Color(0xFF30452C) else Color(0xFF24242A))
+                                    .clickable(enabled = episode.playable) { episodesVisible = false; onPlayEpisode(index) },
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text(
-                                    (index + 1).toString().padStart(2, '0'),
-                                    modifier = Modifier.padding(end = 12.dp),
-                                    color = if (index == session.episodeIndex) Color(0xFFB8E5C5) else Color(0xFFB5B7BF),
+                                    if (index == session.episodeIndex) "✓" else (index + 1).toString(),
+                                    color = if (index == session.episodeIndex) Color(0xFFB8E5C5) else if (episode.playable) Color.White else Color(0xFFECA6A6),
                                     fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
                                 )
-                                Text(
-                                    episode.title,
-                                    modifier = Modifier.weight(1f),
-                                    color = if (index == session.episodeIndex) Color(0xFFB8E5C5) else Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (index == session.episodeIndex) Text("播放中", color = Color(0xFFB8E5C5), fontSize = 11.sp)
-                                else if (!episode.playable) Text("不可播", color = Color(0xFFECA6A6), fontSize = 11.sp)
+                                if (!episode.playable) Text("🔒", fontSize = 8.sp, lineHeight = 9.sp)
                             }
                         }
                     }
@@ -1739,22 +1773,26 @@ private fun FullscreenSeekBarOverlay(
     fallbackDurationMs: Long,
     onSeek: (Long) -> Unit,
     onScrubbing: (Boolean) -> Unit,
+    onReplay: () -> Unit,
+    onForward: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val position by positionFlow.collectAsState()
     val duration = position.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onReplay) { Text("−10s", color = Color.White, fontSize = 12.sp) }
+            Spacer(Modifier.weight(1f))
+            Text(formatTimeV2(position.positionMs) + " / " + formatTimeV2(duration), color = Color.White, fontSize = 11.sp, maxLines = 1)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onForward) { Text("+10s", color = Color.White, fontSize = 12.sp) }
+        }
         if (duration > 0L) FineSeekBarV2(
             currentPositionMs = position.positionMs,
             durationMs = duration,
             onSeek = onSeek,
             onScrubbing = onScrubbing,
             modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            formatTimeV2(position.positionMs) + " / " + formatTimeV2(duration),
-            color = Color.White,
-            fontSize = 11.sp,
         )
     }
 }
