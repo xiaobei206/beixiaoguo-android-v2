@@ -783,7 +783,7 @@ private fun MineScreenV2(
                         checked = handoffEnabled,
                         onCheckedChange = { onHandoffEnabledChange(it); menuExpanded = false },
                     )
-                    com.beixiaoguo.mobile.v2.ui.MineMenuSwitchRow(
+                    MineMenuSwitchRow(
                         label = "接收诊断",
                         checked = diagnosticsEnabled,
                         onCheckedChange = { onDiagnosticsEnabledChange(it); menuExpanded = false },
