@@ -56,6 +56,10 @@ data class TvUiState(
     val searchResults: List<WorkCardV2> = emptyList(),
     val searchLoading: Boolean = false,
     val searchError: String = "",
+    val searchSubmittedQuery: String = "",
+    val searchSuggestions: List<String> = emptyList(),
+    val hotSearchTerms: List<String> = emptyList(),
+    val searchHistory: List<String> = emptyList(),
     val error: String = "",
     val playbackError: String = "",
     val danmaku: List<DanmakuMessageV2> = emptyList(),
@@ -91,6 +95,7 @@ class TvViewModel(
     private var fallbackInProgressStreamId: String? = null
     private var queryCursor = ""
     private var searchCursor = ""
+    private var searchSuggestionJob: Job? = null
     private var detailJob: kotlinx.coroutines.Job? = null
     private var mediaChangeJob: Job? = null
     private var playGeneration: Long = 0L
@@ -172,6 +177,12 @@ class TvViewModel(
         }
         viewModelScope.launch {
             awaitLibraryReady()
+            libraryStore.searchHistory.collect { history ->
+                mutableState.value = mutableState.value.copy(searchHistory = history)
+            }
+        }
+        viewModelScope.launch {
+            awaitLibraryReady()
             libraryStore.playbackSettings.collect { settings ->
                 val previous = mutableState.value
                 pool.setSpeed(settings.speed)
@@ -249,21 +260,62 @@ class TvViewModel(
     }
 
     fun setQuery(query: String) {
-        mutableState.value = mutableState.value.copy(query = query.take(128))
+        val normalized = query.take(128)
+        if (mutableState.value.query == normalized) return
+        mutableState.value = mutableState.value.copy(query = normalized)
+    }
+
+    fun loadSearchSuggestions(prefix: String) {
+        searchSuggestionJob?.cancel()
+        val normalized = prefix.trim().take(128)
+        searchSuggestionJob = viewModelScope.launch {
+            if (normalized.isNotBlank()) delay(180L)
+            val raw = runCatching {
+                if (normalized.isBlank()) catalog.hotSearchJson() else catalog.searchSuggestionsJson(normalized)
+            }.getOrDefault("")
+            val terms = parseDiscoveryTermsV2(raw)
+            if (normalized.isBlank()) {
+                mutableState.value = mutableState.value.copy(hotSearchTerms = terms, searchSuggestions = emptyList())
+            } else if (mutableState.value.query.trim() == normalized) {
+                mutableState.value = mutableState.value.copy(searchSuggestions = terms)
+            }
+        }
+    }
+
+    fun clearSearchHistory() {
+        viewModelScope.launch {
+            runCatching {
+                awaitLibraryReady()
+                libraryStore.clearSearchHistory()
+            }
+        }
     }
 
     fun search() {
         val query = mutableState.value.query.trim()
         if (query.isEmpty()) {
-            mutableState.value = mutableState.value.copy(searchResults = emptyList(), searchLoading = false, searchError = "")
+            mutableState.value = mutableState.value.copy(
+                searchResults = emptyList(),
+                searchLoading = false,
+                searchError = "",
+                searchSubmittedQuery = "",
+            )
             return
         }
         viewModelScope.launch {
             mutableState.value = mutableState.value.copy(searchLoading = true, searchError = "")
             try {
+                awaitLibraryReady()
+                libraryStore.addSearchHistory(query)
                 val page = catalog.searchPage(query)
                 searchCursor = page.cursor
-                mutableState.value = mutableState.value.copy(searchResults = page.items, searchLoading = false, searchError = "")
+                mutableState.value = mutableState.value.copy(
+                    searchResults = page.items,
+                    searchLoading = false,
+                    searchError = "",
+                    searchSubmittedQuery = query,
+                    searchSuggestions = emptyList(),
+                )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -917,4 +969,42 @@ private fun cardFromLibraryRecordV2(record: LibraryRecord): WorkCardV2 {
     } else {
         WorkCardV2(id = record.workId, title = record.title, coverUrl = record.coverUrl, episodeCount = record.episodeCount)
     }
+}
+
+private fun parseDiscoveryTermsV2(raw: String): List<String> {
+    val output = linkedSetOf<String>()
+    val collectionKeys = setOf(
+        "data", "result", "payload", "guesses", "items", "list", "suggestions",
+        "keywords", "hot_search", "hotSearch", "words", "history", "series",
+        "work", "works", "results",
+    )
+    fun add(value: String?) {
+        val term = value?.trim()?.take(80).orEmpty()
+        if (term.isNotBlank() && term != "null" && term.none { Character.isISOControl(it) }) output += term
+    }
+    fun visit(value: Any?, depth: Int) {
+        if (depth > 5 || output.size >= 24 || value == null) return
+        when (value) {
+            is org.json.JSONObject -> {
+                for (key in listOf("title", "text", "keyword", "name", "word", "query", "hot_word", "hotWord")) {
+                    add(value.opt(key)?.toString())
+                }
+                for (key in collectionKeys) {
+                    if (output.size >= 24) break
+                    visit(value.opt(key), depth + 1)
+                }
+            }
+            is org.json.JSONArray -> {
+                for (index in 0 until minOf(value.length(), 60)) {
+                    if (output.size >= 24) break
+                    visit(value.opt(index), depth + 1)
+                }
+            }
+            is String -> add(value)
+        }
+    }
+    val array = runCatching { org.json.JSONArray(raw) }.getOrNull()
+    if (array != null) visit(array, 0)
+    else runCatching { org.json.JSONObject(raw) }.getOrNull()?.let { visit(it, 0) }
+    return output.take(24)
 }

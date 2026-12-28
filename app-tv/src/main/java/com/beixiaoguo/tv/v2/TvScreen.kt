@@ -195,9 +195,19 @@ private fun TvSearchPage(
 ) {
     val state by viewModel.state.collectAsState()
     var query by remember { mutableStateOf(state.query) }
+    fun submit(term: String = query) {
+        query = term.trim().take(128)
+        viewModel.setQuery(query)
+        viewModel.search()
+    }
+    LaunchedEffect(query) {
+        viewModel.setQuery(query)
+        viewModel.loadSearchSuggestions(query)
+    }
+
     Column(
         Modifier.fillMaxSize().background(Color(0xFF08090C)).padding(horizontal = 32.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             TextButton(onClick = onBack) { Text("‹ 返回") }
@@ -210,11 +220,46 @@ private fun TvSearchPage(
                 label = { Text("剧名 / 关键词") },
                 singleLine = true,
             )
-            Button(onClick = { viewModel.setQuery(query); viewModel.search() }) { Text("搜索") }
+            Button(onClick = { submit() }) { Text("搜索") }
         }
+
+        if (query.isBlank()) {
+            if (state.searchHistory.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("搜索历史", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = viewModel::clearSearchHistory) { Text("清空历史") }
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.searchHistory, key = { it }) { term ->
+                        OutlinedButton(onClick = { submit(term) }) { Text(term, maxLines = 1) }
+                    }
+                }
+            }
+            if (state.hotSearchTerms.isNotEmpty()) {
+                Text("热门搜索", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.hotSearchTerms, key = { it }) { term ->
+                        OutlinedButton(onClick = { submit(term) }) { Text(term, maxLines = 1) }
+                    }
+                }
+            }
+        } else if (state.searchSubmittedQuery != query && state.searchSuggestions.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("搜索联想", color = Color.LightGray, fontSize = 12.sp)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.searchSuggestions, key = { it }) { term ->
+                        OutlinedButton(onClick = { submit(term) }) { Text(term, maxLines = 1) }
+                    }
+                }
+            }
+        }
+
         if (state.searchError.isNotBlank()) Text(state.searchError, color = Color(0xFFFFD180))
         if (state.searchLoading) Text("搜索中…", color = Color.LightGray)
-        if (state.searchResults.isEmpty() && !state.searchLoading) Text("输入关键词并搜索", color = Color.LightGray)
+        if (state.searchSubmittedQuery.isNotBlank() && state.searchResults.isEmpty() && !state.searchLoading && state.searchError.isBlank()) {
+            Text("没有找到相关短剧，换个关键词试试。", color = Color.LightGray)
+        }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             items(state.searchResults, key = { it.hardKey }) { card ->
                 TvShelfCardV2(
