@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.calculateBottomPadding
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -100,6 +101,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
@@ -370,12 +372,23 @@ fun MobileShellV2(
                         onOpenSeries = { selectedCard = it },
                         onOpenFullscreen = viewModel::loadDetailAndStartFullscreen,
                     )
-                    MobileTabV2.RANK -> RankingScreenV2(catalog, onOpenSeries = { selectedCard = it })
-                    MobileTabV2.NEW -> NewReleaseScreenV2(catalog, onOpenSeries = { selectedCard = it })
-                    MobileTabV2.SEARCH -> SearchScreenV2(
+                    MobileTabV2.RANK -> com.beixiaoguo.mobile.v2.ui.RankingScreenV2(
+                        catalog = catalog,
+                        libraryStore = libraryStore,
+                        viewModel = viewModel,
+                        onOpenSeries = { selectedCard = it },
+                    )
+                    MobileTabV2.NEW -> com.beixiaoguo.mobile.v2.ui.NewReleasesScreenV2(
+                        catalog = catalog,
+                        libraryStore = libraryStore,
+                        viewModel = viewModel,
+                        onOpenSeries = { selectedCard = it },
+                    )
+                    MobileTabV2.SEARCH -> com.beixiaoguo.mobile.v2.ui.SearchScreenV2(
                         catalog = catalog,
                         libraryStore = libraryStore,
                         history = libraryStore.searchHistory.collectAsState().value,
+                        viewModel = viewModel,
                         onOpenSeries = { selectedCard = it },
                     )
                     MobileTabV2.MINE -> MineScreenV2(
@@ -918,16 +931,14 @@ private fun SeriesScreenV2(
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("‹ 返回") }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = onToggleFavorite) { Text(if (record?.isFavorite == true) "★ 已收藏" else "☆ 收藏") }
-            TextButton(onClick = onToggleFollowing) { Text(if (record?.isFollowing == true) "已追更" else "＋ 追更") }
         }
-        Box(Modifier.fillMaxWidth().height(250.dp).background(Color(0xFF121410))) {
+        Box(Modifier.fillMaxWidth().height(250.dp).background(MaterialTheme.colorScheme.background)) {
             val safeCover = secureArtworkUrl(card.coverUrl)
             if (safeCover.isNotBlank()) AsyncImage(
                 model = safeCover, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                modifier = Modifier.matchParentSize().alpha(0.36f),
+                modifier = Modifier.matchParentSize().blur(24.dp).alpha(0.48f),
             )
-            Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0x22121410), Color(0xFF121410)))))
+            Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, MaterialTheme.colorScheme.background.copy(alpha = 0.52f), MaterialTheme.colorScheme.background))))
             Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.Bottom) {
                 AsyncImage(
                     model = safeCover, contentDescription = card.title, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
@@ -939,6 +950,31 @@ private fun SeriesScreenV2(
                     Text(detail.synopsis.ifBlank { card.description }.take(420), color = Color(0xFFD4D6CD), fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
                     Text(if ((record?.lastEpisodeNumber ?: 0) > 0) "继续观看：第 ${record?.lastEpisodeNumber} 集" else "长按选集标记已看", color = Color(0xFF9BD66E), fontSize = 11.sp)
                 }
+            }
+        }
+        val resumeEpisodeIndex = detail.episodes.indexOfFirst { it.id == record?.lastEpisodeId }
+            .takeIf { it >= 0 } ?: 0
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = { if (detail.episodes.isNotEmpty()) onPlayEpisode(resumeEpisodeIndex) },
+                enabled = detail.episodes.any { it.playable },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Text(if ((record?.lastEpisodeNumber ?: 0) > 0) "继续看第 ${record?.lastEpisodeNumber} 集" else "播放第 1 集")
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onToggleFavorite, modifier = Modifier.weight(1f)) {
+                    Text(if (record?.isFavorite == true) "★ 已收藏" else "☆ 收藏")
+                }
+                OutlinedButton(onClick = onToggleFollowing, modifier = Modifier.weight(1f)) {
+                    Text(if (record?.isFollowing == true) "已追更" else "＋ 追更")
+                }
+            }
+            OutlinedButton(onClick = onToggleFollowing, modifier = Modifier.fillMaxWidth()) {
+                Text("追更（上新后提醒）")
             }
         }
         if (seasons.size > 1) {
@@ -965,7 +1001,7 @@ private fun SeriesScreenV2(
             }
         }
         androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 65.dp),
+            columns = GridCells.Adaptive(minSize = 40.dp),
             modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp),
             verticalArrangement = Arrangement.spacedBy(7.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
@@ -980,13 +1016,12 @@ private fun SeriesScreenV2(
                         enabled = episode.playable,
                         onClick = { if (episode.playable) onPlayEpisode(index) },
                         onLongClick = { onMarkWatched(index, !watched) },
-                    ).padding(vertical = 10.dp, horizontal = 3.dp),
+                    ).padding(vertical = 8.dp, horizontal = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     Text((if (watched) "✓ " else "") + (index + 1).toString(), color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Text(episode.title, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (!episode.playable) Text("不可播", color = MaterialTheme.colorScheme.error, fontSize = 8.sp)
+                    if (!episode.playable) Text("🔒", fontSize = 9.sp)
                 }
             }
         }
