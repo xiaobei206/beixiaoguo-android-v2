@@ -271,7 +271,7 @@ private fun FeedVideoPage(
                 detectTapGestures(onTap = { if (isCurrent) onTogglePlayback() })
             }
         )
-        if (isCurrent && !isPlaying) {
+        if (isCurrent && !isPlaying && firstFrameRendered) {
             Surface(
                 onClick = onTogglePlayback,
                 modifier = Modifier.align(Alignment.Center).size(72.dp),
@@ -279,6 +279,21 @@ private fun FeedVideoPage(
                 color = Color.Black.copy(alpha = 0.55f),
                 contentColor = Color.White,
             ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.PlayArrow, contentDescription = "播放", modifier = Modifier.size(42.dp)) } }
+        }
+        var delayedLoading by remember(card.hardKey) { mutableStateOf(false) }
+        LaunchedEffect(isCurrent, firstFrameRendered, isPlaying, card.hardKey) {
+            delayedLoading = false
+            if (isCurrent && isPlaying && !firstFrameRendered) {
+                delay(350L)
+                delayedLoading = isCurrent && !firstFrameRendered
+            }
+        }
+        if (isCurrent && delayedLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.Center).size(34.dp),
+                color = Color.White,
+                strokeWidth = 2.dp,
+            )
         }
         if (isCurrent && danmakuEnabled && danmaku.isNotEmpty()) {
             SmoothDanmakuLayer(
@@ -304,16 +319,8 @@ private fun FeedVideoPage(
             modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 90.dp, bottom = 76.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                card.title,
-                color = Color.White,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
             Surface(
-                onClick = onOpenSeries,
+                onClick = onOpenFullscreen,
                 shape = RoundedCornerShape(18.dp),
                 color = Color.White.copy(alpha = 0.16f),
                 contentColor = Color.White,
@@ -321,6 +328,15 @@ private fun FeedVideoPage(
                 Text(card.episodeCount.takeIf { it > 0 }?.let { "全" + it + "集 · 点击进入正文 ›" } ?: "点击进入正文 ›",
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), fontSize = 12.sp)
             }
+            Text(
+                card.title,
+                color = Color.White,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable(onClick = onOpenSeries),
+            )
             if (card.description.isNotBlank()) Text(
                 card.description, color = Color.White.copy(alpha = 0.86f), fontSize = 12.sp,
                 maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -334,39 +350,57 @@ private fun FeedVideoPage(
             FeedSeekBarOverlay(
                 positionFlow = positionFlow,
                 textureView = activeTextureView,
+                videoAspectRatio = videoAspectRatio,
                 onSeek = onSeek,
                 onScrubbing = onScrubbing,
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, bottom = 6.dp),
+                modifier = Modifier.fillMaxSize(),
             )
         }
         if (isCurrent) {
             Column(
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 7.dp, bottom = 66.dp),
-                verticalArrangement = Arrangement.spacedBy(11.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (availableVariants.size > 1) FeedCircleActionV2(Icons.Filled.HighQuality, selectedVariantLabel.substringBefore(" · ").ifBlank { "画质" }, false, onSwitchQuality)
-                FeedCircleActionV2(Icons.Filled.VideoLibrary, "正片", false, onOpenFullscreen)
-                FeedCircleActionV2(Icons.Filled.PlayArrow, "选集", false, onOpenSeries)
-                FeedCircleActionV2(Icons.Filled.Star, if (isFavorite) "已收藏" else "收藏", isFavorite, onToggleFavorite)
-                FeedCircleActionV2(Icons.Filled.Notifications, if (isFollowing) "已追更" else "追更", isFollowing, onToggleFollowing)
-                FeedCircleActionV2(Icons.Filled.VisibilityOff, "不感兴趣", false, onNotInterested)
+                FeedCircleActionV2(Icons.Filled.Fullscreen, "正片", false, onOpenFullscreen)
+                FeedCircleActionV2(Icons.Filled.GridView, "选集", false, onOpenSeries)
+                FeedCircleActionV2(
+                    if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                    if (isFavorite) "已收藏" else "收藏", isFavorite, onToggleFavorite,
+                    selectedTint = Color(0xFFFFD54F),
+                )
+                FeedCircleActionV2(
+                    if (isFollowing) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
+                    if (isFollowing) "已追更" else "追更", isFollowing, onToggleFollowing,
+                    selectedTint = Color(0xFF7CC24A),
+                )
+                FeedCircleActionV2(Icons.Outlined.ThumbDownOffAlt, "不看", false, onNotInterested)
             }
         }
     }
 }
 
 @Composable
-private fun FeedCircleActionV2(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+private fun FeedCircleActionV2(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    selectedTint: Color = Color.White,
+) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Surface(
             onClick = onClick,
             modifier = Modifier.size(44.dp),
             shape = CircleShape,
-            color = if (selected) Color(0xFF4A8C2A).copy(alpha = 0.94f) else Color.Black.copy(alpha = 0.52f),
-            contentColor = Color.White,
-        ) { Box(contentAlignment = Alignment.Center) { Icon(icon, contentDescription = label, modifier = Modifier.size(23.dp)) } }
+            color = Color.Black.copy(alpha = 0.48f),
+            contentColor = if (selected) selectedTint else Color.White,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = label, modifier = Modifier.size(23.dp),
+                    tint = if (selected) selectedTint else Color.White)
+            }
+        }
         Text(label, color = Color.White, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -391,6 +425,7 @@ internal fun secureArtworkUrl(raw: String): String {
 private fun FeedSeekBarOverlay(
     positionFlow: StateFlow<PlaybackPosition>,
     textureView: TextureView?,
+    videoAspectRatio: Float?,
     onSeek: (Long) -> Unit,
     onScrubbing: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -402,9 +437,11 @@ private fun FeedSeekBarOverlay(
     var previewPositionMs by remember(position.durationMs) { mutableStateOf(position.positionMs) }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var previewJob by remember { mutableStateOf<Job?>(null) }
-    DisposableEffect(previewBitmap) {
-        onDispose { previewBitmap?.recycle() }
-    }
+    DisposableEffect(previewBitmap) { onDispose { previewBitmap?.recycle() } }
+    val portrait = videoAspectRatio?.let { it in 0.05f..0.99f } ?: true
+    val previewWidthPx = if (portrait) 144 else 192
+    val previewHeightPx = if (portrait) 256 else 108
+
     fun seekAt(x: Float, width: Float) {
         if (width <= 0f) return
         val target = (position.durationMs.toDouble() * (x / width).coerceIn(0f, 1f)).roundToLong()
@@ -415,70 +452,91 @@ private fun FeedSeekBarOverlay(
         val activeTexture = textureView
         if (activeTexture != null && activeTexture.isAvailable) {
             previewJob = scope.launch {
-                delay(140L)
-                val (previewWidth, previewHeight) = if (activeTexture.width > activeTexture.height) 144 to 81 else 144 to 256
-                val bitmap = runCatching { activeTexture.getBitmap(previewWidth, previewHeight) }.getOrNull()
+                delay(120L)
+                val bitmap = runCatching { activeTexture.getBitmap(previewWidthPx, previewHeightPx) }.getOrNull()
                 if (dragging && bitmap != null) previewBitmap = bitmap else bitmap?.recycle()
             }
         }
     }
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(0.dp)) {
-        Box(Modifier.fillMaxWidth().height(if (dragging) 94.dp else 20.dp)) {
-            Canvas(
-                Modifier.fillMaxWidth().height(20.dp).align(Alignment.BottomCenter)
-                    .pointerInput(position.durationMs) {
-                        detectTapGestures { offset -> seekAt(offset.x, size.width.toFloat()) }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Canvas(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(20.dp)
+                .padding(start = 12.dp, end = 12.dp, bottom = 6.dp)
+                .pointerInput(position.durationMs) {
+                    detectTapGestures { offset -> seekAt(offset.x, size.width.toFloat()) }
+                }
+                .pointerInput(position.durationMs) {
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            dragging = true
+                            onScrubbing(true)
+                            seekAt(offset.x, size.width.toFloat())
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            onScrubbing(false)
+                            previewJob?.cancel()
+                            previewBitmap = null
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            onScrubbing(false)
+                            previewJob?.cancel()
+                            previewBitmap = null
+                        },
+                    ) { change, _ ->
+                        seekAt(change.position.x, size.width.toFloat())
+                        change.consume()
                     }
-                    .pointerInput(position.durationMs) {
-                        detectDragGestures(
-                            onDragStart = { offset ->
-                                dragging = true
-                                onScrubbing(true)
-                                seekAt(offset.x, size.width.toFloat())
-                            },
-                            onDragEnd = {
-                                dragging = false
-                                onScrubbing(false)
-                                previewJob?.cancel()
-                                previewBitmap = null
-                            },
-                            onDragCancel = {
-                                dragging = false
-                                onScrubbing(false)
-                                previewJob?.cancel()
-                                previewBitmap = null
-                            },
-                        ) { change, _ ->
-                            seekAt(change.position.x, size.width.toFloat())
-                            change.consume()
-                        }
-                    },
-            ) {
-                val shownMs = if (dragging) previewPositionMs else position.positionMs
-                val fraction = (shownMs.toFloat() / position.durationMs.toFloat()).coerceIn(0f, 1f)
-                val y = size.height / 2f
-                val progress = size.width * fraction
-                drawLine(Color.White.copy(alpha = 0.34f), Offset(0f, y), Offset(size.width, y), strokeWidth = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                if (progress > 0f) drawLine(Color(0xFF8BCF55), Offset(0f, y), Offset(progress, y), strokeWidth = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                drawCircle(Color.White, radius = (if (dragging) 4.dp else 2.5.dp).toPx(), center = Offset(progress.coerceIn(0f, size.width), y))
+                },
+        ) {
+            val shownMs = if (dragging) previewPositionMs else position.positionMs
+            val fraction = (shownMs.toFloat() / position.durationMs.toFloat()).coerceIn(0f, 1f)
+            val y = size.height / 2f
+            val progress = size.width * fraction
+            drawLine(Color.White.copy(alpha = 0.74f), Offset(0f, y), Offset(size.width, y), strokeWidth = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            if (progress > 0f) {
+                drawLine(if (dragging) Color(0xFFFF5252) else Color.White, Offset(0f, y), Offset(progress, y),
+                    strokeWidth = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
             }
-            if (dragging) {
-                Surface(
-                    modifier = Modifier.align(Alignment.TopCenter),
-                    shape = RoundedCornerShape(8.dp),
-                    color = Color.Black.copy(alpha = 0.88f),
-                    contentColor = Color.White,
+        }
+        if (dragging) {
+            Surface(
+                modifier = Modifier.align(Alignment.Center),
+                shape = RoundedCornerShape(10.dp),
+                color = Color.Black.copy(alpha = 0.92f),
+                contentColor = Color.White,
+                shadowElevation = 10.dp,
+            ) {
+                Column(
+                    Modifier.width(if (portrait) 132.dp else 216.dp).padding(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Column(Modifier.width(120.dp).padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        previewBitmap?.let { bitmap ->
-                            Image(
-                                bitmap = bitmap.asImageBitmap(),
-                                contentDescription = "拖动预览帧",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(5.dp)),
-                            )
+                    if (previewBitmap != null) {
+                        Image(
+                            bitmap = previewBitmap!!.asImageBitmap(),
+                            contentDescription = "拖动预览帧",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxWidth().height(if (portrait) 220.dp else 122.dp)
+                                .clip(RoundedCornerShape(6.dp)),
+                        )
+                    } else {
+                        Box(Modifier.fillMaxWidth().height(if (portrait) 220.dp else 122.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
                         }
-                        Text(formatFeedPosition(previewPositionMs), fontSize = 10.sp)
+                    }
+                    val delta = previewPositionMs - position.positionMs
+                    val deltaText = if (delta >= 0L) "+${formatFeedPosition(delta)}" else "-${formatFeedPosition(-delta)}"
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(formatFeedPosition(previewPositionMs), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text(deltaText, fontSize = 11.sp, color = Color(0xFFFF5252))
+                    }
+                    Canvas(Modifier.fillMaxWidth().height(3.dp)) {
+                        drawLine(Color.White.copy(alpha = 0.26f), Offset(0f, size.height / 2), Offset(size.width, size.height / 2), strokeWidth = size.height)
+                        val fraction = (previewPositionMs.toFloat() / position.durationMs.toFloat()).coerceIn(0f, 1f)
+                        if (fraction > 0f) drawLine(Color(0xFFFF5252), Offset(0f, size.height / 2), Offset(size.width * fraction, size.height / 2), strokeWidth = size.height)
                     }
                 }
             }
