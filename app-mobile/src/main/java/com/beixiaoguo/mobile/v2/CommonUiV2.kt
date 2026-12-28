@@ -71,14 +71,11 @@ internal fun PosterGridCardV2(card: WorkCardV2, subtitle: String = if (card.epis
             val safeUrl = secureArtworkUrl(card.coverUrl)
             if (safeUrl.isNotBlank()) AsyncImage(model = safeUrl, contentDescription = card.title, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
             // V1 uses a clean poster frame without a dark gradient or episode-count mask.
-            if (rank != null && rank in 1..3) {
+            if (rank != null && rank > 0) {
                 Surface(modifier = Modifier.align(Alignment.TopStart).padding(6.dp).size(27.dp), shape = RoundedCornerShape(8.dp),
                     color = when(rank) { 1 -> Color(0xFFD9AE45); 2 -> Color(0xFFB8C2CB); else -> Color(0xFFB77A4F) }) {
                     Box(contentAlignment = Alignment.Center) { Text(rank.toString(), color = Color(0xFF151515), fontWeight = FontWeight.ExtraBold, fontSize = 13.sp) }
                 }
-            }
-            if (card.episodeCount > 0) Surface(modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp), shape = RoundedCornerShape(5.dp), color = Color.Black.copy(alpha = 0.62f)) {
-                Text(card.episodeCount.toString() + " 集", color = Color.White, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp), fontSize = 10.sp)
             }
         }
         Text(card.title, modifier = Modifier.padding(horizontal = 3.dp), color = MaterialTheme.colorScheme.onBackground, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)

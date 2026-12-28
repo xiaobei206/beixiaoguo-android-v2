@@ -787,6 +787,10 @@ private fun TvPlaybackClockText(
     onSeek: (Long) -> Unit,
 ) {
     val position by positionFlow.collectAsState()
+    var draggingFraction by remember { mutableStateOf<Float?>(null) }
+    val liveFraction = if (position.durationMs > 0L) {
+        (position.positionMs.toFloat() / position.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${formatTvTime(position.positionMs)} / ${formatTvTime(position.durationMs)}", color = Color.White, fontSize = 12.sp)
@@ -794,8 +798,17 @@ private fun TvPlaybackClockText(
             Text("${"%.2f".format(java.util.Locale.ROOT, speed)}×", color = Color(0xFF9BD66E), fontSize = 12.sp)
         }
         if (position.durationMs > 0L) Slider(
-            value = (position.positionMs.toFloat() / position.durationMs.toFloat()).coerceIn(0f, 1f),
-            onValueChange = { fraction -> onSeek((position.durationMs * fraction.toDouble()).toLong() - position.positionMs) },
+            value = (draggingFraction ?: liveFraction).coerceIn(0f, 1f),
+            onValueChange = { fraction -> draggingFraction = fraction.coerceIn(0f, 1f) },
+            onValueChangeFinished = {
+                val targetFraction = draggingFraction
+                draggingFraction = null
+                if (targetFraction != null) {
+                    val targetMs = (position.durationMs.toDouble() * targetFraction.toDouble()).toLong()
+                        .coerceIn(0L, position.durationMs)
+                    onSeek(targetMs - position.positionMs)
+                }
+            },
             modifier = Modifier.fillMaxWidth(),
         )
     }
