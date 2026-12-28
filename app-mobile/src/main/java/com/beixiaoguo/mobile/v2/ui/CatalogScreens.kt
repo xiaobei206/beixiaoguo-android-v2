@@ -71,6 +71,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -300,6 +301,7 @@ fun SearchScreenV2(
     var submittedQuery by rememberSaveable { mutableStateOf("") }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var hotBoards by remember { mutableStateOf(emptyList<HotBoardV2>()) }
+    var fallbackHotTerms by remember { mutableStateOf(emptyList<String>()) }
     var selectedHotBoard by rememberSaveable { mutableIntStateOf(0) }
     var results by remember { mutableStateOf(CatalogPageV2(emptyList())) }
     var cursor by remember { mutableStateOf("") }
@@ -309,7 +311,9 @@ fun SearchScreenV2(
     val gridState = rememberLazyGridState()
 
     LaunchedEffect(Unit) {
-        hotBoards = runCatching { CatalogPayloadParserV2.parseHotBoards(catalog.hotSearchJson()) }.getOrDefault(emptyList())
+        val hotRaw = runCatching { catalog.hotSearchJson() }.getOrDefault("")
+        hotBoards = CatalogPayloadParserV2.parseHotBoards(hotRaw)
+        fallbackHotTerms = parseHotSearchTermsV2(hotRaw)
         suggestions = runCatching { parseSuggestionTermsV2(catalog.searchSuggestionsJson("")) }.getOrDefault(emptyList())
     }
     LaunchedEffect(query) {
@@ -438,7 +442,7 @@ fun SearchScreenV2(
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Text("热门搜索", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(parseHotSearchTermsV2(runCatching { catalog.hotSearchJson() }.getOrDefault("")), key = { it }) { term ->
+                                items(fallbackHotTerms, key = { it }) { term ->
                                     FilterChipPill(term, false) { submitSearch(term) }
                                 }
                             }
