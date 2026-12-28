@@ -310,7 +310,7 @@ class TvViewModel(
                 val page = catalog.searchPage(query)
                 searchCursor = page.cursor
                 mutableState.value = mutableState.value.copy(
-                    searchResults = page.items,
+                    searchResults = page.items.filterNot { it.hardKey in libraryStore.notInterestedWorkIds.value },
                     searchLoading = false,
                     searchError = "",
                     searchSubmittedQuery = query,
@@ -344,9 +344,11 @@ class TvViewModel(
 
     private fun applyPage(page: CatalogPageV2, append: Boolean) {
         val old = mutableState.value
-        val cards = if (!append) page.items else {
+        val ignored = libraryStore.notInterestedWorkIds.value
+        val visibleItems = page.items.filterNot { it.hardKey in ignored }
+        val cards = if (!append) visibleItems else {
             val known = old.cards.mapTo(HashSet()) { it.hardKey }
-            old.cards + page.items.filter { known.add(it.hardKey) }
+            old.cards + visibleItems.filter { known.add(it.hardKey) }
         }
         queryCursor = page.cursor.takeIf { it.isNotBlank() && it != queryCursor }.orEmpty()
         mutableState.value = old.copy(
@@ -487,6 +489,22 @@ class TvViewModel(
             }
         }
     }
+
+    fun markNotInterested(card: WorkCardV2) {
+        viewModelScope.launch {
+            awaitLibraryReady()
+            libraryStore.setNotInterested(card.hardKey, true)
+            val old = mutableState.value
+            mutableState.value = old.copy(
+                cards = old.cards.filterNot { it.hardKey == card.hardKey },
+                rankCards = old.rankCards.filterNot { it.hardKey == card.hardKey },
+                newReleaseCards = old.newReleaseCards.filterNot { it.hardKey == card.hardKey },
+                searchResults = old.searchResults.filterNot { it.hardKey == card.hardKey },
+            )
+        }
+    }
+
+    fun setQuality(label: String) = switchQuality(label)
 
     fun cycleQuality() {
         val media = currentMedia ?: return

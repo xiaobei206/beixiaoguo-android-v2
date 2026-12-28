@@ -50,7 +50,10 @@ class TvActivity : ComponentActivity() {
         val network = LanHandoffNetworkV2(
             context = this,
             advertisedServiceType = LanHandoffNetworkV2.TV_SERVICE_TYPE,
-            discoveredServiceTypes = setOf(LanHandoffNetworkV2.PHONE_SERVICE_TYPE),
+            discoveredServiceTypes = setOf(
+                LanHandoffNetworkV2.PHONE_SERVICE_TYPE,
+                LanHandoffNetworkV2.DIAGNOSTIC_SERVICE_TYPE,
+            ),
             displayName = Build.MODEL.take(60),
             deviceType = "tv",
             appVersion = version,

@@ -85,6 +85,7 @@ class LanHandoffNetworkV2(
     companion object {
         const val TV_SERVICE_TYPE = "_hongguotv._tcp."
         const val PHONE_SERVICE_TYPE = "_kaixinguo-handoff._tcp."
+        const val DIAGNOSTIC_SERVICE_TYPE = "_kaixinguo-diagnostic._tcp."
         private const val DEDUPE_CAPACITY = 128
         private const val DEDUPE_TTL_MS = 5 * 60 * 1000L
     }
@@ -208,6 +209,56 @@ class LanHandoffNetworkV2(
                 state = response.optString("state", "failed").take(40),
                 message = response.optString("message", "接力请求未确认").take(240),
             )
+    }
+
+    /** Sends to the phone's dedicated diagnostic inbox endpoint rather than its play-handoff endpoint. */
+    suspend fun sendDiagnostic(target: HandoffDeviceV2, report: String): HandoffSendResultV2 = withContext(Dispatchers.IO) {
+        if (normalizeType(target.serviceType) != normalizeType(DIAGNOSTIC_SERVICE_TYPE)) {
+            return@withContext HandoffSendResultV2(false, "failed", "目标设备不是诊断收件箱")
+        }
+        if (report.isBlank()) return@withContext HandoffSendResultV2(false, "failed", "诊断报告为空")
+        val reportId = UUID.randomUUID().toString()
+        val request = JSONObject()
+            .put("protocol", 1)
+            .put("type", "diagnostic")
+            .put("reportId", reportId)
+            .put("sourceName", displayName.take(60))
+            .put("sourceVersion", appVersion.take(40))
+            .put("report", report.take(220 * 1024))
+        val bytes = (request.toString() + "\n").toByteArray(Charsets.UTF_8)
+        if (bytes.size > 240 * 1024) {
+            return@withContext HandoffSendResultV2(false, "failed", "诊断报告过大，请先缩短日志")
+        }
+        val socket = Socket()
+        if (!trackSocket(socket)) {
+            runCatching { socket.close() }
+            return@withContext HandoffSendResultV2(false, "failed", "局域网服务已关闭")
+        }
+        try {
+            var reply: JSONObject? = null
+            socket.use { client ->
+                client.connect(InetSocketAddress(target.host, target.port), 4_000)
+                client.soTimeout = 8_000
+                client.getOutputStream().write(bytes)
+                client.getOutputStream().flush()
+                val line = HandoffProtocolV2.readLineBounded(BufferedInputStream(client.getInputStream(), 1024))
+                    ?: throw IllegalStateException("手机没有返回诊断回执")
+                reply = JSONObject(line)
+            }
+            val ack = reply
+            if (ack == null || ack.optInt("protocol", -1) != 1 ||
+                ack.optString("type") != "diagnostic_ack" || ack.optString("reportId") != reportId
+            ) {
+                HandoffSendResultV2(false, "failed", "诊断回执无效")
+            } else {
+                val accepted = ack.optBoolean("accepted")
+                HandoffSendResultV2(accepted, if (accepted) "accepted" else "failed", ack.optString("message").take(240))
+            }
+        } catch (error: Exception) {
+            HandoffSendResultV2(false, "failed", (error.message ?: error.javaClass.simpleName).take(240))
+        } finally {
+            sockets.remove(socket)
+        }
     }
 
     override fun close() {
