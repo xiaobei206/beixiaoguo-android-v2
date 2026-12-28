@@ -174,6 +174,32 @@ fun FullscreenPlayerScreenV2(
     val context = LocalContext.current
     val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val scope = rememberCoroutineScope()
+    val playerState by viewModel.playbackUiState.collectAsState()
+    val feedState by viewModel.state.collectAsState()
+    val savedSpeed by androidx.compose.runtime.rememberUpdatedState(playbackSettings.speed)
+    val handoffDevices = handoffNetwork?.devices?.collectAsState()?.value.orEmpty()
+    var handoffMessage by remember { mutableStateOf("") }
+    var handoffSending by remember { mutableStateOf(false) }
+    var handoffDialogVisible by remember { mutableStateOf(false) }
+    var controlsVisible by remember { mutableStateOf(true) }
+    var episodesVisible by remember { mutableStateOf(false) }
+    var episodeSegment by rememberSaveable(session.card.hardKey) { mutableIntStateOf(session.episodeIndex / 100) }
+    var diagnostics by remember { mutableStateOf("") }
+    var diagnosticsVisible by remember { mutableStateOf(false) }
+    var statsVisible by remember { mutableStateOf(false) }
+    var sleepMinutes by rememberSaveable { mutableIntStateOf(0) }
+    var orientationLocked by rememberSaveable { mutableStateOf(false) }
+    var temporarilyFast by remember { mutableStateOf(false) }
+    var brightness by remember { mutableStateOf(0.5f) }
+    var gestureLabel by remember { mutableStateOf("") }
+    var moreMenuExpanded by remember { mutableStateOf(false) }
+    var speedDialogVisible by remember { mutableStateOf(false) }
+    var qualityDialogVisible by remember { mutableStateOf(false) }
+    var searchDialogVisible by remember { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchResults by remember { mutableStateOf<List<WorkCardV2>>(emptyList()) }
+    var searchLoading by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf("") }
     val playHandoffDevices = handoffDevices.filterNot { it.serviceType.trim().lowercase().startsWith("_kaixinguo-diagnostic._tcp") }
     val sendHandoff: (HandoffDeviceV2) -> Unit = { target ->
         val network = handoffNetwork
@@ -205,32 +231,6 @@ fun FullscreenPlayerScreenV2(
             }
         }
     }
-    val playerState by viewModel.playbackUiState.collectAsState()
-    val feedState by viewModel.state.collectAsState()
-    val savedSpeed by androidx.compose.runtime.rememberUpdatedState(playbackSettings.speed)
-    val handoffDevices = handoffNetwork?.devices?.collectAsState()?.value.orEmpty()
-    var handoffMessage by remember { mutableStateOf("") }
-    var handoffSending by remember { mutableStateOf(false) }
-    var handoffDialogVisible by remember { mutableStateOf(false) }
-    var controlsVisible by remember { mutableStateOf(true) }
-    var episodesVisible by remember { mutableStateOf(false) }
-    var episodeSegment by rememberSaveable(session.card.hardKey) { mutableIntStateOf(session.episodeIndex / 100) }
-    var diagnostics by remember { mutableStateOf("") }
-    var diagnosticsVisible by remember { mutableStateOf(false) }
-    var statsVisible by remember { mutableStateOf(false) }
-    var sleepMinutes by rememberSaveable { mutableIntStateOf(0) }
-    var orientationLocked by rememberSaveable { mutableStateOf(false) }
-    var temporarilyFast by remember { mutableStateOf(false) }
-    var brightness by remember { mutableStateOf(0.5f) }
-    var gestureLabel by remember { mutableStateOf("") }
-    var moreMenuExpanded by remember { mutableStateOf(false) }
-    var speedDialogVisible by remember { mutableStateOf(false) }
-    var qualityDialogVisible by remember { mutableStateOf(false) }
-    var searchDialogVisible by remember { mutableStateOf(false) }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    var searchResults by remember { mutableStateOf<List<WorkCardV2>>(emptyList()) }
-    var searchLoading by remember { mutableStateOf(false) }
-    var searchError by remember { mutableStateOf("") }
     var currentClock by remember { mutableStateOf(SimpleDateFormat("HH:mm", Locale.ROOT).format(Date())) }
     fun readBatteryStatus(): Pair<Int, Boolean> {
         val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
