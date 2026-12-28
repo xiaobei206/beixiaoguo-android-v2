@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -122,6 +123,7 @@ import com.beixiaoguo.domain.v2.CatalogPageV2
 import com.beixiaoguo.domain.v2.CoreCatalogV2
 import com.beixiaoguo.domain.v2.LibraryPlaybackSettingsV2
 import com.beixiaoguo.domain.v2.LibraryRecord
+import com.beixiaoguo.domain.v2.EpisodeV2
 import com.beixiaoguo.domain.v2.LibraryStoreV2
 import com.beixiaoguo.domain.v2.SeriesSeasonV2
 import com.beixiaoguo.domain.v2.WorkCardV2
@@ -152,6 +154,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.ScreenRotation
 import com.beixiaoguo.mobile.v2.*
 import com.beixiaoguo.mobile.v2.secureArtworkUrl
 
@@ -176,7 +179,9 @@ fun FullscreenPlayerScreenV2(
     onReadMediaProxyStatus: suspend () -> String,
 ) {
     val context = LocalContext.current
-    val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val screenConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
+    val isLandscape = screenConfiguration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val isTablet = screenConfiguration.screenWidthDp >= 600
     val scope = rememberCoroutineScope()
     val playerState by viewModel.playbackUiState.collectAsState()
     val feedState by viewModel.state.collectAsState()
@@ -536,6 +541,15 @@ fun FullscreenPlayerScreenV2(
                             tint = if (touchLocked) Color(0xFFE2C27A) else Color.White,
                         )
                     }
+                    androidx.compose.material3.IconButton(onClick = {
+                        orientationLocked = true
+                        activity?.requestedOrientation = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    }) {
+                        androidx.compose.material3.Icon(Icons.Filled.ScreenRotation, contentDescription = "切换横竖屏", tint = Color.White)
+                    }
+                    if (isTablet) TextButton(onClick = { episodesVisible = !episodesVisible }) {
+                        Text(if (episodesVisible) "关闭选集" else "选集")
+                    }
                     Box {
                         TextButton(onClick = { morePage = PlayerMorePageV2.MAIN; moreMenuExpanded = true }) { Text("更多 ⋮") }
                         DropdownMenu(
@@ -700,7 +714,7 @@ fun FullscreenPlayerScreenV2(
                 }
             }
         }
-        if (!isLandscape) {
+        if (!isLandscape && !isTablet) {
             BottomEpisodeBarV2(total = session.detail.episodes.size, onOpen = { episodesVisible = true },
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 4.dp))
         }
@@ -724,70 +738,116 @@ fun FullscreenPlayerScreenV2(
             },
             onDismiss = { searchDialogVisible = false },
         )
-        if (episodesVisible) {
+        if (episodesVisible && isTablet) {
+            Surface(
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(320.dp)
+                    .statusBarsPadding().navigationBarsPadding(),
+                color = Color(0xFF17171D),
+                contentColor = Color.White,
+                shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp),
+            ) {
+                EpisodePickerContentsV2(
+                    episodes = session.detail.episodes,
+                    currentEpisodeIndex = session.episodeIndex,
+                    selectedSegment = episodeSegment,
+                    onSegmentChange = { episodeSegment = it },
+                    onPlayEpisode = { index -> episodesVisible = false; onPlayEpisode(index) },
+                    onDismiss = { episodesVisible = false },
+                    sidePanel = true,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        } else if (episodesVisible) {
             ModalBottomSheet(
                 onDismissRequest = { episodesVisible = false },
                 containerColor = Color(0xFF17171D),
                 contentColor = Color.White,
-                dragHandle = {
-                    androidx.compose.material3.BottomSheetDefaults.DragHandle(color = Color(0xFF777983))
-                },
+                dragHandle = { androidx.compose.material3.BottomSheetDefaults.DragHandle(color = Color(0xFF777983)) },
             ) {
-                val episodeCount = session.detail.episodes.size
-                val segmentCount = ((episodeCount + 99) / 100).coerceAtLeast(1)
-                val safeSegment = episodeSegment.coerceIn(0, segmentCount - 1)
-                val segmentStart = safeSegment * 100
-                val visibleEpisodes = session.detail.episodes.drop(segmentStart).take(100)
-                Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(horizontal = 12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column {
-                            Text("选集", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                            Text("共 ${session.detail.episodes.size} 集", color = Color.LightGray, fontSize = 11.sp)
-                        }
-                        Spacer(Modifier.weight(1f))
-                        TextButton(onClick = { episodesVisible = false }) { Text("关闭") }
-                    }
-                    if (segmentCount > 1) {
-                        androidx.compose.foundation.lazy.LazyRow(
-                            Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            items((0 until segmentCount).toList(), key = { it }) { segment ->
-                                val first = segment * 100 + 1
-                                val last = minOf((segment + 1) * 100, episodeCount)
-                                FilterPillV2("$first–$last 集", safeSegment == segment) { episodeSegment = segment }
-                            }
-                        }
-                    }
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 40.dp),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 470.dp).padding(bottom = 20.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(2.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        gridItemsIndexed(visibleEpisodes, key = { _, episode -> episode.id }) { localIndex, episode ->
-                            val index = segmentStart + localIndex
-                            Column(
-                                Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(6.dp))
-                                    .background(if (index == session.episodeIndex) Color(0xFF30452C) else Color(0xFF24242A))
-                                    .clickable(enabled = episode.playable) { episodesVisible = false; onPlayEpisode(index) },
-                                verticalArrangement = Arrangement.Center,
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text(
-                                    if (index == session.episodeIndex) "✓" else (index + 1).toString(),
-                                    color = if (index == session.episodeIndex) Color(0xFFB8E5C5) else if (episode.playable) Color.White else Color(0xFFECA6A6),
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                )
-                                if (!episode.playable) Text("🔒", fontSize = 8.sp, lineHeight = 9.sp)
-                            }
-                        }
-                    }
+                EpisodePickerContentsV2(
+                    episodes = session.detail.episodes,
+                    currentEpisodeIndex = session.episodeIndex,
+                    selectedSegment = episodeSegment,
+                    onSegmentChange = { episodeSegment = it },
+                    onPlayEpisode = { index -> episodesVisible = false; onPlayEpisode(index) },
+                    onDismiss = { episodesVisible = false },
+                    sidePanel = false,
+                )
+            }
+        }
+        }
+    }
+}
+
+
+@Composable
+private fun EpisodePickerContentsV2(
+    episodes: List<EpisodeV2>,
+    currentEpisodeIndex: Int,
+    selectedSegment: Int,
+    onSegmentChange: (Int) -> Unit,
+    onPlayEpisode: (Int) -> Unit,
+    onDismiss: () -> Unit,
+    sidePanel: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val episodeCount = episodes.size
+    val segmentCount = ((episodeCount + 99) / 100).coerceAtLeast(1)
+    val safeSegment = selectedSegment.coerceIn(0, segmentCount - 1)
+    val segmentStart = safeSegment * 100
+    val visibleEpisodes = episodes.drop(segmentStart).take(100)
+    Column(
+        modifier = if (sidePanel) modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp)
+            else modifier.fillMaxWidth().heightIn(max = 560.dp).padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Text("选集", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("共 $episodeCount 集", color = Color.LightGray, fontSize = 11.sp)
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        }
+        if (segmentCount > 1) {
+            androidx.compose.foundation.lazy.LazyRow(
+                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items((0 until segmentCount).toList(), key = { it }) { segment ->
+                    val first = segment * 100 + 1
+                    val last = minOf((segment + 1) * 100, episodeCount)
+                    FilterPillV2("$first–$last 集", safeSegment == segment) { onSegmentChange(segment) }
                 }
             }
         }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(minSize = 40.dp),
+            modifier = Modifier.fillMaxWidth()
+                .then(if (sidePanel) Modifier.weight(1f) else Modifier.heightIn(min = 180.dp, max = 470.dp))
+                .padding(bottom = 20.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(2.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            gridItemsIndexed(visibleEpisodes, key = { _, episode -> episode.id }) { localIndex, episode ->
+                val index = segmentStart + localIndex
+                Column(
+                    Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(6.dp))
+                        .background(if (index == currentEpisodeIndex) Color(0xFF30452C) else Color(0xFF24242A))
+                        .clickable(enabled = episode.playable) { onPlayEpisode(index) },
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        if (index == currentEpisodeIndex) "✓" else (index + 1).toString(),
+                        color = if (index == currentEpisodeIndex) Color(0xFFB8E5C5) else if (episode.playable) Color.White else Color(0xFFECA6A6),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                    )
+                    if (!episode.playable) Text("🔒", fontSize = 8.sp, lineHeight = 9.sp)
+                }
+            }
         }
     }
 }
