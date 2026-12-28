@@ -1,0 +1,196 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
+package com.beixiaoguo.mobile.v2.ui
+
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.beixiaoguo.domain.v2.LibraryRecord
+import com.beixiaoguo.domain.v2.SeriesSeasonV2
+import com.beixiaoguo.domain.v2.WorkCardV2
+import com.beixiaoguo.domain.v2.WorkDetailV2
+import com.beixiaoguo.mobile.v2.secureArtworkUrl
+
+@Composable
+fun SeriesScreenV2(
+    card: WorkCardV2,
+    detail: WorkDetailV2,
+    seasons: List<SeriesSeasonV2>,
+    record: LibraryRecord?,
+    onBack: () -> Unit,
+    onSelectSeason: (SeriesSeasonV2) -> Unit,
+    onPlayEpisode: (Int) -> Unit,
+    onToggleFavorite: () -> Unit,
+    onToggleFollowing: () -> Unit,
+    onMarkWatched: (Int, Boolean) -> Unit,
+) {
+    var selectedSeasonId by remember(card.hardKey) { mutableStateOf(card.id) }
+    var chooseSeason by remember { mutableStateOf(false) }
+    var episodeSegment by rememberSaveable(card.hardKey) { mutableIntStateOf(0) }
+    val segmentCount = ((detail.episodes.size + 99) / 100).coerceAtLeast(1)
+    val safeSegment = episodeSegment.coerceIn(0, segmentCount - 1)
+    val colors = MaterialTheme.colorScheme
+    val resumeEpisodeIndex = detail.episodes.indexOfFirst { it.id == record?.lastEpisodeId && it.playable }
+        .takeIf { it >= 0 } ?: detail.episodes.indexOfFirst { it.playable }.takeIf { it >= 0 } ?: 0
+    val visibleEpisodes = detail.episodes.drop(safeSegment * 100).take(100).chunked(5)
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().background(colors.background),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
+    ) {
+        item(key = "series-top-bar") {
+            Row(
+                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = onBack) { Text("‹ 返回", color = colors.onBackground) }
+                Spacer(Modifier.weight(1f))
+            }
+        }
+        item(key = "series-hero") {
+            Box(Modifier.fillMaxWidth().height(250.dp).background(colors.background)) {
+                val safeCover = secureArtworkUrl(card.coverUrl)
+                if (safeCover.isNotBlank()) AsyncImage(
+                    model = safeCover,
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(24.dp) else Modifier).alpha(0.48f),
+                )
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.Color.Transparent, colors.background.copy(alpha = 0.65f), colors.background))))
+                Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.Bottom) {
+                    AsyncImage(
+                        model = safeCover, contentDescription = card.title, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.size(112.dp, 154.dp).clip(RoundedCornerShape(10.dp)),
+                    )
+                    Column(Modifier.weight(1f).padding(start = 14.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(card.title, color = colors.onBackground, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(if (card.episodeCount > 0) "共 ${card.episodeCount} 集" else "短剧", color = colors.onSurfaceVariant, fontSize = 12.sp)
+                        Text(detail.synopsis.ifBlank { card.description }.take(420), color = colors.onSurfaceVariant, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                        Text(if ((record?.lastEpisodeNumber ?: 0) > 0) "继续观看：第 ${record?.lastEpisodeNumber} 集" else "点击下方选集开始播放", color = colors.primary, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+        item(key = "series-actions") {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { if (detail.episodes.isNotEmpty()) onPlayEpisode(resumeEpisodeIndex) },
+                    enabled = detail.episodes.any { it.playable },
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) { Text(if ((record?.lastEpisodeNumber ?: 0) > 0) "继续看第 ${record?.lastEpisodeNumber} 集" else "播放第 1 集") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onToggleFavorite, modifier = Modifier.weight(1f)) {
+                        Text(if (record?.isFavorite == true) "★ 已收藏" else "☆ 收藏")
+                    }
+                    OutlinedButton(onClick = onToggleFollowing, modifier = Modifier.weight(1f)) {
+                        Text(if (record?.isFollowing == true) "已追更" else "追更（上新后提醒）", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        if (seasons.size > 1) {
+            item(key = "series-seasons-heading") {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("系列 / 季", color = colors.onBackground, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { chooseSeason = !chooseSeason }) { Text(if (chooseSeason) "收起" else "切换") }
+                }
+            }
+            if (chooseSeason) item(key = "series-seasons") {
+                androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    items(seasons, key = { it.seriesId }) { season ->
+                        FilterPillV2(season.title, selectedSeasonId == season.seriesId) {
+                            selectedSeasonId = season.seriesId
+                            onSelectSeason(season)
+                            episodeSegment = 0
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "episodes-heading") {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("选集", color = colors.onBackground, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text("已看 ${record?.watchedEpisodeIndices?.size ?: 0} 集", color = colors.onSurfaceVariant, fontSize = 11.sp)
+            }
+        }
+        if (segmentCount > 1) item(key = "episode-segments") {
+            androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                items((0 until segmentCount).toList(), key = { it }) { segment ->
+                    val start = segment * 100 + 1
+                    val end = minOf((segment + 1) * 100, detail.episodes.size)
+                    FilterPillV2("$start–$end 集", safeSegment == segment) { episodeSegment = segment }
+                }
+            }
+        }
+        itemsIndexed(visibleEpisodes, key = { rowIndex, _ -> "episodes-$safeSegment-row-$rowIndex" }) { rowIndex, row ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                row.forEachIndexed { colIndex, episode ->
+                    val index = safeSegment * 100 + rowIndex * 5 + colIndex
+                    val watched = index in (record?.watchedEpisodeIndices ?: emptySet())
+                    val active = record?.lastEpisodeId == episode.id
+                    Column(
+                        Modifier.weight(1f).height(50.dp).clip(RoundedCornerShape(9.dp)).background(
+                            when {
+                                active -> colors.primary.copy(alpha = 0.20f)
+                                watched -> colors.surfaceVariant.copy(alpha = 0.8f)
+                                else -> colors.surface
+                            },
+                        ).combinedClickable(
+                            enabled = episode.playable,
+                            onClick = { if (episode.playable) onPlayEpisode(index) },
+                            onLongClick = { onMarkWatched(index, !watched) },
+                        ).padding(vertical = 6.dp, horizontal = 2.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text((if (watched) "✓ " else "") + (index + 1).toString(), color = if (active) colors.primary else colors.onSurface, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        if (!episode.playable) Text("🔒", fontSize = 9.sp)
+                    }
+                }
+                repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
