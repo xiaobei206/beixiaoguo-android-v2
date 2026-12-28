@@ -1,4 +1,6 @@
 package com.beixiaoguo.tv.v2
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.lazy.itemsIndexed
 
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -566,6 +568,9 @@ private fun TvImmersivePlayerOverlay(
     var episodesVisible by remember { mutableStateOf(false) }
     var lastInteractionMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     var sendBusy by remember { mutableStateOf(false) }
+    var episodePickerVisible by remember { mutableStateOf(false) }
+    var qualityPickerVisible by remember { mutableStateOf(false) }
+    var speedPickerVisible by remember { mutableStateOf(false) }
 
     fun touch() {
         controlsVisible = true
@@ -678,17 +683,28 @@ private fun TvImmersivePlayerOverlay(
                     item { Button(onClick = { touch(); viewModel.togglePlayback() }) { Text(if (state.playing) "暂停" else "播放") } }
                     item { OutlinedButton(onClick = { touch(); viewModel.seekBy(15_000L) }) { Text("+15 秒") } }
                     item { OutlinedButton(onClick = { touch(); viewModel.playNext() }) { Text("下一集") } }
+                    item { OutlinedButton(onClick = { touch(); episodePickerVisible = true }) { Text("选集") } }
                     if (state.availableVariants.size > 1) {
-                        item { OutlinedButton(onClick = { touch(); viewModel.cycleQuality() }) { Text(state.selectedVariantLabel.substringBefore(" · ")) } }
+                        item { OutlinedButton(onClick = { touch(); qualityPickerVisible = true }) { Text(state.selectedVariantLabel.substringBefore(" · ").ifBlank { "清晰度" }) } }
                     }
-                    item {
-                        OutlinedButton(onClick = { touch(); viewModel.setSpeed(nextTvSpeedV2(state.speed)) }) {
-                            Text("%.2f×".format(java.util.Locale.ROOT, state.speed))
-                        }
-                    }
+                    item { OutlinedButton(onClick = { touch(); speedPickerVisible = true }) {
+                            Text("倍速 %.1f×".format(java.util.Locale.ROOT, state.speed))
+                        } }
                     item { OutlinedButton(onClick = { touch(); viewModel.toggleAutoNext() }) { Text(if (state.autoPlayNext) "连播开" else "连播关") } }
                     item { OutlinedButton(onClick = { touch(); viewModel.toggleDanmaku() }) { Text(if (state.danmakuEnabled) "弹幕开" else "弹幕关") } }
                     item { OutlinedButton(onClick = { touch(); onBuildDiagnostics() }) { Text("诊断") } }
+                    if (state.selectedCard != null) {
+                        item {
+                            OutlinedButton(onClick = {
+                                val card = state.selectedCard
+                                if (card != null) {
+                                    viewModel.markNotInterested(card)
+                                    touch()
+                                    onExitFullscreen()
+                                }
+                            }) { Text("不感兴趣") }
+                        }
+                    }
                     item { OutlinedButton(onClick = { touch(); onExitFullscreen() }) { Text("返回首页") } }
                 }
                 if (episodesVisible) {
@@ -702,7 +718,10 @@ private fun TvImmersivePlayerOverlay(
                         }
                     }
                 }
-                val phoneTargets = devices.filter { it.deviceType == "phone" || it.deviceType == "tablet" }
+                val phoneTargets = devices.filter {
+                    (it.deviceType == "phone" || it.deviceType == "tablet") &&
+                        !it.serviceType.trim().lowercase().startsWith("_kaixinguo-diagnostic._tcp")
+                }
                 if (handoffStatus.isNotBlank()) {
                     Text(handoffStatus, color = if (handoffStatus.startsWith("已接力")) Color(0xFFB8E5C5) else Color.LightGray, fontSize = 11.sp)
                 }
@@ -740,12 +759,92 @@ private fun TvImmersivePlayerOverlay(
                         }
                     }
                 }
+                val diagnosticTargets = devices.filter {
+                    it.serviceType.trim().lowercase().startsWith("_kaixinguo-diagnostic._tcp")
+                }
+                if (diagnosticTargets.isNotEmpty()) {
+                    Text("发送诊断到手机收件箱", color = Color.White, fontSize = 12.sp)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(diagnosticTargets, key = { it.deviceId }) { target ->
+                            OutlinedButton(
+                                enabled = !sendBusy,
+                                onClick = {
+                                    sendBusy = true
+                                    scope.launch {
+                                        val report = runCatching { viewModel.buildDiagnosticsReport() }
+                                            .getOrElse { "诊断生成失败：" + it.javaClass.simpleName }
+                                        val result = runCatching { handoffNetwork?.sendDiagnostic(target, report) }.getOrNull()
+                                        handoffStatus = if (result?.accepted == true) {
+                                            "诊断已发送到手机：${target.displayName}"
+                                        } else {
+                                            "诊断发送失败：${result?.message ?: "接收服务不可用"}"
+                                        }
+                                        onHandoffMessage(handoffStatus)
+                                        sendBusy = false
+                                        touch()
+                                    }
+                                },
+                            ) { Text(target.displayName) }
+                        }
+                    }
+                }
                 if (state.selectedCard != null) {
                     TvPlaybackClockText(positionFlow = viewModel.position, speed = state.speed, onSeek = { delta -> viewModel.seekBy(delta); touch() })
                 }
             }
         }
     }
+    if (episodePickerVisible) AlertDialog(
+        onDismissRequest = { episodePickerVisible = false; touch() },
+        title = { Text("选择剧集") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                itemsIndexed(state.detail?.episodes.orEmpty(), key = { _, episode -> episode.id }) { index, episode ->
+                    OutlinedButton(
+                        onClick = { viewModel.playEpisode(index); episodePickerVisible = false; touch() },
+                        enabled = episode.playable,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("第 ${index + 1} 集 · ${episode.title}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { episodePickerVisible = false; touch() }) { Text("关闭") } },
+    )
+    if (qualityPickerVisible) AlertDialog(
+        onDismissRequest = { qualityPickerVisible = false; touch() },
+        title = { Text("清晰度") },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                state.availableVariants.forEach { variant ->
+                    OutlinedButton(
+                        onClick = { viewModel.setQuality(variant); qualityPickerVisible = false; touch() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text((if (variant == state.selectedVariantLabel) "✓ " else "") + variant) }
+                }
+                if (state.availableVariants.isEmpty()) Text("当前没有可切换的清晰度。")
+            }
+        },
+        confirmButton = { TextButton(onClick = { qualityPickerVisible = false; touch() }) { Text("关闭") } },
+    )
+    if (speedPickerVisible) AlertDialog(
+        onDismissRequest = { speedPickerVisible = false; touch() },
+        title = { Text("播放倍速：%.1f×".format(java.util.Locale.ROOT, state.speed)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Slider(
+                    value = state.speed.coerceIn(0.5f, 5f),
+                    onValueChange = { viewModel.setSpeed(it) },
+                    valueRange = 0.5f..5f,
+                    steps = 44,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text("0.5× – 5.0×，每格 0.1×", color = Color.LightGray, fontSize = 12.sp)
+            }
+        },
+        confirmButton = { TextButton(onClick = { speedPickerVisible = false; touch() }) { Text("完成") } },
+    )
 }
 
 @Composable
