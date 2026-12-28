@@ -616,45 +616,18 @@ fun FullscreenPlayerScreenV2(
             },
             confirmButton = { TextButton(onClick = { qualityDialogVisible = false }) { Text("关闭") } },
         )
-        if (searchDialogVisible) AlertDialog(
-            onDismissRequest = { searchDialogVisible = false },
-            title = { Text("播中搜索") },
-            text = {
-                Column(Modifier.fillMaxWidth().heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it.take(128) },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            label = { Text("剧名 / 关键词") },
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { runInPlayerSearch() }),
-                        )
-                        Button(onClick = { runInPlayerSearch() }, enabled = !searchLoading) { Text("搜索") }
-                    }
-                    if (searchLoading) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (searchError.isNotBlank()) Text(searchError, color = MaterialTheme.colorScheme.error)
-                    if (searchResults.isEmpty() && !searchLoading && searchError.isBlank()) {
-                        Text("搜索后点击结果，打开对应剧集详情。", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                    }
-                    LazyColumn(Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        items(searchResults, key = { it.hardKey }) { result ->
-                            TextButton(onClick = {
-                                searchDialogVisible = false
-                                onOpenSeriesResult(result)
-                            }, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.fillMaxWidth()) {
-                                    Text(result.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(if (result.episodeCount > 0) "全" + result.episodeCount + "集" else "短剧",
-                                        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
-                    }
-                }
+        if (searchDialogVisible) SearchInPlayerDialogV2(
+            query = searchQuery,
+            results = searchResults,
+            loading = searchLoading,
+            error = searchError,
+            onQueryChange = { searchQuery = it.take(128) },
+            onSearch = { runInPlayerSearch() },
+            onOpenResult = { result ->
+                searchDialogVisible = false
+                onOpenSeriesResult(result)
             },
-            confirmButton = { TextButton(onClick = { searchDialogVisible = false }) { Text("关闭") } },
+            onDismiss = { searchDialogVisible = false },
         )
         if (episodesVisible) {
             ModalBottomSheet(

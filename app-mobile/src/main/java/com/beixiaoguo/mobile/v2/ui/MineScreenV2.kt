@@ -190,6 +190,7 @@ fun MineScreenV2(
     var message by remember { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
     var settingsDialog by remember { mutableStateOf(false) }
+    var playbackLabRuntimeStatus by remember { mutableStateOf("打开播放实验室后读取 Core V2 实时状态。") }
     var backupDialog by remember { mutableStateOf(false) }
     var aboutDialog by remember { mutableStateOf(false) }
     var resetConfirm by remember { mutableStateOf(false) }
@@ -242,6 +243,12 @@ fun MineScreenV2(
                 }.getOrDefault(false)
             }
             message = if (saved) "诊断报告已导出" else "诊断报告导出失败"
+        }
+    }
+    LaunchedEffect(settingsDialog) {
+        if (settingsDialog) {
+            playbackLabRuntimeStatus = runCatching { viewModel.buildDiagnosticsReport() }
+                .getOrElse { "读取 Core V2 状态失败：" + it.javaClass.simpleName }
         }
     }
     val recent = records.values.filter { it.lastEpisodeId.isNotBlank() }.sortedByDescending { it.updatedAtMs }.take(50)
@@ -362,38 +369,17 @@ fun MineScreenV2(
             }
         }
     }
-    if (settingsDialog) AlertDialog(
-        onDismissRequest = { settingsDialog = false },
-        title = { Text("播放引擎设置", color = Color(0xFFE1BF72), fontWeight = FontWeight.Bold) },
-        text = {
-            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("CORE V2 · DUAL PLAYER POOL", color = Color(0xFFE1BF72), fontSize = 10.sp)
-                Text("默认倍速：${"%.2f".format(Locale.ROOT, settings.speed)}×", color = MaterialTheme.colorScheme.onSurface)
-                Slider(value = settings.speed, onValueChange = { value ->
-                    scope.launch { libraryStore.updatePlaybackSettings(libraryStore.playbackSettings.value.copy(speed = value)) }
-                }, valueRange = 0.5f..5.0f, steps = 8)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text("自动连播"); Text("播放到结尾后自动衔接下一集", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    Switch(checked = settings.autoplay, onCheckedChange = { value -> scope.launch { libraryStore.updatePlaybackSettings(libraryStore.playbackSettings.value.copy(autoplay = value)) } })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text("自动连播时隐藏控制栏"); Text("下一集开始时减少界面打扰", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    Switch(checked = settings.suppressControlsOnAutoNext, onCheckedChange = { value -> scope.launch { libraryStore.updatePlaybackSettings(libraryStore.playbackSettings.value.copy(suppressControlsOnAutoNext = value)) } })
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("弹幕", modifier = Modifier.weight(1f))
-                    Switch(checked = settings.danmakuEnabled, onCheckedChange = { value -> scope.launch { libraryStore.updatePlaybackSettings(libraryStore.playbackSettings.value.copy(danmakuEnabled = value)) } })
-                }
-                androidx.compose.material3.OutlinedTextField(
-                    value = settings.preferredVariantLabel,
-                    onValueChange = { value -> scope.launch { libraryStore.updatePlaybackSettings(libraryStore.playbackSettings.value.copy(preferredVariantLabel = value)) } },
-                    label = { Text("清晰度偏好（可留空为自动）") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                )
-                Text("双核预热：由 Core V2 播放池管理；当前诊断中可查看 Active/Warmup 槽位及本地媒体代理状态。", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("不会创建 Kotlin 二次字节缓存或 SimpleCache。", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (settingsDialog) PlaybackLabDialogV2(
+        settings = settings,
+        runtimeStatus = playbackLabRuntimeStatus,
+        onUpdateSettings = { updated -> scope.launch { libraryStore.updatePlaybackSettings(updated) } },
+        onRefreshRuntimeStatus = {
+            scope.launch {
+                playbackLabRuntimeStatus = runCatching { viewModel.buildDiagnosticsReport() }
+                    .getOrElse { "读取 Core V2 状态失败：" + it.javaClass.simpleName }
             }
         },
-        confirmButton = { TextButton(onClick = { settingsDialog = false }) { Text("完成") } },
+        onDismiss = { settingsDialog = false },
     )
     if (backupDialog) AlertDialog(
         onDismissRequest = { backupDialog = false },
@@ -412,26 +398,19 @@ fun MineScreenV2(
         }) { Text("确认更换") } },
         dismissButton = { TextButton(onClick = { resetConfirm = false }) { Text("取消") } },
     )
-    if (aboutDialog) AlertDialog(
-        onDismissRequest = { aboutDialog = false },
-        title = { Text("关于贝小果 V2") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("贝小果 V2 · Android")
-                Text("版本：${BuildConfig.VERSION_NAME}")
-                Text("播放内核：Rust Core ABI v2 · DualPlayerPool")
-                Text("独立包名：com.beixiaoguo.mobile.v2")
-                Text("开源许可：GPL-3.0")
-                TextButton(onClick = {
-                    scope.launch {
-                        licenseText = runCatching { withContext(Dispatchers.IO) { context.assets.open("licenses/CORE-GPL-3.0.txt").bufferedReader().use { it.readText() } } }
-                            .getOrElse { "未能读取内置 GPL-3.0 许可：" + it.javaClass.simpleName }
-                        licenseVisible = true
+    if (aboutDialog) AboutDialogV2(
+        versionName = BuildConfig.VERSION_NAME,
+        onDismiss = { aboutDialog = false },
+        onShowLicense = {
+            scope.launch {
+                licenseText = runCatching {
+                    withContext(Dispatchers.IO) {
+                        context.assets.open("licenses/CORE-GPL-3.0.txt").bufferedReader().use { it.readText() }
                     }
-                }) { Text("查看 GPL-3.0 许可全文") }
+                }.getOrElse { "未能读取内置 GPL-3.0 许可：" + it.javaClass.simpleName }
+                licenseVisible = true
             }
         },
-        confirmButton = { TextButton(onClick = { aboutDialog = false }) { Text("关闭") } },
     )
     if (licenseVisible) AlertDialog(
         onDismissRequest = { licenseVisible = false },
@@ -439,62 +418,39 @@ fun MineScreenV2(
         text = { Text(licenseText, modifier = Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), fontSize = 10.sp) },
         confirmButton = { TextButton(onClick = { licenseVisible = false }) { Text("关闭") } },
     )
-    if (diagnosticsVisible) AlertDialog(
-        onDismissRequest = { diagnosticsVisible = false },
-        title = { Text("诊断与日志中心") },
-        text = { Text(diagnosticReport, modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), fontSize = 10.sp) },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                TextButton(onClick = {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Beixiaoguo diagnostics", diagnosticReport))
-                    message = "诊断报告已复制"
-                }) { Text("复制") }
-                TextButton(onClick = { diagnosticExportLauncher.launch("beixiaoguo-diagnostics-v2.txt") }) { Text("导出 TXT") }
-                TextButton(onClick = {
-                    runCatching {
-                        val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, diagnosticReport) }
-                        context.startActivity(Intent.createChooser(send, "分享诊断报告"))
-                    }.onFailure { message = "无法打开分享面板：" + it.javaClass.simpleName }
-                }) { Text("分享") }
-                TextButton(onClick = {
-                    decoderDetails = runCatching {
-                        android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos.joinToString("\n") { codec ->
-                            codec.name + "（" + (if (codec.isEncoder) "编码器" else "解码器") + "） · " + codec.supportedTypes.joinToString(", ")
-                        }.take(16000)
-                    }.getOrElse { "读取解码器列表失败：" + it.javaClass.simpleName }
-                    decoderDialogVisible = true
-                }) { Text("解码器") }
-            }
+    if (diagnosticsVisible) DiagnosticsCenterDialogV2(
+        report = diagnosticReport,
+        onCopy = {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Beixiaoguo diagnostics", diagnosticReport))
+            message = "诊断报告已复制"
         },
-        dismissButton = { TextButton(onClick = { diagnosticsVisible = false }) { Text("关闭") } },
+        onExport = { diagnosticExportLauncher.launch("beixiaoguo-diagnostics-v2.txt") },
+        onShare = {
+            runCatching {
+                val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, diagnosticReport) }
+                context.startActivity(Intent.createChooser(send, "分享诊断报告"))
+            }.onFailure { message = "无法打开分享面板：" + it.javaClass.simpleName }
+        },
+        onShowDecoders = {
+            decoderDetails = runCatching {
+                android.media.MediaCodecList(android.media.MediaCodecList.ALL_CODECS).codecInfos.joinToString("\n") { codec ->
+                    codec.name + "（" + (if (codec.isEncoder) "编码器" else "解码器") + "） · " + codec.supportedTypes.joinToString(", ")
+                }.take(16000)
+            }.getOrElse { "读取解码器列表失败：" + it.javaClass.simpleName }
+            decoderDialogVisible = true
+        },
+        onDismiss = { diagnosticsVisible = false },
     )
     if (inboxVisible) {
         val inbox = remember(inboxVisible, diagnosticInboxRevision) {
             com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReceiverV2.readInbox(context)
         }
-        AlertDialog(
-            onDismissRequest = { inboxVisible = false },
-            title = { Text("诊断收件箱（${inbox.size}）") },
-            text = {
-                if (inbox.isEmpty()) {
-                    Text(if (diagnosticsEnabled) "接收器已启用，暂无已接收报告。" else "暂无报告。可在右上角菜单启用局域网诊断接收。")
-                } else {
-                    Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        inbox.take(20).forEach { item ->
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(item.sourceName + " · " + item.receivedAt, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-                                Text(item.report.take(1200), fontSize = 10.sp, maxLines = 6, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                androidx.compose.material3.HorizontalDivider()
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { confirmClearInbox = true }) { Text("清空全部") }
-            },
-            dismissButton = { TextButton(onClick = { inboxVisible = false }) { Text("关闭") } },
+        DiagnosticsInboxDialogV2(
+            reports = inbox,
+            diagnosticsEnabled = diagnosticsEnabled,
+            onRequestClearAll = { confirmClearInbox = true },
+            onDismiss = { inboxVisible = false },
         )
     }
     if (confirmClearInbox) AlertDialog(
