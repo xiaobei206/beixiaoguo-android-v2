@@ -10,9 +10,24 @@ data class WorkCardV2(
     val online: String = "",
     val publishAt: String = "",
     val heat: String = "",
+    val note: String = "",
 ) {
     val hardKey: String get() = "$sourceId:$id"
 }
+
+data class RankedWorkV2(
+    val card: WorkCardV2,
+    val rank: Int,
+    val score: String = "",
+)
+
+data class HotBoardV2(
+    val name: String,
+    val items: List<RankedWorkV2>,
+)
+
+data class RankBoardOptionV2(val id: String, val label: String, val selected: Boolean = false)
+data class RankContentGroupV2(val id: String, val label: String, val selected: Boolean = false, val boards: List<RankBoardOptionV2> = emptyList())
 
 data class EpisodeV2(
     val id: String,

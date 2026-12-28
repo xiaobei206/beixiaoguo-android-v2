@@ -416,7 +416,8 @@ private fun FeedSeekBarOverlay(
         if (activeTexture != null && activeTexture.isAvailable) {
             previewJob = scope.launch {
                 delay(140L)
-                val bitmap = runCatching { activeTexture.getBitmap(144, 81) }.getOrNull()
+                val (previewWidth, previewHeight) = if (activeTexture.width > activeTexture.height) 144 to 81 else 144 to 256
+                val bitmap = runCatching { activeTexture.getBitmap(previewWidth, previewHeight) }.getOrNull()
                 if (dragging && bitmap != null) previewBitmap = bitmap else bitmap?.recycle()
             }
         }
@@ -453,7 +454,8 @@ private fun FeedSeekBarOverlay(
                         }
                     },
             ) {
-                val fraction = (previewPositionMs.toFloat() / position.durationMs.toFloat()).coerceIn(0f, 1f)
+                val shownMs = if (dragging) previewPositionMs else position.positionMs
+                val fraction = (shownMs.toFloat() / position.durationMs.toFloat()).coerceIn(0f, 1f)
                 val y = size.height / 2f
                 val progress = size.width * fraction
                 drawLine(Color.White.copy(alpha = 0.34f), Offset(0f, y), Offset(size.width, y), strokeWidth = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
@@ -481,11 +483,5 @@ private fun FeedSeekBarOverlay(
                 }
             }
         }
-        Text(
-            formatFeedPosition(if (dragging) previewPositionMs else position.positionMs) + " / " + formatFeedPosition(position.durationMs),
-            color = Color.White.copy(alpha = 0.85f),
-            fontSize = 10.sp,
-            modifier = Modifier.align(Alignment.End),
-        )
     }
 }

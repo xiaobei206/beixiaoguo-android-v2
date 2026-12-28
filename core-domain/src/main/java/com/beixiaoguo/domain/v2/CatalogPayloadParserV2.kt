@@ -50,6 +50,7 @@ object CatalogPayloadParserV2 {
                                 online = firstText(itemRows, "online", "online_status", "onlineStatus", "status"),
                                 publishAt = firstText(itemRows, "publish_at", "publishAt", "publish_date", "publishDate", "date"),
                                 heat = firstText(itemRows, "heat", "heat_value", "heatValue", "play_count", "playCount"),
+                                note = firstText(itemRows, "note", "status_text", "statusText"),
                             )
                         )
                     }
@@ -88,6 +89,50 @@ object CatalogPayloadParserV2 {
     }
 
     /** Parses the normalized array returned by Core V2's real SeriesSeasons ABI operation. */
+    /** V1-compatible ranked poster boards; only card metadata is retained, never source URLs beyond covers. */
+    fun parseHotBoards(raw: String, sourceId: String = "beixiaoguo-core"): List<HotBoardV2> {
+        val root = parseObject(raw) ?: return emptyList()
+        val containers = collectContainers(root)
+        val sourceBoards = containers.asSequence().mapNotNull { container ->
+            container.optJSONArray("boards") ?: container.optJSONArray("hot_search_boards")
+                ?: container.optJSONArray("board_list") ?: container.optJSONArray("tabs")
+                ?: container.optJSONArray("groups")
+        }.maxByOrNull { it.length() } ?: return emptyList()
+        return buildList {
+            for (boardIndex in 0 until minOf(sourceBoards.length(), 16)) {
+                val board = sourceBoards.optJSONObject(boardIndex) ?: continue
+                val boardName = firstText(listOf(board), "name", "title", "tab_name").ifBlank { "热搜榜" }
+                val rows = board.optJSONArray("items") ?: board.optJSONArray("list")
+                    ?: board.optJSONArray("series") ?: board.optJSONArray("works")
+                    ?: board.optJSONArray("cards") ?: continue
+                val ranked = buildList {
+                    for (itemIndex in 0 until minOf(rows.length(), 50)) {
+                        val item = rows.optJSONObject(itemIndex) ?: continue
+                        val itemRows = listOf(item) + itemContainerKeys.mapNotNull(item::optJSONObject)
+                        val id = firstText(itemRows, "series_id", "seriesId", "id", "book_id", "bookId", "short_id", "vid", "item_id", "itemId")
+                        val title = firstText(itemRows, "title", "series_title", "seriesTitle", "name", "seriesName", "book_name", "bookName", "video_title")
+                        if (id.isBlank() || title.isBlank()) continue
+                        val card = WorkCardV2(
+                            id = id,
+                            title = title,
+                            description = firstText(itemRows, "description", "intro", "series_intro", "abstract", "synopsis"),
+                            coverUrl = firstText(itemRows, "cover_url", "coverUrl", "cover", "cover_uri", "series_cover", "thumb_url", "thumb", "image_url"),
+                            episodeCount = firstInt(itemRows, "episode_count", "episodeCount", "episode_cnt", "episodes_count", "total_episodes", "serial_count"),
+                            sourceId = sourceId,
+                            online = firstText(itemRows, "online", "online_status", "onlineStatus", "status"),
+                            publishAt = firstText(itemRows, "publish_at", "publishAt", "publish_date", "publishDate", "date"),
+                            heat = firstText(itemRows, "search_score", "searchScore", "heat", "score", "play_count", "playCount"),
+                            note = firstText(itemRows, "note", "status_text", "statusText"),
+                        )
+                        val rank = firstInt(listOf(item), "position", "rank", "ranking").takeIf { it > 0 } ?: (itemIndex + 1)
+                        add(RankedWorkV2(card = card, rank = rank, score = card.heat))
+                    }
+                }
+                if (ranked.isNotEmpty()) add(HotBoardV2(boardName, ranked))
+            }
+        }
+    }
+
     fun parseSeriesSeasons(raw: String): List<SeriesSeasonV2> {
         val rootArray = parseArray(raw)
         val rootObject = parseObject(raw)

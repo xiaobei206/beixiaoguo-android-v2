@@ -69,8 +69,8 @@ internal fun PosterGridCardV2(card: WorkCardV2, subtitle: String = if (card.epis
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = onClick, onLongClick = onLongClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
             val safeUrl = secureArtworkUrl(card.coverUrl)
-            if (safeUrl.isNotBlank()) AsyncImage(model = safeUrl, contentDescription = card.title, modifier = Modifier.matchParentSize())
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, Color.Black.copy(alpha = 0.68f)))))
+            if (safeUrl.isNotBlank()) AsyncImage(model = safeUrl, contentDescription = card.title, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
+            // V1 uses a clean poster frame without a dark gradient or episode-count mask.
             if (rank != null && rank in 1..3) {
                 Surface(modifier = Modifier.align(Alignment.TopStart).padding(6.dp).size(27.dp), shape = RoundedCornerShape(8.dp),
                     color = when(rank) { 1 -> Color(0xFFD9AE45); 2 -> Color(0xFFB8C2CB); else -> Color(0xFFB77A4F) }) {

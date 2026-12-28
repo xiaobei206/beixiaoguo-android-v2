@@ -9,13 +9,27 @@ class CatalogPayloadParserV2Test {
     @Test
     fun parsesNestedDiscoverRowsAndCursor() {
         val page = CatalogPayloadParserV2.parseCatalogPage(
-            """{"data":{"data":{"items":[{"series":{"series_id":"42","title":"伪人降临","cover_url":"https://img.example.invalid/cover.jpg","episode_count":24}},{"id":"42","title":"duplicate"}],"next_cursor":"next-7","has_more":true}}}"""
+            """{"data":{"data":{"items":[{"series":{"series_id":"42","title":"伪人降临","cover_url":"https://img.example.invalid/cover.jpg","episode_count":24,"note":"24集连更"}},{"id":"42","title":"duplicate"}],"next_cursor":"next-7","has_more":true}}}"""
         )
         assertEquals(1, page.items.size)
         assertEquals("42", page.items.single().id)
         assertEquals("伪人降临", page.items.single().title)
         assertEquals("next-7", page.cursor)
+        assertEquals("24集连更", page.items.single().note)
         assertTrue(page.hasMore)
+    }
+
+    @Test
+    fun parsesHotSearchPosterBoardsWithStableRankAndMetadataOnlyModels() {
+        val boards = CatalogPayloadParserV2.parseHotBoards(
+            """{"data":{"boards":[{"title":"热搜榜","items":[{"position":4,"series":{"id":"s4","title":"热剧四","cover_url":"http://img.example.invalid/s4.jpg","episode_count":30,"heat":"9.8w"}},{"id":"s5","title":"热剧五","cover_url":"https://img.example.invalid/s5.jpg","score":"8.1w"}]}]}}"""
+        )
+        assertEquals(1, boards.size)
+        assertEquals("热搜榜", boards.single().name)
+        assertEquals(2, boards.single().items.size)
+        assertEquals(4, boards.single().items.first().rank)
+        assertEquals("9.8w", boards.single().items.first().score)
+        assertEquals("s4", boards.single().items.first().card.id)
     }
 
     @Test

@@ -179,6 +179,48 @@ class DualPlayerPool(
                 slot.firstFrameRendered = true
                 publishSnapshot()
             }
+
+            override fun onVideoDecoderInitialized(
+                eventTime: AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long,
+            ) {
+                if (slot.isActiveRole) LivePlaybackMetricsV2.onDecoderInitialized(decoderName)
+            }
+
+            override fun onBandwidthEstimate(
+                eventTime: AnalyticsListener.EventTime,
+                totalLoadTimeMs: Int,
+                totalBytesLoaded: Long,
+                bitrateEstimate: Long,
+            ) {
+                if (slot.isActiveRole) LivePlaybackMetricsV2.onBandwidthEstimate(bitrateEstimate)
+            }
+
+            override fun onVideoInputFormatChanged(
+                eventTime: AnalyticsListener.EventTime,
+                format: androidx.media3.common.Format,
+                decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+            ) {
+                if (slot.isActiveRole) LivePlaybackMetricsV2.onVideoFormat(format)
+            }
+
+            override fun onAudioInputFormatChanged(
+                eventTime: AnalyticsListener.EventTime,
+                format: androidx.media3.common.Format,
+                decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+            ) {
+                if (slot.isActiveRole) LivePlaybackMetricsV2.onAudioFormat(format)
+            }
+
+            override fun onDroppedVideoFrames(
+                eventTime: AnalyticsListener.EventTime,
+                droppedFrames: Int,
+                elapsedMs: Long,
+            ) {
+                if (slot.isActiveRole) LivePlaybackMetricsV2.onDroppedVideoFrames(droppedFrames)
+            }
         })
         return slot
     }
@@ -292,7 +334,11 @@ class DualPlayerPool(
         slot.videoHeight = media.height
         slot.preparedAtElapsedMs = SystemClock.elapsedRealtime()
         val item = MediaItem.Builder().setMediaId(key).setUri(media.playbackUrl).build()
-        val dataSource = DefaultDataSource.Factory(appContext, OkHttpDataSource.Factory(httpClient))
+        val httpFactory = OkHttpDataSource.Factory(httpClient).apply {
+            if (slot.isActiveRole) setTransferListener(LivePlaybackMetricsV2)
+        }
+        if (slot.isActiveRole) LivePlaybackMetricsV2.beginEpisode(media.episodeId)
+        val dataSource = DefaultDataSource.Factory(appContext, httpFactory)
         val source: MediaSource = DefaultMediaSourceFactory(dataSource).createMediaSource(item)
         slot.player.setMediaSource(source)
         texturesByKey[key]?.let { attachExclusively(slot, it) }
@@ -300,8 +346,9 @@ class DualPlayerPool(
 
     fun enqueueNextOnActive(mediaIdTag: String, media: PreparedMediaStream) {
         val item = MediaItem.Builder().setMediaId(mediaIdTag).setUri(media.playbackUrl).build()
-        val dataSource = DefaultDataSource.Factory(appContext, OkHttpDataSource.Factory(httpClient))
-        val source: MediaSource = DefaultMediaSourceFactory(dataSource).createMediaSource(item)
+        val httpFactory = OkHttpDataSource.Factory(httpClient).setTransferListener(LivePlaybackMetricsV2)
+        val source = DefaultMediaSourceFactory(DefaultDataSource.Factory(appContext, httpFactory)).createMediaSource(item)
+        LivePlaybackMetricsV2.beginEpisode(media.episodeId)
         activeSlot.player.addMediaSource(source)
     }
 
