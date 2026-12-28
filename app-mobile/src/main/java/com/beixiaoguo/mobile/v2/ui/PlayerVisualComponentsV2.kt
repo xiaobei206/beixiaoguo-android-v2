@@ -86,6 +86,7 @@ fun PlaybackStatsOverlayV2(
         }
     }
 
+    val orderedSamples = samples.drop(sampleIndex) + samples.take(sampleIndex)
     val width = snapshot.width.takeIf { it > 0 }
     val height = snapshot.height.takeIf { it > 0 }
     val resolution = if (width != null && height != null) "${width}×${height}" else resolutionFallback.ifBlank { "—" }
@@ -111,10 +112,10 @@ fun PlaybackStatsOverlayV2(
         StatsValueRowV2("Current / optimal", "$resolution$fps", "Core V2 / Media3")
         StatsValueRowV2("Codecs", codecs)
         StatsValueRowV2("Decoder", decoder)
-        StatsGraphRowV2("Connection speed", speed, samples.map { it.speedBps.toFloat() }, Color(0xFF42A5F5))
-        StatsGraphRowV2("Network activity", networkText, samples.map { it.networkBytes.toFloat() }, Color(0xFFFFB74D))
+        StatsGraphRowV2("Connection speed", speed, orderedSamples.map { it.speedBps.toFloat() }, Color(0xFF42A5F5))
+        StatsGraphRowV2("Network activity", networkText, orderedSamples.map { it.networkBytes.toFloat() }, Color(0xFFFFB74D))
         StatsGraphRowV2("Buffer health", String.format(Locale.ROOT, "%.1f s", bufferSeconds),
-            samples.map { it.bufferSeconds }, Color(0xFF9CCC65))
+            orderedSamples.map { it.bufferSeconds }, Color(0xFF9CCC65))
         StatsValueRowV2("Dropped frames", snapshot.droppedFrames.toString())
         StatsValueRowV2("Active slot", (if (activeFirstFrameRendered) "首帧已出" else "等待首帧") + " · " + activeSlot.takeLast(24))
         StatsValueRowV2("Warmup slot", (if (warmupFirstFrameRendered) "预热帧就绪" else if (warmupSlot.isBlank()) "空闲" else "预热中") +

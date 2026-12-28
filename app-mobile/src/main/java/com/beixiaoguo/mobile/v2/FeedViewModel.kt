@@ -329,6 +329,10 @@ class FeedViewModel(
 
     fun togglePlayback() = player.togglePlayback()
 
+    fun pauseFeedPlayback() = player.pausePlayback()
+
+    fun resumeFeedPlayback() = player.resumePlayback()
+
     fun cycleQuality() {
         val snapshot = mutableState.value
         val options = snapshot.availableVariants

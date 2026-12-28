@@ -113,6 +113,8 @@ class DualPlayerPool(
             internal set
         var boundStreamId: String = ""
             internal set
+        var boundEpisodeId: String = ""
+            internal set
         var texture: TextureView? = null
             internal set
         var firstFrameRendered: Boolean = false
@@ -327,6 +329,7 @@ class DualPlayerPool(
         detachSlotTexture(slot)
         slot.boundKey = key
         slot.boundStreamId = media.streamId
+        slot.boundEpisodeId = media.episodeId
         slot.firstFrameRendered = false
         slot.errorClass = ""
         slot.errorCode = 0
@@ -335,7 +338,20 @@ class DualPlayerPool(
         slot.preparedAtElapsedMs = SystemClock.elapsedRealtime()
         val item = MediaItem.Builder().setMediaId(key).setUri(media.playbackUrl).build()
         val httpFactory = OkHttpDataSource.Factory(httpClient).apply {
-            if (slot.isActiveRole) setTransferListener(LivePlaybackMetricsV2)
+            setTransferListener(object : androidx.media3.datasource.TransferListener {
+                override fun onTransferInitializing(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {
+                    if (slot.isActiveRole) LivePlaybackMetricsV2.onTransferInitializing(source, dataSpec, isNetwork)
+                }
+                override fun onTransferStart(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {
+                    if (slot.isActiveRole) LivePlaybackMetricsV2.onTransferStart(source, dataSpec, isNetwork)
+                }
+                override fun onBytesTransferred(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+                    if (slot.isActiveRole) LivePlaybackMetricsV2.onBytesTransferred(source, dataSpec, isNetwork, bytesTransferred)
+                }
+                override fun onTransferEnd(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {
+                    if (slot.isActiveRole) LivePlaybackMetricsV2.onTransferEnd(source, dataSpec, isNetwork)
+                }
+            })
         }
         if (slot.isActiveRole) LivePlaybackMetricsV2.beginEpisode(media.episodeId)
         val dataSource = DefaultDataSource.Factory(appContext, httpFactory)
@@ -348,7 +364,6 @@ class DualPlayerPool(
         val item = MediaItem.Builder().setMediaId(mediaIdTag).setUri(media.playbackUrl).build()
         val httpFactory = OkHttpDataSource.Factory(httpClient).setTransferListener(LivePlaybackMetricsV2)
         val source = DefaultMediaSourceFactory(DefaultDataSource.Factory(appContext, httpFactory)).createMediaSource(item)
-        LivePlaybackMetricsV2.beginEpisode(media.episodeId)
         activeSlot.player.addMediaSource(source)
     }
 
@@ -357,10 +372,12 @@ class DualPlayerPool(
         val slot = activeSlot
         slot.boundKey = key
         slot.boundStreamId = media.streamId
+        slot.boundEpisodeId = media.episodeId
         slot.firstFrameRendered = false
         slot.errorClass = ""
         slot.videoWidth = media.width
         slot.videoHeight = media.height
+        LivePlaybackMetricsV2.beginEpisode(media.episodeId, media.width, media.height)
         publishSnapshot()
     }
 
@@ -376,6 +393,7 @@ class DualPlayerPool(
         warm.isActiveRole = true
         activeSlot = warm
         warmupSlot = oldActive
+        LivePlaybackMetricsV2.beginEpisode(warm.boundEpisodeId, warm.videoWidth, warm.videoHeight)
         texturesByKey[expectedKey]?.let { attachExclusively(activeSlot, it) }
         activeSlot.player.setAudioAttributes(mediaAudioAttributes, true)
         activeSlot.player.volume = 1f

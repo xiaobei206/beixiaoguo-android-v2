@@ -168,7 +168,7 @@ fun RankingScreenV2(
     PageScaffold(title = "排行榜") {
         PosterGrid(state = gridState) {
             fullLine("rank-content-tabs") {
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     groups.forEachIndexed { index, group ->
                         SegmentedButton(
                             selected = content == group.id,
@@ -179,7 +179,7 @@ fun RankingScreenV2(
                 }
             }
             if (!activeGroup?.boards.isNullOrEmpty()) fullLine("rank-sub-tabs") {
-                FilterChipRow(selectedIndex = selectedBoardIndex) {
+                FilterChipRow(selectedIndex = selectedBoardIndex, horizontalPadding = 0.dp) {
                     item(key = "default-board") {
                         FilterChipPill("默认榜", board.isBlank()) { board = "" }
                     }
@@ -258,7 +258,7 @@ fun NewReleasesScreenV2(
     PageScaffold(title = "新剧") {
         PosterGrid(state = gridState) {
             fullLine("release-date-tabs") {
-                FilterChipRow(selectedIndex = dateOptions.indexOf(date).coerceAtLeast(0)) {
+                FilterChipRow(selectedIndex = dateOptions.indexOf(date).coerceAtLeast(0), horizontalPadding = 0.dp) {
                     items(dateOptions, key = { it }) { option ->
                         FilterChipPill(formatReleaseDayLabel(option), date == option) { date = option }
                     }
@@ -308,6 +308,7 @@ fun SearchScreenV2(
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var searchRequestId by remember { mutableIntStateOf(0) }
     val gridState = rememberLazyGridState()
 
     LaunchedEffect(Unit) {
@@ -329,7 +330,9 @@ fun SearchScreenV2(
         if (normalized.isBlank()) return
         query = normalized
         submittedQuery = normalized
+        val requestId = ++searchRequestId
         loading = true
+        loadingMore = false
         error = ""
         results = CatalogPageV2(emptyList())
         cursor = ""
@@ -337,12 +340,15 @@ fun SearchScreenV2(
             try {
                 libraryStore.addSearchHistory(normalized)
                 val first = catalog.searchPage(normalized)
+                if (requestId != searchRequestId) return@launch
                 results = first
                 cursor = first.cursor
                 gridState.scrollToItem(0)
             } catch (failure: Exception) {
-                error = "搜索失败（" + failure.javaClass.simpleName + "）"
-            } finally { loading = false }
+                if (requestId == searchRequestId) error = "搜索失败（" + failure.javaClass.simpleName + "）"
+            } finally {
+                if (requestId == searchRequestId) loading = false
+            }
         }
     }
     LaunchedEffect(gridState, submittedQuery) {
@@ -364,26 +370,34 @@ fun SearchScreenV2(
         }
     }
     val hotBoard = hotBoards.getOrNull(selectedHotBoard.coerceIn(0, (hotBoards.size - 1).coerceAtLeast(0)))
-    PageScaffold(title = "搜索") {
+    PageScaffold(
+        title = "",
+        titleContent = {
+            CapsuleSearchField(
+                value = query,
+                onValueChange = { next ->
+                    query = next.take(128)
+                    if (next.isEmpty()) {
+                        searchRequestId++
+                        submittedQuery = ""
+                        results = CatalogPageV2(emptyList())
+                        cursor = ""
+                        error = ""
+                        loading = false
+                        loadingMore = false
+                    }
+                },
+                onSubmit = { submitSearch() },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+    ) {
         PosterGrid(state = gridState) {
-            fullLine("search-field") {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    CapsuleSearchField(
-                        value = query,
-                        onValueChange = { query = it.take(128) },
-                        onSubmit = { submitSearch() },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (query.isNotBlank() && suggestions.isNotEmpty() && submittedQuery != query) {
-                        Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                            suggestions.take(7).forEach { term ->
-                                TextButton(
-                                    onClick = { submitSearch(term) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text(term, modifier = Modifier.fillMaxWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
+            if (query.isNotBlank() && suggestions.isNotEmpty() && submittedQuery != query) fullLine("search-suggestions") {
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    suggestions.take(7).forEach { term ->
+                        TextButton(onClick = { submitSearch(term) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(term, modifier = Modifier.fillMaxWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -404,7 +418,7 @@ fun SearchScreenV2(
                 if (!loading && error.isBlank() && results.items.isEmpty()) fullLine("search-empty") { EmptyView(Icons.Outlined.StarOutline, "没有找到相关短剧", "换个关键词试试") }
             } else {
                 if (history.isNotEmpty()) fullLine("search-history") {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("搜索历史", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.weight(1f))
@@ -416,7 +430,7 @@ fun SearchScreenV2(
                     }
                 }
                 if (hotBoards.size > 1) fullLine("hot-board-tabs") {
-                    FilterChipRow(selectedIndex = selectedHotBoard) {
+                    FilterChipRow(selectedIndex = selectedHotBoard, horizontalPadding = 0.dp) {
                         itemsIndexed(hotBoards, key = { _, board -> board.name }) { index, board ->
                             FilterChipPill(board.name, selectedHotBoard == index) { selectedHotBoard = index }
                         }
@@ -425,7 +439,7 @@ fun SearchScreenV2(
                 if (hotBoard != null) {
                     fullLine("hot-board-title") {
                         Text(hotBoard.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
                     }
                     items(hotBoard.items, key = { it.card.hardKey }) { ranked ->
                         DramaGridCard(
@@ -439,7 +453,7 @@ fun SearchScreenV2(
                     }
                 } else if (hotBoards.isEmpty()) {
                     fullLine("hot-board-fallback") {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                             Text("热门搜索", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(fallbackHotTerms, key = { it }) { term ->

@@ -100,6 +100,7 @@ fun FeedScreen(
         pageCount = { state.cards.size },
     )
     var pagerRestored by remember { mutableStateOf(false) }
+    var resumeAfterFeedScrub by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.cards.firstOrNull()?.hardKey, state.cards.size) {
         pagerRestored = false
@@ -177,7 +178,17 @@ fun FeedScreen(
                         onOpenFullscreen = { onOpenFullscreen(card) },
                         onNotInterested = { viewModel.markNotInterested(card) },
                         onSeek = viewModel::seekFeed,
-                        onScrubbing = viewModel::setFeedScrubbing,
+                        onScrubbing = { scrubbing ->
+                             if (scrubbing) {
+                                 resumeAfterFeedScrub = playbackState.isPlaying
+                                 viewModel.setFeedScrubbing(true)
+                                 if (resumeAfterFeedScrub) viewModel.pauseFeedPlayback()
+                             } else {
+                                 viewModel.setFeedScrubbing(false)
+                                 if (resumeAfterFeedScrub) viewModel.resumeFeedPlayback()
+                                 resumeAfterFeedScrub = false
+                             }
+                         },
                         onPositionNow = viewModel::currentPlaybackPositionMs,
                         onTexture = { view -> viewModel.onTextureAvailable(card, view, isCurrent, isNext) },
                         onTextureReleased = { view -> viewModel.onTextureReleased(card, view) },

@@ -528,7 +528,7 @@ private fun TvShelfCardV2(
                     when (rank) { 1 -> Color(0xFFD9AE45); 2 -> Color(0xFFB8C2CB); 3 -> Color(0xFFB77A4F); else -> Color(0xCC08090C) },
                     RoundedCornerShape(5.dp),
                 ).padding(horizontal = 7.dp, vertical = 4.dp)) {
-                    Text("NO.$rank", color = Color(0xFF111111), fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                    Text("NO.$rank", color = if (rank <= 3) Color(0xFF111111) else Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
                 }
             }
         }
@@ -791,9 +791,10 @@ private fun TvPlaybackClockText(
     val liveFraction = if (position.durationMs > 0L) {
         (position.positionMs.toFloat() / position.durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
+    val shownPositionMs = draggingFraction?.let { (position.durationMs.toDouble() * it.toDouble()).toLong() } ?: position.positionMs
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${formatTvTime(position.positionMs)} / ${formatTvTime(position.durationMs)}", color = Color.White, fontSize = 12.sp)
+            Text("${formatTvTime(shownPositionMs)} / ${formatTvTime(position.durationMs)}", color = Color.White, fontSize = 12.sp)
             Spacer(Modifier.width(12.dp))
             Text("${"%.2f".format(java.util.Locale.ROOT, speed)}×", color = Color(0xFF9BD66E), fontSize = 12.sp)
         }

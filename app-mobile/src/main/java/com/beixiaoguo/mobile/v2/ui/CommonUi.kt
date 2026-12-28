@@ -115,12 +115,13 @@ fun flatTopBarColors() = TopAppBarDefaults.topAppBarColors(
 fun PageScaffold(
     title: String,
     actions: @Composable RowScope.() -> Unit = {},
+    titleContent: (@Composable () -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold) },
+                title = { if (titleContent == null) Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold) else titleContent() },
                 actions = actions,
                 colors = flatTopBarColors(),
             )
