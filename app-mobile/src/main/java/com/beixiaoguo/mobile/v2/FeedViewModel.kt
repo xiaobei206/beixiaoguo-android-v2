@@ -536,7 +536,14 @@ class FeedViewModel(
             feedWasPlayingBeforeHidden = player.uiState.value.isPlaying
             player.pauseForBackground()
         } else {
-            if (feedWasPlayingBeforeHidden && player.activeKey().isNotBlank()) player.resumePlayback()
+            val snapshot = mutableState.value
+            val currentCard = snapshot.cards.getOrNull(snapshot.currentIndex)
+            val activeKey = player.activeKey()
+            if (feedWasPlayingBeforeHidden && currentCard != null && activeKey == currentCard.hardKey) {
+                player.resumePlayback()
+            } else if (currentCard != null && activeKey != currentCard.hardKey) {
+                ensureWindow()
+            }
             feedWasPlayingBeforeHidden = false
         }
     }
@@ -623,6 +630,8 @@ class FeedViewModel(
 
     fun toggleFullscreenPlayback() = player.togglePlayback()
     fun pauseFullscreenPlayback() = player.pausePlayback()
+    fun resumeFullscreenPlayback() = player.resumePlayback()
+    fun isFullscreenPlaying(): Boolean = player.uiState.value.isPlaying
 
     fun setFullscreenSpeed(speed: Float) {
         val next = speed.coerceIn(0.5f, 5.0f)
@@ -795,6 +804,7 @@ class FeedViewModel(
         player.registerPreparedStream(media)
         val session = MobileEpisodeSessionV2(card, detail, index, logicalKey, media)
         mutableFullscreenPlayback.value = session
+        mutableState.value = mutableState.value.copy(lastTransitionWasAuto = true, playbackError = "")
         player.playback.updateUiState {
             it.copy(
                 status = PlaybackStatus.PLAYING,
