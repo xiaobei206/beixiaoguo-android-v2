@@ -186,26 +186,50 @@ object CatalogPayloadParserV2 {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return "empty(0B)"
         val root = parseHotRoot(trimmed) ?: return "non_json(chars=${trimmed.length})"
-        val summary = mutableListOf<String>()
-        val keys = root.keys()
-        while (keys.hasNext() && summary.size < 12) {
-            val key = keys.next()
-            val value = root.opt(key)
-            summary += when (value) {
-                is JSONArray -> "$key[len=${value.length()}]"
-                is JSONObject -> {
-                    val nested = mutableListOf<String>()
-                    val nestedKeys = value.keys()
-                    while (nestedKeys.hasNext() && nested.size < 5) nested += nestedKeys.next()
-                    "$key{keys=${nested.joinToString(",")}}"
+        val output = mutableListOf<String>()
+
+        fun appendObject(path: String, value: JSONObject, maxFields: Int) {
+            val keys = value.keys()
+            var count = 0
+            while (keys.hasNext() && count < maxFields && output.size < 18) {
+                val key = keys.next()
+                val child = value.opt(key)
+                val field = when (child) {
+                    is JSONArray -> "$key[len=${child.length()}]"
+                    is JSONObject -> {
+                        val nested = mutableListOf<String>()
+                        val nestedKeys = child.keys()
+                        while (nestedKeys.hasNext() && nested.size < 6) {
+                            val nestedKey = nestedKeys.next()
+                            val nestedValue = child.opt(nestedKey)
+                            nested += when (nestedValue) {
+                                is JSONArray -> "$nestedKey[len=${nestedValue.length()}]"
+                                is JSONObject -> "$nestedKey{object}"
+                                is String -> "$nestedKey(str:${nestedValue.length})"
+                                is Number, is Boolean -> "$nestedKey=$nestedValue"
+                                else -> "$nestedKey=null"
+                            }
+                        }
+                        "$key{${nested.joinToString(",")}}"
+                    }
+                    is String -> "$key(str:${child.length})"
+                    is Number, is Boolean -> "$key=$child"
+                    else -> "$key=null"
                 }
-                is String -> "$key(str:${value.length})"
-                is Number, is Boolean -> "$key=$value"
-                else -> "$key=null"
+                output += if (path.isBlank()) field else "$path.$field"
+                count++
             }
         }
+
+        appendObject("", root, 10)
+        // Include shallow nested object/array counts; don't expose URLs or any response values.
+        val containers = collectHotContainers(root)
+        containers.asSequence()
+            .drop(1)
+            .take(4)
+            .forEachIndexed { index, container -> appendObject("nested$index", container, 8) }
         val byteCount = trimmed.toByteArray(Charsets.UTF_8).size
-        return "bytes=$byteCount; ${summary.joinToString("; ")}".take(220)
+        return "bytes=$byteCount; ${output.joinToString("; ")}".take(260)
     }
 
     /** Parses hot-search and suggestion terms across normalized and legacy nested JSON envelopes. */
