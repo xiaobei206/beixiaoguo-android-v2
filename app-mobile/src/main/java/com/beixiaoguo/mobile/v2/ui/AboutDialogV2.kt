@@ -51,9 +51,9 @@ internal fun AboutDialogV2(
                         modifier = Modifier.fillMaxSize(),
                     )
                     Image(
-                        painter = painterResource(com.beixiaoguo.mobile.v2.R.drawable.ic_launcher_foreground_safe),
-                        contentDescription = "贝小果图标",
-                        modifier = Modifier.fillMaxSize(),
+                        painter = painterResource(com.beixiaoguo.mobile.v2.R.drawable.ic_launcher_foreground),
+                        contentDescription = "贝小果 V2 图标",
+                        modifier = Modifier.fillMaxSize().padding(6.dp),
                     )
                 }
                 Text("贝小果 V2", color = Color(0xFFE2C27A), fontWeight = FontWeight.Bold, fontSize = 20.sp, textAlign = TextAlign.Center)
@@ -63,7 +63,7 @@ internal fun AboutDialogV2(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                AboutInfoRowV2("应用名称", "贝小果")
+                AboutInfoRowV2("应用名称", "贝小果 V2")
                 AboutInfoRowV2("版本号", "$versionName (${com.beixiaoguo.mobile.v2.BuildConfig.VERSION_CODE})")
                 AboutInfoRowV2("引擎版本", "beixiaoguo-core-rust-v2 · ABI v2")
                 AboutInfoRowV2("应用包名", "com.beixiaoguo.mobile.v2")
