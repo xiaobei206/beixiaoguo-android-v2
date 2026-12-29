@@ -693,6 +693,11 @@ private fun buildHumanRuntimeSummaryV2(context: Context, raw: String): List<Pair
     val rangeMisses = sumStreamLong("range_cache_misses")
         ?: range?.optLong("misses", -1L)?.takeIf { it >= 0L }
         ?: proxy?.optLong("range_cache_misses", -1L)?.takeIf { it >= 0L }
+    val actualRangeLimitBytes = sumStreamLong("range_cache_limit_bytes")
+        ?: proxy?.optLong("range_cache_limit_bytes", -1L)?.takeIf { it >= 0L }
+    val configuredRangeLimitBytes = root.optLong("coreRangeCacheLimitConfiguredBytes", -1L).takeIf { it >= 0L }
+    val rangeCacheWarning = root.optString("coreRangeCacheWarning").takeIf { it.isNotBlank() && it != "null" }
+    fun mib(value: Long): String = String.format(Locale.ROOT, "%.1f MiB", value / (1024.0 * 1024.0))
     val memoryText = if (memory.totalMem > 0L) {
         "${gib(memory.availMem)} 可用 / ${gib(memory.totalMem)} 总计"
     } else "系统未提供内存统计"
@@ -703,6 +708,8 @@ private fun buildHumanRuntimeSummaryV2(context: Context, raw: String): List<Pair
         "主槽 / 副槽" to "$mainFrame · $warmup",
         "Core 并发代理" to "活动流 $activeStreams / $maxStreams",
         "Range 缓存" to "${cachedBytes?.let { String.format(Locale.ROOT, "%.0f KiB", it / 1024.0) } ?: "—"} · 命中 ${rangeHits?.toString() ?: "—"} · 未命中 ${rangeMisses?.toString() ?: "—"}",
+        "Core Range 上限" to "${actualRangeLimitBytes?.let(::mib) ?: "运行时未报告"} · 配置 ${configuredRangeLimitBytes?.let { "${mib(it)} / 流" } ?: "—"}",
+        "Core Range 配置状态" to (rangeCacheWarning ?: "已应用；以各流运行时状态为准"),
         "设备物理内存" to memoryText,
     )
 }
