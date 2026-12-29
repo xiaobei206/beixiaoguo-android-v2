@@ -374,6 +374,7 @@ fun SearchScreenV2(
     var cursor by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
+    var loadMoreFailed by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var searchRequestId by remember { mutableIntStateOf(0) }
     val gridState = rememberLazyGridState()
@@ -437,6 +438,7 @@ fun SearchScreenV2(
         val requestId = ++searchRequestId
         loading = true
         loadingMore = false
+        loadMoreFailed = false
         error = ""
         results = CatalogPageV2(emptyList())
         cursor = ""
@@ -448,6 +450,8 @@ fun SearchScreenV2(
                 results = first
                 cursor = first.cursor
                 gridState.scrollToItem(0)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (failure: Exception) {
                 if (requestId == searchRequestId) error = "搜索失败：" + safeCatalogFailureSummary(failure)
             } finally {
@@ -455,21 +459,36 @@ fun SearchScreenV2(
             }
         }
     }
-    LaunchedEffect(gridState, submittedQuery) {
+    suspend fun loadNextSearchPage() {
+        if (loading || loadingMore || loadMoreFailed || submittedQuery.isBlank() ||
+            !results.hasMore || cursor.isBlank() || results.items.isEmpty()) return
+        val requested = cursor
+        loadingMore = true
+        try {
+            val next = catalog.searchPage(submittedQuery, requested)
+            results = CatalogPageV2((results.items + next.items).distinctBy { it.hardKey }, next.cursor, next.hasMore)
+            cursor = next.cursor
+            error = ""
+            loadMoreFailed = false
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            error = "继续搜索失败：" + safeCatalogFailureSummary(failure)
+            loadMoreFailed = true
+            // Keep the failed cursor so the user can retry this exact page.
+            cursor = requested
+        } finally {
+            loadingMore = false
+        }
+    }
+    LaunchedEffect(gridState, submittedQuery, loadMoreFailed) {
         snapshotFlow {
             val info = gridState.layoutInfo
             Triple(info.visibleItemsInfo.lastOrNull()?.index ?: -1, info.totalItemsCount, results.items.size)
         }.collect { (last, total, _) ->
-            if (!loading && !loadingMore && submittedQuery.isNotBlank() && results.hasMore && cursor.isNotBlank() &&
+            if (!loading && !loadingMore && !loadMoreFailed && submittedQuery.isNotBlank() && results.hasMore && cursor.isNotBlank() &&
                 results.items.isNotEmpty() && last >= (total - 5).coerceAtLeast(0)) {
-                val requested = cursor; loadingMore = true
-                runCatching { catalog.searchPage(submittedQuery, requested) }
-                    .onSuccess { next ->
-                        results = CatalogPageV2((results.items + next.items).distinctBy { it.hardKey }, next.cursor, next.hasMore)
-                        cursor = next.cursor
-                    }
-                    .onFailure { error = "继续搜索失败：" + safeCatalogFailureSummary(it); cursor = "" }
-                loadingMore = false
+                loadNextSearchPage()
             }
         }
     }
@@ -489,6 +508,7 @@ fun SearchScreenV2(
                         error = ""
                         loading = false
                         loadingMore = false
+                        loadMoreFailed = false
                     }
                 },
                 onSubmit = { submitSearch() },
@@ -507,7 +527,7 @@ fun SearchScreenV2(
                 }
             }
             if (loading && results.items.isEmpty()) fullLine("search-loading") { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() } }
-            if (error.isNotBlank()) fullLine("search-error") { ErrorView(error) { submitSearch(submittedQuery) } }
+            if (error.isNotBlank() && !loadMoreFailed) fullLine("search-error") { ErrorView(error) { submitSearch(submittedQuery) } }
             if (submittedQuery.isNotBlank()) {
                 items(results.items, key = { it.hardKey }) { card ->
                     DramaGridCard(
@@ -517,6 +537,12 @@ fun SearchScreenV2(
                         onClick = { onOpenSeries(card) },
                         onToggleFavorite = { viewModel.toggleFavorite(card) },
                     )
+                }
+                if (loadMoreFailed) fullLine("search-more-error") {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(error.ifBlank { "搜索续页失败，请稍后重试" }, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { loadMoreFailed = false; scope.launch { loadNextSearchPage() } }) { Text("重试续页") }
+                    }
                 }
                 if (loadingMore) fullLine("search-loading-more") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) }
                 if (!loading && error.isBlank() && results.items.isEmpty()) fullLine("search-empty") { EmptyView(Icons.Outlined.StarOutline, "没有找到相关短剧", "换个关键词试试") }
