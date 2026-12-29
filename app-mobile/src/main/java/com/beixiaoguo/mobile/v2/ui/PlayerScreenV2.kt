@@ -651,6 +651,7 @@ fun FullscreenPlayerScreenV2(
                 activeFirstFrameRendered = feedState.playerSnapshot.activeFirstFrameRendered,
                 warmupFirstFrameRendered = feedState.playerSnapshot.warmupFirstFrameRendered,
                 onReadMediaProxyStatus = onReadMediaProxyStatus,
+                onReadPlaybackLabStats = { viewModel.playbackLabStats() },
                 modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 74.dp),
             )
         }
