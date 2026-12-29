@@ -892,7 +892,10 @@ class FeedViewModel(
         onProgress("3/6 检查热搜榜与搜索词解析…")
         step("hot_search") {
             val raw = catalog.hotSearchJson()
-            "boards=${CatalogPayloadParserV2.parseHotBoards(raw).size}; terms=${CatalogPayloadParserV2.parseHotTerms(raw).size}"
+            val boards = CatalogPayloadParserV2.parseHotBoards(raw).size
+            val terms = CatalogPayloadParserV2.parseHotTerms(raw).size
+            val schema = CatalogPayloadParserV2.summarizePayloadSchema(raw)
+            "boards=$boards; terms=$terms; schema=$schema"
         }
         onProgress("4/6 检查搜索联想…")
         step("search_suggestions") {
