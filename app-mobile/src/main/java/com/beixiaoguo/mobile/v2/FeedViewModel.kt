@@ -610,9 +610,10 @@ class FeedViewModel(
             val activeKey = player.activeKey()
             if (feedWasPlayingBeforeHidden && currentCard != null && activeKey == currentCard.hardKey) {
                 player.resumePlayback()
-            } else if (currentCard != null && activeKey != currentCard.hardKey) {
-                ensureWindow()
             }
+            // Visibility changes cancel delayed prewarm jobs; recreate the resource window
+            // even when the active player could resume without resolving the current item.
+            if (currentCard != null) ensureWindow()
             feedWasPlayingBeforeHidden = false
         }
     }
