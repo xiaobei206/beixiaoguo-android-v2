@@ -275,8 +275,11 @@ fun MineScreenV2(
     }
     LaunchedEffect(settingsDialog) {
         if (settingsDialog) {
-            playbackLabRuntimeStatus = runCatching { viewModel.buildDiagnosticsReport() }
-                .getOrElse { "读取 Core V2 状态失败：" + it.javaClass.simpleName }
+            while (true) {
+                playbackLabRuntimeStatus = runCatching { viewModel.buildDiagnosticsReport() }
+                    .getOrElse { "读取 Core V2 状态失败：" + it.javaClass.simpleName }
+                kotlinx.coroutines.delay(1_000L)
+            }
         }
     }
     val recent = records.values.filter { it.lastEpisodeId.isNotBlank() }.sortedByDescending { it.updatedAtMs }.take(50)
