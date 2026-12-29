@@ -94,42 +94,59 @@ object CatalogPayloadParserV2 {
     }
 
     /** Parses the normalized array returned by Core V2's real SeriesSeasons ABI operation. */
-    /** V1-compatible ranked poster boards; only card metadata is retained, never source URLs beyond covers. */
+    /** Parses normalized Core V2 payloads and the legacy lynx_data envelope used by older service responses. */
     fun parseHotBoards(raw: String, sourceId: String = "beixiaoguo-core"): List<HotBoardV2> {
-        val root = parseObject(raw) ?: return emptyList()
-        val containers = collectContainers(root)
-        val sourceBoards = containers.asSequence().flatMap { container ->
-            listOf("boards", "hot_search_boards", "board_list", "tabs", "groups")
-                .mapNotNull { key -> container.optJSONArray(key) }
-                .asSequence()
-        }.filter { it.length() > 0 }.maxByOrNull { it.length() } ?: return emptyList()
+        val root = parseHotRoot(raw) ?: return emptyList()
+        throwIfFailure(root, "hot search")
+        val containers = collectHotContainers(root)
+        val boardArrays = buildList {
+            for (container in containers) {
+                listOf("boards", "hot_search_boards", "board_list", "tabs", "groups")
+                    .mapNotNullTo(this) { key -> container.optJSONArray(key) }
+                val cellName = firstText(listOf(container), "cell_name", "cellName").lowercase()
+                if (cellName in setOf("board", "boards", "hot_search_boards", "hot search boards") ||
+                    container.optJSONArray("cell_data") != null || container.optJSONArray("cellData") != null
+                ) {
+                    (container.optJSONArray("cell_data") ?: container.optJSONArray("cellData"))?.let(::add)
+                }
+            }
+        }
+        val sourceBoards = boardArrays.filter { it.length() > 0 }.maxByOrNull { it.length() }
+            ?: return emptyList()
         return buildList {
             for (boardIndex in 0 until minOf(sourceBoards.length(), 16)) {
                 val board = sourceBoards.optJSONObject(boardIndex) ?: continue
-                val boardName = firstText(listOf(board), "name", "title", "tab_name").ifBlank { "热搜榜" }
-                val rows = board.optJSONArray("items") ?: board.optJSONArray("list")
-                    ?: board.optJSONArray("series") ?: board.optJSONArray("works")
-                    ?: board.optJSONArray("cards") ?: continue
+                val boardName = firstText(listOf(board), "name", "title", "tab_name", "cell_name", "cellName")
+                    .ifBlank { "热搜榜" }
+                val rows = firstArray(
+                    listOf(board), "items", "list", "series", "works", "cards", "video_data", "videoData",
+                ) ?: continue
                 val ranked = buildList {
                     for (itemIndex in 0 until minOf(rows.length(), 50)) {
                         val item = rows.optJSONObject(itemIndex) ?: continue
                         val itemRows = listOf(item) + itemContainerKeys.mapNotNull(item::optJSONObject)
-                        val id = firstText(itemRows, "series_id", "seriesId", "id", "book_id", "bookId", "short_id", "vid", "item_id", "itemId")
-                        val title = firstText(itemRows, "title", "series_title", "seriesTitle", "name", "seriesName", "book_name", "bookName", "video_title")
+                        val id = firstText(itemRows, "series_id", "seriesId", "id", "book_id", "bookId",
+                            "short_id", "vid", "item_id", "itemId", "video_id", "videoId")
+                        val title = firstText(itemRows, "title", "series_title", "seriesTitle", "name",
+                            "seriesName", "book_name", "bookName", "video_title", "videoTitle")
                         if (id.isBlank() || title.isBlank()) continue
                         val card = WorkCardV2(
                             id = id,
                             title = title,
                             description = firstText(itemRows, "description", "intro", "series_intro", "abstract", "synopsis"),
-                            coverUrl = firstText(itemRows, "cover_url", "coverUrl", "cover", "cover_uri", "series_cover", "thumb_url", "thumb", "image_url"),
-                            episodeCount = firstInt(itemRows, "episode_count", "episodeCount", "episode_cnt", "episodes_count", "total_episodes", "serial_count"),
+                            coverUrl = firstText(itemRows, "cover_url", "coverUrl", "cover", "cover_uri", "series_cover",
+                                "thumb_url", "thumb", "image_url"),
+                            episodeCount = firstInt(itemRows, "episode_count", "episodeCount", "episode_cnt",
+                                "episodes_count", "total_episodes", "serial_count"),
                             sourceId = sourceId,
                             online = firstText(itemRows, "online", "online_status", "onlineStatus", "status"),
                             publishAt = firstText(itemRows, "publish_at", "publishAt", "publish_date", "publishDate", "date"),
-                            heat = firstText(itemRows, "search_score", "searchScore", "heat", "score", "play_count", "playCount"),
-                            note = firstText(itemRows, "note", "status_text", "statusText"),
+                            heat = firstText(itemRows, "search_score", "searchScore", "heat", "heat_value", "heatValue",
+                                "score", "play_count", "playCount", "rec_text", "recText", "card_tips", "cardTips"),
+                            note = firstText(itemRows, "note", "status_text", "statusText", "tag", "tag_text"),
                         )
-                        val rank = firstInt(listOf(item), "position", "rank", "ranking").takeIf { it > 0 } ?: (itemIndex + 1)
+                        val rank = firstInt(listOf(item), "position", "rank", "ranking")
+                            .takeIf { it > 0 } ?: (itemIndex + 1)
                         add(RankedWorkV2(card = card, rank = rank, score = card.heat))
                     }
                 }.distinctBy { it.card.hardKey }
@@ -138,18 +155,15 @@ object CatalogPayloadParserV2 {
         }
     }
 
-    /** Parses hot-search and suggestion words across Core V2 and legacy nested envelopes. */
+    /** Parses hot-search and suggestion terms across normalized and legacy nested JSON envelopes. */
     fun parseHotTerms(raw: String, preferred: String? = null): List<String> {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return emptyList()
-        val root = parseObject(trimmed) ?: parseArray(trimmed)?.let { JSONObject().put("items", it) }
-            ?: return emptyList()
-        val containers = collectContainers(root)
+        val root = parseHotRoot(raw) ?: return emptyList()
+        val containers = collectHotContainers(root)
         val result = linkedSetOf<String>()
 
         fun addTerm(rawTerm: String) {
             val term = rawTerm.trim()
-            if (term.isNotEmpty() && term.length <= 128 && !term.contains('\n') && !term.contains('\r') &&
+            if (term.isNotEmpty() && term.length <= 128 && !term.contains('\\n') && !term.contains('\\r') &&
                 result.none { it.equals(term, ignoreCase = true) }
             ) result += term
         }
@@ -170,7 +184,8 @@ object CatalogPayloadParserV2 {
         val orderedKeys = (listOfNotNull(preferred) + listOf(
             "guesses", "suggestions", "suggest_result", "suggestResult", "items", "words", "topics",
             "query_result", "queryResult", "query_result_v2", "search_terms", "searchTerms",
-            "hot_words", "hotWords", "data_v1", "dataV1"
+            "hot_words", "hotWords", "data_v1", "dataV1", "video_data", "videoData",
+            "video_topic", "videoTopic", "cell_data", "cellData"
         )).distinct()
         for (container in containers) {
             for (key in orderedKeys) {
@@ -179,16 +194,17 @@ object CatalogPayloadParserV2 {
                 }
                 if (result.size >= 24) break
             }
-            val boardArrays = listOf("boards", "hot_search_boards", "board_list", "tabs", "groups")
+            val boardArrays = listOf("boards", "hot_search_boards", "board_list", "tabs", "groups", "cell_data", "cellData")
                 .mapNotNull { key -> container.optJSONArray(key) }
             for (boards in boardArrays) {
                 for (boardIndex in 0 until minOf(boards.length(), 16)) {
                     val board = boards.optJSONObject(boardIndex) ?: continue
-                    listOf("items", "list", "words", "topics", "video_topic", "videoTopic").forEach { key ->
-                        board.optJSONArray(key)?.let {
-                            collectRows(it, topicMode = key.contains("topic", ignoreCase = true))
+                    listOf("items", "list", "words", "topics", "video_topic", "videoTopic", "video_data", "videoData")
+                        .forEach { key ->
+                            board.optJSONArray(key)?.let {
+                                collectRows(it, topicMode = key.contains("topic", ignoreCase = true))
+                            }
                         }
-                    }
                     if (result.size >= 24) break
                 }
                 if (result.size >= 24) break
@@ -196,6 +212,59 @@ object CatalogPayloadParserV2 {
             if (result.size >= 24) break
         }
         return result.take(24)
+    }
+
+    private fun parseHotRoot(raw: String): JSONObject? {
+        var candidate = raw.trim()
+        repeat(3) {
+            parseObject(candidate)?.let { return it }
+            parseArray(candidate)?.let { return JSONObject().put("items", it) }
+            val unwrapped = runCatching {
+                (org.json.JSONTokener(candidate).nextValue() as? String)
+            }.getOrNull() ?: return null
+            if (unwrapped == candidate) return null
+            candidate = unwrapped.trim()
+        }
+        return null
+    }
+
+    /** Bounded traversal that also unwraps JSON encoded inside legacy lynx_data strings. */
+    private fun collectHotContainers(root: JSONObject): List<JSONObject> {
+        val result = mutableListOf<JSONObject>()
+        val seen = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<JSONObject, Boolean>())
+        val jsonTextKeys = setOf(
+            "data", "result", "payload", "response", "content", "lynx_data", "lynxData",
+            "hot_search", "hotSearch", "raw_data", "rawData", "response_body", "responseBody",
+        )
+        fun visitArray(array: JSONArray, depth: Int) {
+            if (depth > 8 || result.size >= 256) return
+            for (index in 0 until minOf(array.length(), 64)) {
+                when (val item = array.opt(index)) {
+                    is JSONObject -> visit(item, depth + 1)
+                    is JSONArray -> visitArray(item, depth + 1)
+                }
+                if (result.size >= 256) return
+            }
+        }
+        fun visit(value: JSONObject, depth: Int) {
+            if (depth > 8 || result.size >= 256 || !seen.add(value)) return
+            result += value
+            val keys = value.keys()
+            while (keys.hasNext() && result.size < 256) {
+                val key = keys.next()
+                when (val child = value.opt(key)) {
+                    is JSONObject -> visit(child, depth + 1)
+                    is JSONArray -> visitArray(child, depth + 1)
+                    is String -> if (key in jsonTextKeys) {
+                        val nested = child.trim()
+                        if (nested.startsWith("{")) parseObject(nested)?.let { visit(it, depth + 1) }
+                        else if (nested.startsWith("[")) parseArray(nested)?.let { visitArray(it, depth + 1) }
+                    }
+                }
+            }
+        }
+        visit(root, 0)
+        return result
     }
 
     fun parseSeriesSeasons(raw: String): List<SeriesSeasonV2> {
