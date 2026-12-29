@@ -134,6 +134,7 @@ class FeedViewModel(
     private val mobileQueue by mobileQueueLazy
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val homeFeedSnapshotCache = HomeFeedSnapshotCacheV2(player.applicationContext)
+    private val homeFeedSnapshotDetails = linkedMapOf<String, WorkDetailV2>()
     private val mediaPrefetchJobs = ConcurrentHashMap<String, Job>()
     private val starterPersistJobs = ConcurrentHashMap<String, Job>()
 
@@ -294,8 +295,10 @@ class FeedViewModel(
         val cached = homeFeedSnapshotCache.restoreSnapshot(
             normalized, playbackLabStore.activeConfig.homeColdStartCacheModeId,
         )
+        homeFeedSnapshotDetails.clear()
+        homeFeedSnapshotDetails.putAll(cached.details)
         mutableState.value = mutableState.value.copy(
-            cards = cached,
+            cards = cached.cards,
             selectedChannel = normalized,
             currentIndex = 0,
             loading = true,
@@ -566,6 +569,7 @@ class FeedViewModel(
     }
 
     fun startFullscreenPlayback(card: WorkCardV2, detail: WorkDetailV2, episodeIndex: Int, resumePositionMs: Long = 0L) {
+        homeFeedSnapshotDetails[card.hardKey] = detail
         val episode = detail.episodes.getOrNull(episodeIndex) ?: return
         if (!episode.playable) return
         val previous = mutableFullscreenPlayback.value
@@ -1288,7 +1292,8 @@ class FeedViewModel(
         val job = viewModelScope.launch {
             try {
                 awaitLibraryReady()
-                val detail = catalog.getSeriesDetailModel(card)
+                val detail = homeFeedSnapshotDetails[key]
+                    ?: catalog.getSeriesDetailModel(card).also { homeFeedSnapshotDetails[key] = it }
                 val saved = libraryStore.records.value[key]
                 val episode = detail.episodes.firstOrNull { it.playable && it.id == saved?.lastEpisodeId }
                     ?: detail.episodes.firstOrNull { it.playable }
@@ -1388,21 +1393,38 @@ class FeedViewModel(
 
     private fun persistHomeSnapshot(channel: String, cards: List<WorkCardV2>, currentIndex: Int) {
         val lab = playbackLabStore.activeConfig
+        val details = cards.mapNotNull { card ->
+            homeFeedSnapshotDetails[card.hardKey]?.let { card.hardKey to it }
+        }.toMap()
+        val unviewedKeys = cards.filter { card ->
+            val record = libraryStore.records.value[card.hardKey]
+            record == null || record.watchedEpisodeIndices.isEmpty() ||
+                (record.episodeCount > 0 && record.watchedEpisodeIndices.size < record.episodeCount)
+        }.mapTo(LinkedHashSet()) { it.hardKey }
+        val resumeEpisodeIndices = details.mapNotNull { (workKey, detail) ->
+            val lastEpisodeId = libraryStore.records.value[workKey]?.lastEpisodeId
+            detail.episodes.firstOrNull { it.id == lastEpisodeId }?.let { workKey to it.index }
+        }.toMap()
         homeFeedSnapshotCache.persistSnapshot(
             channel = channel,
             cards = cards,
             currentIndex = currentIndex,
             mode = lab.homeColdStartCacheModeId,
             maxCards = lab.homeFeedMetaDepth.coerceIn(0, 24),
+            details = details,
+            unviewedKeys = unviewedKeys,
+            resumeEpisodeIndices = resumeEpisodeIndices,
         )
     }
 
     private fun restoreCachedSnapshot(channel: String) {
         val lab = playbackLabStore.activeConfig
         val cached = homeFeedSnapshotCache.restoreSnapshot(channel, lab.homeColdStartCacheModeId)
-        if (cached.isEmpty()) return
+        if (cached.cards.isEmpty()) return
+        homeFeedSnapshotDetails.clear()
+        homeFeedSnapshotDetails.putAll(cached.details)
         mutableState.value = mutableState.value.copy(
-            cards = cached,
+            cards = cached.cards,
             selectedChannel = channel,
             currentIndex = 0,
             loading = true,

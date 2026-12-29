@@ -2,7 +2,9 @@ package com.beixiaoguo.mobile.v2
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.beixiaoguo.domain.v2.EpisodeV2
 import com.beixiaoguo.domain.v2.WorkCardV2
+import com.beixiaoguo.domain.v2.WorkDetailV2
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -14,6 +16,31 @@ internal data class HomeFeedStarterV2(
     val file: File,
     val lengthBytes: Long,
 )
+
+internal data class HomeFeedSnapshotV2(
+    val cards: List<WorkCardV2>,
+    val details: Map<String, WorkDetailV2>,
+)
+
+internal object HomeFeedSnapshotPolicyV2 {
+    fun prioritize(
+        cards: List<WorkCardV2>,
+        currentIndex: Int,
+        unviewedKeys: Set<String>,
+        maxCount: Int = 24,
+    ): List<WorkCardV2> {
+        val unique = cards.distinctBy { it.hardKey }
+        val limit = maxCount.coerceIn(0, 24)
+        if (unique.isEmpty() || limit == 0) return emptyList()
+        val current = unique.getOrNull(currentIndex.coerceIn(0, unique.lastIndex))
+        val after = unique.drop((currentIndex + 1).coerceAtMost(unique.size))
+        val nextUnviewed = after.filter { it.hardKey in unviewedKeys }.take(2)
+        val excluded = (listOfNotNull(current) + nextUnviewed).mapTo(HashSet()) { it.hardKey }
+        val fallback = (after + unique.take(currentIndex.coerceAtLeast(0)).asReversed())
+            .filterNot { it.hardKey in excluded }
+        return (listOfNotNull(current) + nextUnviewed + fallback).distinctBy { it.hardKey }.take(limit)
+    }
+}
 
 /**
  * Metadata-only home-feed snapshots plus optional clear-media starter fragments.
@@ -30,10 +57,10 @@ internal class HomeFeedSnapshotCacheV2(context: Context) {
     private val starterDirectory = File(appContext.cacheDir, "beixiaoguo-home-cold-start-starters-v2")
 
     @Synchronized
-    fun restoreSnapshot(channel: String, mode: String): List<WorkCardV2> {
-        if (mode == "off") return emptyList()
-        val raw = prefs.getString(cardsKey(channel), null) ?: return emptyList()
-        return runCatching {
+    fun restoreSnapshot(channel: String, mode: String): HomeFeedSnapshotV2 {
+        if (mode == "off") return HomeFeedSnapshotV2(emptyList(), emptyMap())
+        val raw = prefs.getString(cardsKey(channel), null) ?: return HomeFeedSnapshotV2(emptyList(), emptyMap())
+        val cards = runCatching {
             val rows = JSONArray(raw)
             buildList {
                 for (index in 0 until minOf(rows.length(), 24)) {
@@ -58,6 +85,34 @@ internal class HomeFeedSnapshotCacheV2(context: Context) {
                 }
             }.distinctBy { it.hardKey }
         }.getOrDefault(emptyList())
+        if (cards.isEmpty()) return HomeFeedSnapshotV2(emptyList(), emptyMap())
+
+        val hintRoot = runCatching { JSONObject(prefs.getString(hintsKey(channel), "{}").orEmpty()) }
+            .getOrDefault(JSONObject())
+        val details = LinkedHashMap<String, WorkDetailV2>()
+        cards.take(3).forEach { card ->
+            val rows = hintRoot.optJSONArray(card.hardKey) ?: return@forEach
+            val episodes = buildList {
+                for (index in 0 until rows.length()) {
+                    val row = rows.optJSONObject(index) ?: continue
+                    val id = row.optString("episodeId").trim().take(256)
+                    if (id.isBlank()) continue
+                    add(
+                        EpisodeV2(
+                            id = id,
+                            title = row.optString("episodeTitle").ifBlank { "第${index + 1}集" }.take(160),
+                            index = row.optInt("episodeIndex", index).coerceAtLeast(0),
+                            durationMs = row.optLong("durationMs").coerceAtLeast(0L),
+                            playable = true,
+                        ),
+                    )
+                }
+            }
+            if (episodes.isNotEmpty()) {
+                details[card.hardKey] = WorkDetailV2(card = card, episodes = episodes, synopsis = card.description)
+            }
+        }
+        return HomeFeedSnapshotV2(cards, details)
     }
 
     @Synchronized
@@ -67,19 +122,17 @@ internal class HomeFeedSnapshotCacheV2(context: Context) {
         currentIndex: Int,
         mode: String,
         maxCards: Int,
+        details: Map<String, WorkDetailV2> = emptyMap(),
+        unviewedKeys: Set<String> = emptySet(),
+        resumeEpisodeIndices: Map<String, Int> = emptyMap(),
     ) {
-        val key = cardsKey(channel)
+        val cardKey = cardsKey(channel)
+        val hintKey = hintsKey(channel)
         if (mode == "off" || maxCards <= 0) {
-            prefs.edit().remove(key).apply()
+            prefs.edit().remove(cardKey).remove(hintKey).apply()
             return
         }
-        val unique = cards.distinctBy { it.hardKey }
-        val current = unique.getOrNull(currentIndex.coerceIn(0, (unique.lastIndex).coerceAtLeast(0)))
-        val later = if (unique.isEmpty()) emptyList() else unique.drop((currentIndex + 1).coerceAtMost(unique.size))
-        val earlier = unique.take(currentIndex.coerceAtLeast(0)).asReversed()
-        val selected = (listOfNotNull(current) + later + earlier)
-            .distinctBy { it.hardKey }
-            .take(maxCards.coerceIn(1, 24))
+        val selected = HomeFeedSnapshotPolicyV2.prioritize(cards, currentIndex, unviewedKeys, maxCards)
         val rows = JSONArray()
         selected.forEach { card ->
             rows.put(
@@ -96,7 +149,28 @@ internal class HomeFeedSnapshotCacheV2(context: Context) {
                     .put("note", card.note.take(500)),
             )
         }
-        prefs.edit().putString(key, rows.toString()).apply()
+        val hintRoot = JSONObject()
+        selected.take(3).forEach { card ->
+            val detail = details[card.hardKey]?.takeIf { it.episodes.isNotEmpty() } ?: return@forEach
+            val episode = detail.episodes.firstOrNull { it.index == resumeEpisodeIndices[card.hardKey] }
+                ?: detail.episodes.firstOrNull()
+                ?: return@forEach
+            if (episode.id.isBlank()) return@forEach
+            hintRoot.put(
+                card.hardKey,
+                JSONArray().put(
+                    JSONObject()
+                        .put("episodeId", episode.id.take(256))
+                        .put("episodeIndex", episode.index.coerceAtLeast(0))
+                        .put("episodeTitle", episode.title.take(160))
+                        .put("durationMs", episode.durationMs.coerceAtLeast(0L)),
+                ),
+            )
+        }
+        prefs.edit()
+            .putString(cardKey, rows.toString())
+            .putString(hintKey, hintRoot.toString())
+            .apply()
     }
 
     @Synchronized
@@ -214,6 +288,7 @@ internal class HomeFeedSnapshotCacheV2(context: Context) {
     }
 
     private fun cardsKey(channel: String): String = "cards:" + sha256(channel.trim().take(80))
+    private fun hintsKey(channel: String): String = "episodes:" + sha256(channel.trim().take(80))
     private fun starterIdentity(workId: String, episodeId: String, episodeIndex: Int): String =
         sha256(workId.take(256) + "|" + episodeId.take(256) + "|" + episodeIndex.coerceAtLeast(0))
 
