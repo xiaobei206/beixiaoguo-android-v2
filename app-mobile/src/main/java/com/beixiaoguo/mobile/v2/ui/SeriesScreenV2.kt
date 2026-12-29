@@ -75,7 +75,8 @@ fun SeriesScreenV2(
     val colors = MaterialTheme.colorScheme
     val resumeEpisodeIndex = detail.episodes.indexOfFirst { it.id == record?.lastEpisodeId && it.playable }
         .takeIf { it >= 0 } ?: detail.episodes.indexOfFirst { it.playable }.takeIf { it >= 0 } ?: 0
-    val visibleEpisodes = detail.episodes.drop(safeSegment * 100).take(100).chunked(5)
+    val selectedEpisodes = detail.episodes.drop(safeSegment * 100).take(100)
+    val visibleEpisodes = selectedEpisodes.chunked(5)
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(colors.background),
@@ -128,9 +129,9 @@ fun SeriesScreenV2(
                 if (playbackError.isNotBlank()) {
                     Text(playbackError, color = colors.error, fontSize = 12.sp)
                 }
-                if (detail.episodes.isNotEmpty() && detail.episodes.none { it.playable }) {
+                if (selectedEpisodes.isNotEmpty() && selectedEpisodes.none { it.playable }) {
                     Text(
-                        "当前暂无可播放的分集。可以切换其他季，或稍后重新尝试。",
+                        "当前分集分段暂无可播放内容。可以切换分段，或稍后重新尝试。",
                         color = colors.error,
                         fontSize = 12.sp,
                     )
@@ -181,9 +182,9 @@ fun SeriesScreenV2(
                 }
             }
         }
-        if (detail.episodes.isEmpty()) item(key = "episodes-empty") {
+        if (selectedEpisodes.isEmpty()) item(key = "episodes-empty") {
             Text(
-                "暂时没有可看的剧集",
+                if (detail.episodes.isEmpty()) "暂时没有可看的剧集" else "当前分集分段没有内容",
                 color = colors.onSurfaceVariant,
                 fontSize = 12.sp,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
