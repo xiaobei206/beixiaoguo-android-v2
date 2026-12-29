@@ -564,8 +564,13 @@ class FeedViewModel(
                     return@launch
                 }
                 val previousActiveKey = player.activeKey()
-                if (previousActiveKey.isNotBlank()) player.stopActiveIfBound(previousActiveKey)
+                val previousSession = previous
+                val keepFeedSurface = previousSession?.seamlessFromFeed == true &&
+                    previousSession.feedCardKey == card.hardKey &&
+                    player.isActiveBinding(previousSession.logicalKey, previousSession.media.streamId)
                 val logicalKey = "mobile:" + card.hardKey + "#" + episode.id
+                if (keepFeedSurface) player.aliasTextureKey(previousSession!!.logicalKey, logicalKey)
+                if (previousActiveKey.isNotBlank()) player.stopActiveIfBound(previousActiveKey)
                 player.setSpeed(playbackSettings.speed)
                 player.startActive(logicalKey, media, resumePositionMs.coerceAtLeast(0L))
                 val alreadyMatchesPreferred = preferred.isBlank() ||
@@ -579,7 +584,16 @@ class FeedViewModel(
                             it.quality.equals(preferred, ignoreCase = true)
                     }
                 } else null
-                val session = MobileEpisodeSessionV2(card, detail, episodeIndex, logicalKey, media, resumePositionMs.coerceAtLeast(0L))
+                val session = MobileEpisodeSessionV2(
+                    card = card,
+                    detail = detail,
+                    episodeIndex = episodeIndex,
+                    logicalKey = logicalKey,
+                    media = media,
+                    resumePositionMs = resumePositionMs.coerceAtLeast(0L),
+                    seamlessFromFeed = keepFeedSurface,
+                    feedCardKey = if (keepFeedSurface) previousSession!!.feedCardKey else "",
+                )
                 mutableFullscreenPlayback.value = session
                 mutableState.value = mutableState.value.copy(playbackError = "")
                 if (matchedVariant != null && matchedVariant.label != media.variantLabel) {
@@ -693,7 +707,29 @@ class FeedViewModel(
         val lastPositionMs = if (player.isActiveBinding(session.logicalKey, session.media.streamId)) {
             player.currentPositionMs()
         } else 0L
+        val currentFeedCard = mutableState.value.cards.getOrNull(mutableState.value.currentIndex)
+        val canHandBackToFeed = session.seamlessFromFeed &&
+            feedVisible &&
+            currentFeedCard?.hardKey == session.feedCardKey &&
+            player.isActiveBinding(session.logicalKey, session.media.streamId) &&
+            player.rebindActiveKey(session.logicalKey, session.feedCardKey)
         mutableFullscreenPlayback.value = null
+        if (canHandBackToFeed) {
+            val feedCard = requireNotNull(currentFeedCard)
+            preparedByKey[feedCard.hardKey] = PreparedFeedEpisode(
+                card = feedCard,
+                episode = session.episode,
+                media = session.media,
+                resumePositionMs = lastPositionMs,
+            )
+            viewModelScope.launch {
+                if (lastPositionMs > 0L) runCatching {
+                    persistProgress(session.card, session.episode, lastPositionMs)
+                }
+                ensureWindow()
+            }
+            return
+        }
         player.stopActiveIfBound(session.logicalKey)
         player.forgetMediaStreamRecord(session.media.streamId)
         viewModelScope.launch {
@@ -839,6 +875,8 @@ class FeedViewModel(
                                 logicalKey = logicalKey,
                                 media = livePrepared.media,
                                 resumePositionMs = livePosition,
+                                seamlessFromFeed = true,
+                                feedCardKey = card.hardKey,
                             )
                             mutableState.value = mutableState.value.copy(
                                 playbackError = "",
