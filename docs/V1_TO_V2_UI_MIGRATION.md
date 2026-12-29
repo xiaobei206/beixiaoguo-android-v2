@@ -12,18 +12,22 @@
 | app-mobile/.../ui/Router.kt | app-mobile/.../v2/ui/RouterV2.kt | 路由模型结构高度接近 | 对照底部导航、重复点击、返回栈、开详情/返回 |
 | app-mobile/.../ui/Theme.kt | app-mobile/.../v2/ui/ThemeV2.kt | Theme 实现已有适配和结构变化 | 对照明暗主题、播放器主题、颜色/圆角/状态栏 |
 | app-mobile/.../ui/CatalogScreens.kt | app-mobile/.../v2/ui/CatalogScreens.kt | V1 约 984 行，V2 约 577 行；逻辑与页面结构差异明显 | 重点验收排行榜、新剧、搜索、过滤、热搜/联想、历史卡片及空/错状态 |
-| app-mobile/.../ui/FeedScreen.kt | app-mobile/.../v2/FeedScreen.kt + FeedViewModel.kt | V2 文件更长，采用 V2 状态/播放接线 | 对照竖向翻页、右侧操作栏、进度条、标题/标签、纹理和加载状态 |
-| app-mobile/.../ui/PlayerScreen.kt | app-mobile/.../v2/ui/PlayerScreenV2.kt | V1 约 1228 行，V2 约 1105 行；结构不同 | 逐项核对顶部/底部控制、单击/双击、seek、选集、倍速、画质、锁定、睡眠/返回 |
+| app-mobile/.../ui/FeedScreen.kt | app-mobile/.../v2/FeedScreen.kt + FeedViewModel.kt | V2 文件更长，采用 V2 状态/播放接线；本轮已修复频道条浅色模式可读性并为 seek 加节流/拖动起点基准 | 待截图/实机验证竖向翻页、右侧操作栏、进度条、标题/标签、纹理、加载状态和 seek 手感 |
+| app-mobile/.../ui/PlayerScreen.kt | app-mobile/.../v2/ui/PlayerScreenV2.kt | V1 约 1228 行，V2 约 1105 行；结构不同；本轮已增加紧凑顶栏、视频区外选集条、菜单 pin、快捷倍速、watched 标记和 seek 预览/切集动画 | 仍需对照截图和真机核实控件间距、手势冲突、画质/锁定/睡眠/返回、真帧预览资源释放 |
 | app-mobile/.../ui/PlayerVisualComponents.kt | app-mobile/.../v2/ui/PlayerVisualComponentsV2.kt | V1 约 705 行，V2 约 225 行，组件覆盖方式有较大差异 | 对照播放统计图、网络/缓冲指标、弹幕和 seek 预览；确认没有因为简化而丢失目标能力 |
 | app-mobile/.../ui/SeriesScreen.kt | app-mobile/.../v2/ui/SeriesScreenV2.kt | V1 约 467 行，V2 约 208 行，页面组织不同 | 对照详情资料、简介展开、动作按钮、分季、分集分页/网格、不可播状态、返回播放器 |
-| app-mobile/.../ui/AboutDialog.kt | app-mobile/.../v2/ui/AboutDialogV2.kt | 找到对应 V2 弹窗 | 检查所有入口、关于/许可信息、按钮行为 |
+| app-mobile/.../ui/AboutDialog.kt | app-mobile/.../v2/ui/AboutDialogV2.kt | 已增加分层应用图标和信息行布局 | 仍需对照 V1 样式、许可证入口与小屏显示 |
 | app-mobile/.../ui/CastHandoffDialog.kt | app-mobile/.../v2/ui/CastHandoffDialogV2.kt | 找到对应 V2 弹窗 | 检查发现设备、发送/接收、确认和错误/超时提示 |
-| app-mobile/.../ui/DiagnosticsCenterDialog.kt | app-mobile/.../v2/ui/DiagnosticsCenterDialogV2.kt | 找到对应 V2 弹窗 | 对照自检、诊断输出、失败重试与隐私脱敏 |
+| app-mobile/.../ui/DiagnosticsCenterDialog.kt | app-mobile/.../v2/ui/DiagnosticsCenterDialogV2.kt | 操作按钮改为分组布局，增加手机诊断收件箱发送入口 | 对照自检、诊断输出、失败重试、发送回执和隐私脱敏 |
 | app-mobile/.../ui/DiagnosticsInboxDialog.kt | app-mobile/.../v2/ui/DiagnosticsInboxDialogV2.kt | 找到对应 V2 弹窗 | 对照收件箱项目、查看/复制/处理动作、空/错状态 |
-| app-mobile/.../ui/PlaybackLabDialog.kt | app-mobile/.../v2/ui/PlaybackLabDialogV2.kt | 找到对应 V2 弹窗 | 对照实验开关、配置持久化和运行副作用 |
+| app-mobile/.../ui/PlaybackLabDialog.kt | app-mobile/.../v2/ui/PlaybackLabDialogV2.kt | 已改为暗金全屏样式，清晰度芯片选项与结构化只读状态卡片 | 对照 V1 完整布局、偏好持久化与真实运行状态值 |
 | app-mobile/.../ui/SearchInPlayerDialog.kt | app-mobile/.../v2/ui/SearchInPlayerDialogV2.kt | 找到对应 V2 弹窗 | 对照播放内搜索、结果/选择、返回播放器和状态隔离 |
 
 注：以上路径为便于读者定位而省略中间包目录；完整路径以仓库实际源码为准。
+
+## TV 端审计收口更新
+
+V2 本轮修复了控制栏可见时方向键不应劫持到内联选集行的问题；TV 搜索增加游标续页；首页诊断面板增加发送诊断到手机收件箱和结果提示。以上为代码级修改，必须在真实 TV/接收手机上测试焦点移动、加载下一页、发现手机和发送成功/失败。
 
 ## TV 端对照
 
