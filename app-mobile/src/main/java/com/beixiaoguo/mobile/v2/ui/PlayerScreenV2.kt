@@ -667,12 +667,6 @@ fun FullscreenPlayerScreenV2(
                             }
                         }
                     }
-                    androidx.compose.material3.IconButton(onClick = { searchDialogVisible = true }) {
-                        Icon(Icons.Filled.Search, contentDescription = "播中搜索", tint = Color.White)
-                    }
-                    androidx.compose.material3.IconButton(onClick = { handoffDialogVisible = true }) {
-                        Icon(Icons.Filled.Cast, contentDescription = "投屏与接力", tint = Color.White)
-                    }
                     if (isTablet) androidx.compose.material3.IconButton(onClick = { episodesVisible = !episodesVisible }) {
                         Text(if (episodesVisible) "×" else "集", color = Color.White)
                     }
@@ -703,10 +697,12 @@ fun FullscreenPlayerScreenV2(
                                     )
                                     DropdownMenuItem(
                                         text = { Text("播中搜索") },
+                                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                         onClick = { moreMenuExpanded = false; searchDialogVisible = true },
                                     )
                                     DropdownMenuItem(
                                         text = { Text("投屏 / 接力") },
+                                        leadingIcon = { Icon(Icons.Filled.Cast, contentDescription = null) },
                                         onClick = { moreMenuExpanded = false; handoffDialogVisible = true },
                                     )
                                     DropdownMenuItem(
