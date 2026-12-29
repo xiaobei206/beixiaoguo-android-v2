@@ -7,8 +7,8 @@
 - 仓库：xiaobei206/beixiaoguo-android-v2。
 - 目标：独立的 Android 手机与 TV 客户端；Android 播放/业务 Core 的唯一 Rust 入口是 beixiaoguo-core-rust-v2 的真实 ABI v2 Kotlin 绑定。
 - V1 是外围功能和 UI 行为的参考；不能把 V1 的单代理槽、全局播放锁或旧 HTTP callback 架构搬回 V2。
-- 当前主分支代码检查基线：`3c8f09080fc71cef93ddca477746961f9a274ecd`（2026-12-29，审计问题收口与 TV 诊断状态回显）。
-- 最近完整通过的自动化验证为 [Android V2 CI Run #105](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52445247285)，对应代码提交 `dbbd29d4c9af32fa1257679ca8c979def71ade53`，单元测试、手机 Debug/Release、TV Debug 构建和产物上传均成功。当前 HEAD `3c8f0908` 只额外修正 TV 诊断发送状态展示并删除未使用 helper；其匹配 CI Run #106 仍需完成后才能标记通过。
+- 当前主分支代码检查基线：`d075ed5d7afe7708ce2b43d26a6295833be2f49f`（2026-12-29，审计修复、TV 诊断状态回显及竖屏顶栏空间收口）。
+- 该精确代码提交对应 [Android V2 CI Run #108](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52446321872)，结果成功：固定 Core V2 AAR 校验、单元测试、手机 Debug/Release、TV Debug APK 构建、证据暂存和产物上传均通过。CI 通过不替代手机/TV 实机验收。
 - 仓库检查时没有已发布的 GitHub Release。正式签名发布 workflow 已存在，但签名密钥是否已正确配置、签名发布是否成功，必须以实际 workflow 结果确认。
 
 ## 2. 新接手者的第一步
@@ -71,7 +71,7 @@ CI 构建的 Release APK 是 unsigned；TV Release 需要通过正式签名发�
 
 ## 7. 本轮审计收口（源码修复，不代表实机验收）
 
-审计批次基线：用户提供的 2026-12-29 审计文本；代码修改提交包括 `b2fe570e`、`7a0dee88`、`3038e90d`、`dbbd29d4` 和 `3c8f0908`。本批已落地：播放器竖屏紧凑顶栏、底部选集条移至视频区下方、2× 手势提示清理、控制栏自动隐藏避让菜单/拖动、Feed 频道深色可读性和 seek 节流、播放器进度真帧缩略预览和上下集过渡、播放器快捷倍速及更多菜单、Watched episode 标记、播放内热搜/联想与直达播放、按需局域网发现（无须先开启本机接收）、诊断收件箱删除后刷新、我的页追更/不感兴趣操作、TV 方向键处理、TV 搜索续页、诊断发送到手机和发送结果反馈、播放实验室/关于弹窗样式调整。
+审计批次基线：用户提供的 2026-12-29 审计文本；代码修改提交包括 `b2fe570e`、`7a0dee88`、`3038e90d`、`dbbd29d4`、`3c8f0908` 和 `d075ed5d`。本批已落地：播放器竖屏紧凑顶栏、底部选集条移至视频区下方、2× 手势提示清理、控制栏自动隐藏避让菜单/拖动、Feed 频道深色可读性和 seek 节流、播放器进度真帧缩略预览和上下集过渡、播放器快捷倍速及更多菜单、Watched episode 标记、播放内热搜/联想与直达播放、按需局域网发现（无须先开启本机接收）、诊断收件箱删除后刷新、我的页追更/不感兴趣操作、TV 方向键处理、TV 搜索续页、诊断发送到手机和发送结果反馈、播放实验室/关于弹窗样式调整。
 
 这些描述代表源码改动已提交；UI 视觉一致性、局域网设备发现/发送、播放行为和焦点稳定性仍需按 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) 在真实设备验收。不能只依据 CI 通过就把它们标成实机 PASS。
 
@@ -85,5 +85,7 @@ CI 构建的 Release APK 是 unsigned；TV Release 需要通过正式签名发�
 4. 手机与 TV 局域网双向接力的网络/生命周期失败路径。
 5. 真实设备性能与内存、快速滑动、20 集连播等目标测试。
 6. 签名 Release、安装/升级和应用内更新的端到端闭环。
+
+本轮当前代码及 CI 已更新到 `d075ed5d` / Run #108。后续只要有源代码提交就重新核对精确 SHA 的 CI，并把真机结果追加到 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md)。
 
 逐项验收模板见 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md)。

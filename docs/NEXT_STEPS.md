@@ -4,7 +4,7 @@
 
 ## P0-A：验证本轮已落地 UI 修复并完成 V1 对照
 
-这轮代码已处理审计单中的主要 P0/P1。下一步不要继续假定源码改动等于完成；安装与准确 SHA 对应的 CI APK，按 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) 验证竖屏播放器顶部/底部布局、长按 2× 提示、菜单自动隐藏、Feed 频道可读性/seek 手感、投屏接力无接收开关时发现设备、TV 焦点和诊断发送回执。记录 PASS/FAIL/BLOCKED 后再改 UI 对照表。
+这轮代码已处理审计单中的主要 P0/P1，当前代码 SHA `d075ed5d` 的 [Run #108](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52446321872) 已全绿。下一步不要继续假定源码改动等于完成；安装该 run 的 CI APK，按 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) 验证竖屏播放器顶部/底部布局、长按 2× 提示、菜单自动隐藏、Feed 频道可读性/seek 手感、投屏接力无接收开关时发现设备、TV 焦点和诊断发送回执。记录 PASS/FAIL/BLOCKED 后再改 UI 对照表。
 
 ## P0-A：建立 UI 移植的可审计基线
 
