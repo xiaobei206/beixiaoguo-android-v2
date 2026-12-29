@@ -191,6 +191,9 @@ fun MineScreenV2(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val lastHandoff by remember(context) {
+        com.beixiaoguo.mobile.v2.cast.PhoneHandoffResultRecordV2.observe(context)
+    }.collectAsState()
     var message by remember { mutableStateOf("") }
     var menuExpanded by remember { mutableStateOf(false) }
     var settingsDialog by remember { mutableStateOf(false) }
@@ -335,6 +338,34 @@ fun MineScreenV2(
         },
     ) {
         com.beixiaoguo.mobile.v2.ui.PosterGrid {
+            lastHandoff?.let { result ->
+                fullLine("mine-last-handoff") {
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text("最近一次设备接力", color = MaterialTheme.colorScheme.onBackground,
+                            fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                        Text(
+                            when {
+                                result.success -> "接力成功 · 目标设备已确认"
+                                result.outcomeUnknown -> "接力状态未知 · 未收到有效回执"
+                                else -> "接力未成功"
+                            },
+                            color = if (result.success) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                        )
+                        Text(
+                            "${result.deviceName} · 第 ${result.episode} 集 · ${result.seriesId}",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.sp,
+                        )
+                        if (result.message.isNotBlank()) {
+                            Text(result.message, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
             if (recentPreview.isNotEmpty()) {
                 fullLine("mine-recent-heading") {
                     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
