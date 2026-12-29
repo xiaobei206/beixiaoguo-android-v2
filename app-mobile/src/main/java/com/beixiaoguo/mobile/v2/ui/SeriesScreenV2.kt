@@ -3,7 +3,9 @@
 package com.beixiaoguo.mobile.v2.ui
 
 import android.os.Build
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -107,11 +109,13 @@ fun SeriesScreenV2(
                     Column(Modifier.weight(1f).padding(start = 14.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(card.title, color = colors.onBackground, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(if (card.episodeCount > 0) "共 ${card.episodeCount} 集" else "短剧", color = colors.onSurfaceVariant, fontSize = 12.sp)
-                        Text(detail.synopsis.ifBlank { card.description }.take(420), color = colors.onSurfaceVariant, fontSize = 12.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
                         Text(if ((record?.lastEpisodeNumber ?: 0) > 0) "继续观看：第 ${record?.lastEpisodeNumber} 集" else "点击下方选集开始播放", color = colors.primary, fontSize = 11.sp)
                     }
                 }
             }
+        }
+        item(key = "series-synopsis") {
+            ExpandableSynopsisV2(detail.synopsis.ifBlank { card.description })
         }
         item(key = "series-actions") {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -122,6 +126,13 @@ fun SeriesScreenV2(
                 ) { Text(if ((record?.lastEpisodeNumber ?: 0) > 0) "继续看第 ${record?.lastEpisodeNumber} 集" else "播放第 1 集") }
                 if (playbackError.isNotBlank()) {
                     Text(playbackError, color = colors.error, fontSize = 12.sp)
+                }
+                if (detail.episodes.isNotEmpty() && detail.episodes.none { it.playable }) {
+                    Text(
+                        "当前暂无可播放的分集。可以切换其他季，或稍后重新尝试。",
+                        color = colors.error,
+                        fontSize = 12.sp,
+                    )
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onToggleFavorite, modifier = Modifier.weight(1f)) {
@@ -169,6 +180,14 @@ fun SeriesScreenV2(
                 }
             }
         }
+        if (detail.episodes.isEmpty()) item(key = "episodes-empty") {
+            Text(
+                "暂时没有可看的剧集",
+                color = colors.onSurfaceVariant,
+                fontSize = 12.sp,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
         itemsIndexed(visibleEpisodes, key = { rowIndex, _ -> "episodes-$safeSegment-row-$rowIndex" }) { rowIndex, row ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 row.forEachIndexed { colIndex, episode ->
@@ -208,4 +227,35 @@ private fun SeriesFilterPillV2(label: String, selected: Boolean, onClick: () -> 
         onClick = onClick,
         label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
     )
+}
+
+
+@Composable
+private fun ExpandableSynopsisV2(synopsis: String) {
+    if (synopsis.isBlank()) return
+    var expanded by rememberSaveable(synopsis) { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).animateContentSize(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            synopsis.take(4_000),
+            color = colors.onSurfaceVariant,
+            fontSize = 12.sp,
+            lineHeight = 18.sp,
+            maxLines = if (expanded) Int.MAX_VALUE else 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
+        )
+        if (synopsis.length > 120 || synopsis.count { it == '\n' } > 2) {
+            TextButton(
+                onClick = { expanded = !expanded },
+                contentPadding = PaddingValues(0.dp),
+                modifier = Modifier.height(24.dp),
+            ) {
+                Text(if (expanded) "收起简介" else "展开简介", fontSize = 11.sp)
+            }
+        }
+    }
 }
