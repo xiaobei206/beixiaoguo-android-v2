@@ -2,9 +2,9 @@
 
 目标：先收口已承诺的 UI/菜单和验收差异，再扩展新功能。排序依据是避免把重绘当移植、把 CI 当实机验收以及让下一轮工作有明确完成定义。
 
-## P0-A：验证本轮已落地 UI 修复并完成 V1 对照
+## 当前阶段：审计回归修复后的实机验收
 
-这轮代码已处理审计单中的主要 P0/P1，当前代码 SHA `d075ed5d` 的 [Run #108](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52446321872) 已全绿。下一步不要继续假定源码改动等于完成；安装该 run 的 CI APK，按 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) 验证竖屏播放器顶部/底部布局、长按 2× 提示、菜单自动隐藏、Feed 频道可读性/seek 手感、投屏接力无接收开关时发现设备、TV 焦点和诊断发送回执。记录 PASS/FAIL/BLOCKED 后再改 UI 对照表。
+审计回归修复的代码 SHA `a713c0c0e62960e8e028076766525d5e96496378` 对应 [Android V2 CI Run #113](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52450292415)，已通过固定 Core 校验、单元测试、手机 Debug/Release 和 TV Debug APK 构建。当前默认版本为 `2.0.0-alpha.3` / code `3`。下一步不要假定源码改动等于完成；安装该 run 的 CI APK，按 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) 验证推荐流点击进入正片时播放器不被抢回、竖屏 seek 预览不闪退且不压扁、控制栏不会中途隐藏、切集提示保持、诊断网络退场释放、TV 焦点/不可播分集/错误提示，以及局域网发现发送回执。记录 PASS/FAIL/BLOCKED。
 
 ## P0-A：建立 UI 移植的可审计基线
 
