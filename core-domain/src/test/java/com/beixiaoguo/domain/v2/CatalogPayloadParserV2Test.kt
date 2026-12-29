@@ -56,6 +56,18 @@ class CatalogPayloadParserV2Test {
     }
 
     @Test
+    fun selectsParsedHotBoardCandidateInsteadOfLongestNonBoardArray() {
+        val raw = """{"data":{"tabs":[{"title":"shell-1"},{"title":"shell-2"},{"title":"shell-3"}],"groups":[{"name":"empty-group"},{"name":"empty-group-2"}],"boards":[{"title":"真正热搜榜","items":[{"id":"hot-good","title":"真正热门短剧","position":2}]}]}}"""
+        val boards = CatalogPayloadParserV2.parseHotBoards(raw)
+        assertEquals(1, boards.size)
+        assertEquals("真正热搜榜", boards.single().name)
+        assertEquals("真正热门短剧", boards.single().items.single().card.title)
+        val schema = CatalogPayloadParserV2.summarizePayloadSchema(raw)
+        assertTrue(schema.contains("bytes="))
+        assertTrue(schema.contains("tabs"))
+    }
+
+    @Test
     fun parsesPopulatedHotBoardsWhenEarlierBoardArrayIsEmpty() {
         val boards = CatalogPayloadParserV2.parseHotBoards(
             """{"data":{"boards":[],"hot_search_boards":[{"title":"大家在看","items":[{"id":"hot-1","title":"热门短剧"}]}]}}"""
