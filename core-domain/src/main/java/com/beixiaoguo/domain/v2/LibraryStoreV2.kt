@@ -64,11 +64,13 @@ data class PlaybackLabProfileV2(
     val preferredVariantLabel: String = "",
     val prewarmEnabled: Boolean = true,
     val resourcePrewarmDepth: Int = 1,
+    val resourcePrewarmDelaySeconds: Int = 0,
 ) {
     fun normalized(): PlaybackLabProfileV2 = copy(
         speed = speed.takeIf { it.isFinite() }?.coerceIn(0.5f, 5.0f) ?: 1.0f,
         preferredVariantLabel = preferredVariantLabel.trim().take(120),
         resourcePrewarmDepth = resourcePrewarmDepth.coerceIn(0, 3),
+        resourcePrewarmDelaySeconds = resourcePrewarmDelaySeconds.coerceIn(0, 60),
     )
 }
 
@@ -80,6 +82,7 @@ data class LibraryPlaybackSettingsV2(
     val preferredVariantLabel: String = "",
     val prewarmEnabled: Boolean = true,
     val resourcePrewarmDepth: Int = 1,
+    val resourcePrewarmDelaySeconds: Int = 0,
     val activeNetworkIsWifi: Boolean = false,
     val wifiProfile: PlaybackLabProfileV2 = PlaybackLabProfileV2(),
     val mobileProfile: PlaybackLabProfileV2 = PlaybackLabProfileV2(),
@@ -88,6 +91,7 @@ data class LibraryPlaybackSettingsV2(
         speed = speed.takeIf { it.isFinite() }?.coerceIn(0.5f, 5.0f) ?: 1.0f,
         preferredVariantLabel = preferredVariantLabel.trim().take(120),
         resourcePrewarmDepth = resourcePrewarmDepth.coerceIn(0, 3),
+        resourcePrewarmDelaySeconds = resourcePrewarmDelaySeconds.coerceIn(0, 60),
         wifiProfile = wifiProfile.normalized(),
         mobileProfile = mobileProfile.normalized(),
     )
@@ -105,6 +109,7 @@ data class LibraryPlaybackSettingsV2(
             preferredVariantLabel = profile.preferredVariantLabel,
             prewarmEnabled = profile.prewarmEnabled,
             resourcePrewarmDepth = profile.resourcePrewarmDepth,
+            resourcePrewarmDelaySeconds = profile.resourcePrewarmDelaySeconds,
             activeNetworkIsWifi = wifi,
         ).normalized()
     }
@@ -117,6 +122,7 @@ data class LibraryPlaybackSettingsV2(
         preferredVariantLabel = preferredVariantLabel,
         prewarmEnabled = prewarmEnabled,
         resourcePrewarmDepth = resourcePrewarmDepth,
+        resourcePrewarmDelaySeconds = resourcePrewarmDelaySeconds,
     ).normalized()
 
     /** Keep legacy active fields and the matching Wi-Fi/mobile profile in sync on every settings edit. */
@@ -135,6 +141,7 @@ private fun PlaybackLabProfileV2.toJsonObject(): JSONObject = JSONObject()
     .put("preferredVariantLabel", preferredVariantLabel.trim().take(120))
     .put("prewarmEnabled", prewarmEnabled)
     .put("resourcePrewarmDepth", resourcePrewarmDepth.coerceIn(0, 3))
+    .put("resourcePrewarmDelaySeconds", resourcePrewarmDelaySeconds.coerceIn(0, 60))
 
 private fun JSONObject.toPlaybackLabProfile(fallback: PlaybackLabProfileV2): PlaybackLabProfileV2 {
     val speed = optDouble("speed", fallback.speed.toDouble()).toFloat()
@@ -146,6 +153,7 @@ private fun JSONObject.toPlaybackLabProfile(fallback: PlaybackLabProfileV2): Pla
         preferredVariantLabel = optString("preferredVariantLabel", fallback.preferredVariantLabel).take(120),
         prewarmEnabled = optBoolean("prewarmEnabled", fallback.prewarmEnabled),
         resourcePrewarmDepth = optInt("resourcePrewarmDepth", fallback.resourcePrewarmDepth),
+        resourcePrewarmDelaySeconds = optInt("resourcePrewarmDelaySeconds", fallback.resourcePrewarmDelaySeconds),
     ).normalized()
 }
 
@@ -438,6 +446,7 @@ class LibraryStoreV2(
                 .put("preferredVariantLabel", settings.preferredVariantLabel.trim().take(120))
                 .put("prewarmEnabled", settings.prewarmEnabled)
                 .put("resourcePrewarmDepth", settings.resourcePrewarmDepth.coerceIn(0, 3))
+                .put("resourcePrewarmDelaySeconds", settings.resourcePrewarmDelaySeconds.coerceIn(0, 60))
                 .put("activeNetworkIsWifi", settings.activeNetworkIsWifi)
                 .put("wifiProfile", settings.wifiProfile.normalized().toJsonObject())
                 .put("mobileProfile", settings.mobileProfile.normalized().toJsonObject()))
@@ -490,6 +499,7 @@ class LibraryStoreV2(
             preferredVariantLabel = settingsJson?.optString("preferredVariantLabel", "").orEmpty().trim().take(120),
             prewarmEnabled = settingsJson?.optBoolean("prewarmEnabled", true) ?: true,
             resourcePrewarmDepth = settingsJson?.optInt("resourcePrewarmDepth", 1) ?: 1,
+            resourcePrewarmDelaySeconds = settingsJson?.optInt("resourcePrewarmDelaySeconds", 0) ?: 0,
             activeNetworkIsWifi = settingsJson?.optBoolean("activeNetworkIsWifi", false) ?: false,
         ).normalized()
         val legacyProfile = baseSettings.activeProfile()
