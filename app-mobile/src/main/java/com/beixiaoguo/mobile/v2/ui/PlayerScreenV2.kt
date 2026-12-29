@@ -1099,27 +1099,11 @@ private fun EpisodePickerContentsV2(
     }
 }
 
-private fun parseHotSearchTermsInPlayerV2(raw: String): List<String> {
-    val root = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
-    val guesses = root.optJSONArray("guesses") ?: JSONArray()
-    return buildList {
-        for (i in 0 until minOf(guesses.length(), 16)) {
-            val term = guesses.optJSONObject(i)?.optString("title")?.trim().orEmpty()
-            if (term.isNotBlank() && term !in this) add(term.take(80))
-        }
-    }
-}
+private fun parseHotSearchTermsInPlayerV2(raw: String): List<String> =
+    com.beixiaoguo.domain.v2.CatalogPayloadParserV2.parseHotTerms(raw)
 
-private fun parseSuggestionTermsInPlayerV2(raw: String): List<String> {
-    val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
-    return buildList {
-        for (i in 0 until minOf(array.length(), 30)) {
-            val item = array.optJSONObject(i) ?: continue
-            val term = item.optString("text").ifBlank { item.optString("keyword") }.trim()
-            if (term.isNotBlank() && term !in this) add(term.take(80))
-        }
-    }
-}
+private fun parseSuggestionTermsInPlayerV2(raw: String): List<String> =
+    com.beixiaoguo.domain.v2.CatalogPayloadParserV2.parseHotTerms(raw, "suggestions")
 
 private fun formatTimeV2(ms: Long): String {
     val totalSeconds = (ms.coerceAtLeast(0L) / 1000L).toInt()
