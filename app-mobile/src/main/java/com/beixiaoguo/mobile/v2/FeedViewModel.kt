@@ -3,6 +3,7 @@ package com.beixiaoguo.mobile.v2
 import android.view.TextureView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.beixiaoguo.domain.v2.CatalogPayloadParserV2
 import com.beixiaoguo.domain.v2.CoreCatalogV2
 import com.beixiaoguo.domain.v2.DanmakuMessageV2
 import com.beixiaoguo.domain.v2.DanmakuPayloadParserV2
@@ -753,21 +754,69 @@ class FeedViewModel(
     }
 
     fun loadDetailAndStartFullscreen(card: WorkCardV2) {
-        // A rapid second tap replaces the prior detail/stream resolution request.
+        // Preserve the active prepared stream when the tapped card is already playing in the feed.
         loadDetailJob?.cancel()
-        player.pauseForBackground()
+        val initialPrepared = preparedByKey[card.hardKey]
+        val canHandoffWithoutRestart = initialPrepared != null &&
+            player.isActiveBinding(card.hardKey, initialPrepared.media.streamId)
+        if (!canHandoffWithoutRestart) player.pauseForBackground()
+
         loadDetailJob = viewModelScope.launch {
             try {
+                awaitLibraryReady()
                 val detail = catalog.getSeriesDetailModel(card)
+                val livePrepared = preparedByKey[card.hardKey]
+                if (livePrepared != null &&
+                    player.isActiveBinding(card.hardKey, livePrepared.media.streamId)
+                ) {
+                    val playingIndex = detail.episodes.indexOfFirst {
+                        it.playable && it.id == livePrepared.episode.id
+                    }
+                    if (playingIndex >= 0) {
+                        val logicalKey = "mobile:" + card.hardKey + "#" + livePrepared.episode.id
+                        if (player.rebindActiveKey(card.hardKey, logicalKey)) {
+                            preparedByKey.remove(card.hardKey)
+                            if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
+                            fullscreenJob?.cancel()
+                            fullscreenGeneration++
+                            val livePosition = player.currentPositionMs()
+                            mutableFullscreenPlayback.value = MobileEpisodeSessionV2(
+                                card = card,
+                                detail = detail,
+                                episodeIndex = playingIndex,
+                                logicalKey = logicalKey,
+                                media = livePrepared.media,
+                                resumePositionMs = livePosition,
+                            )
+                            mutableState.value = mutableState.value.copy(
+                                playbackError = "",
+                                stopAtEndOfEpisode = false,
+                            )
+                            loadDanmakuForMedia(card, livePrepared.media)
+                            mobileQueue.startTracking(
+                                card, detail, playingIndex, logicalKey, livePrepared.media,
+                                enabled = libraryStore.playbackSettings.value.autoplay,
+                            )
+                            return@launch
+                        }
+                    }
+                }
+
                 val record = libraryStore.records.value[card.hardKey]
                 val index = detail.episodes.indexOfFirst { it.playable && it.id == record?.lastEpisodeId }
                     .takeIf { it >= 0 } ?: detail.episodes.indexOfFirst { it.playable }
                 if (index >= 0) {
                     val episode = detail.episodes[index]
                     val savedPosition = if (record?.lastEpisodeId == episode.id) record.positionMs else 0L
-                    val resume = if (savedPosition > 5_000L &&
-                        (episode.durationMs <= 0L || savedPosition < episode.durationMs - 10_000L)
-                    ) (savedPosition - 3_000L).coerceAtLeast(0L) else 0L
+                    val livePosition = if (player.activeKey() == card.hardKey) player.currentPositionMs() else 0L
+                    val position = maxOf(livePosition, savedPosition)
+                    val resume = when {
+                        livePosition > 0L -> livePosition
+                        position > 5_000L &&
+                            (episode.durationMs <= 0L || position < episode.durationMs - 10_000L) ->
+                            (position - 3_000L).coerceAtLeast(0L)
+                        else -> 0L
+                    }
                     startFullscreenPlayback(card, detail, index, resume)
                 } else {
                     mutableState.value = mutableState.value.copy(playbackError = "该短剧暂时没有可播放分集。")
@@ -778,6 +827,58 @@ class FeedViewModel(
                 mutableState.value = mutableState.value.copy(playbackError = "详情加载失败（" + error.javaClass.simpleName + "）")
             }
         }
+    }
+
+    suspend fun resetNetworkPool() {
+        gateway.resetNetworkPool()
+    }
+
+    suspend fun runDiagnosticsSelfCheck(onProgress: (String) -> Unit = {}): String {
+        val lines = mutableListOf<String>()
+        var sampleCard: WorkCardV2? = null
+        suspend fun step(name: String, block: suspend () -> String) {
+            val start = android.os.SystemClock.elapsedRealtime()
+            val result = runCatching { block() }
+            val elapsed = (android.os.SystemClock.elapsedRealtime() - start).coerceAtLeast(0L)
+            result.fold(
+                onSuccess = { lines += "[PASS] $name (${elapsed}ms): $it" },
+                onFailure = { lines += "[FAIL] $name (${elapsed}ms): ${it.javaClass.simpleName}: ${it.message.orEmpty().take(120)}" },
+            )
+        }
+
+        onProgress("1/6 检查双槽播放器状态…")
+        step("player_pool") {
+            val snap = player.snapshot.value
+            "activeState=${snap.activeState}; activeFirstFrame=${snap.activeFirstFrameRendered}; warmupFirstFrame=${snap.warmupFirstFrameRendered}"
+        }
+        onProgress("2/6 检查推荐目录与封面字段…")
+        step("catalog_discover") {
+            val page = catalog.discoverPage("推荐")
+            sampleCard = page.items.firstOrNull()
+            "items=${page.items.size}; emptyCovers=${page.items.count { it.coverUrl.isBlank() }}"
+        }
+        onProgress("3/6 检查热搜榜与搜索词解析…")
+        step("hot_search") {
+            val raw = catalog.hotSearchJson()
+            "boards=${CatalogPayloadParserV2.parseHotBoards(raw).size}; terms=${CatalogPayloadParserV2.parseHotTerms(raw).size}"
+        }
+        onProgress("4/6 检查搜索联想…")
+        step("search_suggestions") {
+            val raw = catalog.searchSuggestionsJson("")
+            "suggestions=${CatalogPayloadParserV2.parseHotTerms(raw, "suggestions").size}"
+        }
+        onProgress("5/6 检查详情分集解析…")
+        step("series_detail") {
+            val card = sampleCard ?: error("推荐目录为空")
+            val detail = catalog.getSeriesDetailModel(card)
+            "workId=${card.id.take(80)}; episodes=${detail.episodes.size}; playable=${detail.episodes.count { it.playable }}"
+        }
+        onProgress("6/6 检查 Core V2 媒体代理…")
+        step("media_proxy") {
+            val safe = com.beixiaoguo.player.v2.DiagnosticsSanitizerV2.sanitizeJsonObject(gateway.mediaProxyStatusJson())
+            "sanitizedStatusLength=${safe.toString().length}"
+        }
+        return lines.joinToString("\n")
     }
 
     suspend fun buildDiagnosticsReport(): String {
