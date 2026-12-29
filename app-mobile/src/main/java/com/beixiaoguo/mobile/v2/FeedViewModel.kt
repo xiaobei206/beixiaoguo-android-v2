@@ -741,6 +741,14 @@ class FeedViewModel(
         }
     }
 
+    fun activeTextureView(): TextureView? = player.activeTextureView()
+
+    fun reattachSharedFeedTexture(session: MobileEpisodeSessionV2) {
+        if (!session.seamlessFromFeed || session.feedCardKey.isBlank()) return
+        val texture = textureByKey[session.feedCardKey] ?: return
+        player.bindTextureForKey(session.logicalKey, texture)
+    }
+
     fun attachFullscreenTexture(session: MobileEpisodeSessionV2, texture: TextureView) {
         player.bindTextureForKey(session.logicalKey, texture)
         if (!player.isActiveBinding(session.logicalKey, session.media.streamId)) {
