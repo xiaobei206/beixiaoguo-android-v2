@@ -422,6 +422,7 @@ fun MineScreenV2(
             }
         },
         onClearCatalogCache = { catalog.clearMemoryCaches() },
+        onClearPreparedResources = { viewModel.clearPrewarmedResources() },
         onResetNetworkPool = {
             scope.launch {
                 runCatching { viewModel.resetNetworkPool() }
