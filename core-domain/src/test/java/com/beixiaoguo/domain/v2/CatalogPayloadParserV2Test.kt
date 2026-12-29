@@ -33,6 +33,23 @@ class CatalogPayloadParserV2Test {
     }
 
     @Test
+    fun parsesHotTermsAcrossNestedContainersAndBoardItems() {
+        val terms = CatalogPayloadParserV2.parseHotTerms(
+            """{"data":{"hot_search":[],"search_result":{"guesses":[{"title":"热剧丙"}],"boards":[{"items":[{"title":"热剧甲"},{"text":"热剧乙"}]}]}}}"""
+        )
+        assertTrue(terms.containsAll(listOf("热剧甲", "热剧乙", "热剧丙")))
+    }
+
+    @Test
+    fun parsesPopulatedHotBoardsWhenEarlierBoardArrayIsEmpty() {
+        val boards = CatalogPayloadParserV2.parseHotBoards(
+            """{"data":{"boards":[],"hot_search_boards":[{"title":"大家在看","items":[{"id":"hot-1","title":"热门短剧"}]}]}}"""
+        )
+        assertEquals(1, boards.size)
+        assertEquals("热门短剧", boards.single().items.single().card.title)
+    }
+
+    @Test
     fun parsesCoreSeriesSeasonsAsOrderedStableModels() {
         val seasons = CatalogPayloadParserV2.parseSeriesSeasons(
             """[
