@@ -59,10 +59,25 @@ internal fun DiagnosticsCenterDialogV2(
     var checkBusy by remember { mutableStateOf(false) }
     var checkStatus by remember { mutableStateOf("") }
     var selfCheckResult by remember { mutableStateOf("") }
-    val prettyReport = remember(report, selfCheckResult) {
+    var detailedLog by remember { mutableStateOf(false) }
+    val healthSummary = remember(report) {
+        val root = runCatching { org.json.JSONObject(report) }.getOrNull()
+        val pool = root?.optJSONObject("playerPool")
+        listOf(
+            "播放状态" to if (root?.optBoolean("playing", false) == true) "播放中" else "未在播放",
+            "当前进度" to "${(root?.optLong("positionMs", 0L) ?: 0L).coerceAtLeast(0L) / 1000L}s",
+            "首帧状态" to if (pool?.optBoolean("activeFirstFrameRendered", false) == true) "已渲染" else "待渲染",
+            "解码器" to root?.optString("decoder").orEmpty().ifBlank { "暂无数据" }.take(48),
+        )
+    }
+    val prettyReport = remember(report, selfCheckResult, detailedLog) {
         val formatted = runCatching { org.json.JSONObject(report).toString(2) }.getOrDefault(report)
-        if (selfCheckResult.isBlank()) formatted
-        else "[ACTIVE_SELF_CHECK]\n$selfCheckResult\n\n[CORE_V2_SNAPSHOT]\n$formatted"
+        val full = if (selfCheckResult.isBlank()) formatted
+            else "[ACTIVE_SELF_CHECK]\n$selfCheckResult\n\n[CORE_V2_SNAPSHOT]\n$formatted"
+        if (detailedLog) full else {
+            val lines = full.lines()
+            lines.take(32).joinToString("\n") + if (lines.size > 32) "\n… 精简模式隐藏了其余 ${lines.size - 32} 行，请切换详尽模式。" else ""
+        }
     }
 
     Dialog(
@@ -99,6 +114,22 @@ internal fun DiagnosticsCenterDialogV2(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    healthSummary.forEach { (label, value) ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF1B1B1B),
+                        ) {
+                            Column(Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                Text(label, color = Color(0xFFB7B7B7), fontSize = 10.sp)
+                                Text(value, color = Color(0xFFE1BF72), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     if (onRunSelfCheck != null) Button(
                         enabled = !checkBusy,
                         onClick = {
@@ -121,6 +152,9 @@ internal fun DiagnosticsCenterDialogV2(
                     OutlinedButton(onClick = onExport) { Text("导出 TXT") }
                     OutlinedButton(onClick = onShare) { Text("系统分享") }
                     OutlinedButton(onClick = onShowDecoders) { Text("解码器详情") }
+                    OutlinedButton(onClick = { detailedLog = !detailedLog }) {
+                        Text(if (detailedLog) "切换精简模式" else "切换详尽模式")
+                    }
                     OutlinedButton(onClick = { showLanPeers = !showLanPeers }) {
                         Text(if (showLanPeers) "收起局域网" else "局域网发送")
                     }
