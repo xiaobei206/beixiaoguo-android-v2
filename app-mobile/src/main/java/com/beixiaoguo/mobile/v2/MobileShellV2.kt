@@ -252,6 +252,9 @@ fun MobileShellV2(
                         onCheckUpdate = onCheckUpdate,
                         onOpenSeries = { router.openSeries(it) },
                         onOpenFullscreen = viewModel::loadDetailAndStartFullscreen,
+                        seamlessFullscreenCardKey = fullscreenSession
+                            ?.takeIf { it.seamlessFromFeed }
+                            ?.feedCardKey,
                     )
                     MobileTabV2.RANK -> com.beixiaoguo.mobile.v2.ui.RankingScreenV2(
                         catalog = catalog,
