@@ -402,7 +402,13 @@ class TvViewModel(
     fun selectWork(card: WorkCardV2, autoplay: Boolean = false) {
         seamlessQueue.cancelPendingQueue()
         detailJob?.cancel()
-        mutableState.value = mutableState.value.copy(selectedCard = card, detail = null, selectedEpisodeIndex = -1, error = "")
+        mutableState.value = mutableState.value.copy(
+            selectedCard = card,
+            detail = null,
+            selectedEpisodeIndex = -1,
+            error = "",
+            playbackError = if (autoplay) "" else mutableState.value.playbackError,
+        )
         detailJob = viewModelScope.launch {
             try {
                 awaitLibraryReady()
