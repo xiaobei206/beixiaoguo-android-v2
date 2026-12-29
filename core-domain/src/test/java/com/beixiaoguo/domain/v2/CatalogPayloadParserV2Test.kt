@@ -33,6 +33,21 @@ class CatalogPayloadParserV2Test {
     }
 
     @Test
+    fun parsesLegacyLynxHotSearchResponseWithEncodedBoardCells() {
+        val raw = """{"code":"0","data":[{"lynx_data":"[{\"cell_name\":\"guess\",\"video_data\":[{\"series_id\":\"guess-1\",\"title\":\"Synthetic Guess\"}]},{\"cell_name\":\"boards\",\"cell_data\":[{\"cell_name\":\"Synthetic Hot Board\",\"video_data\":[{\"series_id\":\"hot-1\",\"title\":\"Synthetic Hot Work\",\"cover\":\"https://img.invalid/hot.jpg\",\"episode_cnt\":12,\"rec_text\":\"8.8w\"}],\"video_topic\":[{\"title\":\"Synthetic Topic\",\"url\":\"dragon://search?query=synthetic%20topic\"}]}]}]"}]}"""
+        val boards = CatalogPayloadParserV2.parseHotBoards(raw)
+        assertEquals(1, boards.size)
+        assertEquals("Synthetic Hot Board", boards.single().name)
+        assertEquals("Synthetic Hot Work", boards.single().items.single().card.title)
+        assertEquals("8.8w", boards.single().items.single().score)
+
+        val terms = CatalogPayloadParserV2.parseHotTerms(raw)
+        assertTrue(terms.contains("Synthetic Guess"))
+        assertTrue(terms.contains("Synthetic Hot Work"))
+        assertTrue(terms.contains("Synthetic Topic"))
+    }
+
+    @Test
     fun parsesHotTermsAcrossNestedContainersAndBoardItems() {
         val terms = CatalogPayloadParserV2.parseHotTerms(
             """{"data":{"hot_search":[],"search_result":{"guesses":[{"title":"热剧丙"}],"boards":[{"items":[{"title":"热剧甲"},{"text":"热剧乙"}]}]}}}"""
