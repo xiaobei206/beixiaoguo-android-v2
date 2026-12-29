@@ -236,34 +236,36 @@ object CatalogPayloadParserV2 {
             "data", "result", "payload", "response", "content", "lynx_data", "lynxData",
             "hot_search", "hotSearch", "raw_data", "rawData", "response_body", "responseBody",
         )
-        fun visitArray(array: JSONArray, depth: Int) {
-            if (depth > 8 || result.size >= 256) return
+        lateinit var visitObject: (JSONObject, Int) -> Unit
+        lateinit var visitArray: (JSONArray, Int) -> Unit
+        visitArray = visitArray@ { array, depth ->
+            if (depth > 8 || result.size >= 256) return@visitArray
             for (index in 0 until minOf(array.length(), 64)) {
                 when (val item = array.opt(index)) {
-                    is JSONObject -> visit(item, depth + 1)
+                    is JSONObject -> visitObject(item, depth + 1)
                     is JSONArray -> visitArray(item, depth + 1)
                 }
-                if (result.size >= 256) return
+                if (result.size >= 256) return@visitArray
             }
         }
-        fun visit(value: JSONObject, depth: Int) {
-            if (depth > 8 || result.size >= 256 || !seen.add(value)) return
+        visitObject = visitObject@ { value, depth ->
+            if (depth > 8 || result.size >= 256 || !seen.add(value)) return@visitObject
             result += value
             val keys = value.keys()
             while (keys.hasNext() && result.size < 256) {
                 val key = keys.next()
                 when (val child = value.opt(key)) {
-                    is JSONObject -> visit(child, depth + 1)
+                    is JSONObject -> visitObject(child, depth + 1)
                     is JSONArray -> visitArray(child, depth + 1)
                     is String -> if (key in jsonTextKeys) {
                         val nested = child.trim()
-                        if (nested.startsWith("{")) parseObject(nested)?.let { visit(it, depth + 1) }
+                        if (nested.startsWith("{")) parseObject(nested)?.let { visitObject(it, depth + 1) }
                         else if (nested.startsWith("[")) parseArray(nested)?.let { visitArray(it, depth + 1) }
                     }
                 }
             }
         }
-        visit(root, 0)
+        visitObject(root, 0)
         return result
     }
 
