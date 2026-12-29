@@ -58,7 +58,9 @@ jobs:
             echo "::error::Refusing to publish: no successful Android CI run exists for exact source $source_sha."
             exit 1
           }
-          echo "Verified successful Android CI: $(jq -r '.databaseId' <<< "$passed")"
+          verified_ci_id="$(jq -r '.databaseId' <<< "$passed")"
+          echo "Verified successful Android CI: $verified_ci_id"
+          echo "ANDROID_CI_RUN_ID=$verified_ci_id" >> "$GITHUB_ENV"
           version="${tag#v}"
           echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
           echo "RELEASE_VERSION_NAME=$version" >> "$GITHUB_ENV"
@@ -90,8 +92,35 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Download pinned Core V2 v1.0.0 and package GPL license
-        run: bash scripts/fetch-core-v2-aar.sh
+      - name: Resolve Core release from exact successful Android CI provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .build/ci-provenance
+          gh run download "$ANDROID_CI_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name beixiaoguo-android-v2-ci --dir .build/ci-provenance
+          provenance=".build/ci-provenance/CORE_V2_PROVENANCE.txt"
+          test -s "$provenance" || { echo "Exact-source CI artifact omitted Core provenance." >&2; exit 1; }
+          core_release="$(sed -n 's/^core_release=//p' "$provenance" | head -n 1)"
+          core_sha="$(sed -n 's/^core_release_target=//p' "$provenance" | head -n 1)"
+          [[ "$core_release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
+            echo "Invalid Core release tag in CI provenance." >&2; exit 1;
+          }
+          [[ "$core_sha" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "Invalid Core source SHA in CI provenance." >&2; exit 1;
+          }
+          echo "CORE_RELEASE=$core_release" >> "$GITHUB_ENV"
+          echo "EXPECTED_CORE_RELEASE_TARGET=$core_sha" >> "$GITHUB_ENV"
+          echo "Locking signed release to Core $core_release ($core_sha) from CI run $ANDROID_CI_RUN_ID."
+
+      - name: Download and verify exact Core release from CI
+        run: |
+          set -euo pipefail
+          bash scripts/fetch-core-v2-aar.sh
+          grep -Fx "core_release=$CORE_RELEASE" .build/CORE_V2_PROVENANCE.txt
+          grep -Fx "core_release_target=$EXPECTED_CORE_RELEASE_TARGET" .build/CORE_V2_PROVENANCE.txt
 
       - name: Run unit tests on release source
         run: ./gradlew --no-daemon testDebugUnitTest
