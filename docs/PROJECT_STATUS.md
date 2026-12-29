@@ -1,6 +1,6 @@
 # 项目状态与完成度
 
-检查日期：2026-12-29。当前源码修复基线：`291dbc8cc5b548ee5670b45602775715d2852edb`，默认版本为 `2.0.0-alpha.7` / versionCode `7`。该精确 SHA 对应 [Android V2 CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996)；固定 Core V2 AAR 校验、单元测试、手机 Debug/Release、TV Debug APK 构建、证据暂存与 APK 产物上传均通过。该结果针对所列源码 SHA；文档提交仍会触发自己的 CI。
+检查日期：2026-12-29。当前 UI/行为回归修复源码基线：`b624041f5083b02d71ba638c3ed40eb740ec5519`，手机与 TV 默认版本同步为 `2.0.0-alpha.8` / versionCode `8`。本轮更新了关于页资源加载、NSD 回调空安全、Feed 到全屏的预制媒体接管、热搜多层解析与排名降级、播放实验室/诊断中心、主题外观、播放器倍速和横屏时钟电量胶囊，以及双端启动图标安全区。此前 [Android V2 CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996) 只验证 alpha.7 源码，不代表本轮 alpha.8 已通过；本轮主分支 CI 正在触发/等待可核验结果。手机/TV 真机回归仍须单独执行。
 
 ## 当前结论
 
@@ -30,7 +30,7 @@ V2 的工程结构、Core V2 接入、单测和 APK 自动构建已有可用基�
 
 ## 自动化证据
 
-当前有效的源码自动化证据是 [Android V2 CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996)，其 `head_sha` 精确匹配 `291dbc8cc5b548ee5670b45602775715d2852edb`。该 run 已通过：
+上一轮已完成的自动化证据是 [Android V2 CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996)，其 `head_sha` 精确匹配 alpha.7 源码 `291dbc8cc5b548ee5670b45602775715d2852edb`。它仅记录前一轮通过的项目：
 
 - 获取并校验固定 Core V2 AAR 与 provenance；
 - 执行单元测试；
@@ -49,7 +49,7 @@ V2 的工程结构、Core V2 接入、单测和 APK 自动构建已有可用基�
 - **分页/偏好/界面恢复（P1/P2）**：Feed 仅在频道或首条卡片变化时恢复 pager，分页增量不会强行拉回上一页；播放器实验室的短清晰度标签按 quality/definition/label 匹配并传入 Core 选项；详情页展示起播失败，退出全屏恢复原屏幕亮度；准备好的下一条优先提升 warmup slot。
 - **推荐流切页声音串集（P0）**：切页未命中 warmup 且当前 activeKey 不等于新卡片时，立即停止旧 active slot；`PlayerViewModel.stopActiveIfBound()` 同步清空 position 与播放态，避免回滑、快甩和弱网下旧声音/进度覆盖新卡片。缓冲期 UI 区分实际暂停与 BUFFERING。
 - **播放器状态、画质和重试稳定性（P1）**：DualPlayerPool 监听 `onIsPlayingChanged` / `onPlayWhenReadyChanged`，快照暴露实际播放状态；自动连播与 Feed 预加载透传当前画质，短标签命中时不重复切编码；榜单/新剧重试由 `reloadKey` 驱动正常加载 effect，详情换作品清空旧起播错误并提供重试；Stats for nerds 复用诊断脱敏并仅显示数组计数。最后一项收口将全屏 `keepScreenOn` 绑定到真实 `isPlaying`，暂停、ENDED、FAILED 时释放常亮标记。
-- **版本和验证**：手机与 TV 默认版本同步到 `2.0.0-alpha.7` / versionCode `7`。源码 SHA `291dbc8cc5b548ee5670b45602775715d2852edb` 对应 Run #133 已全绿；真实手机/TV 设备验收仍未执行。
+- **版本和验证**：手机与 TV 默认版本已同步升至 `2.0.0-alpha.8` / versionCode `8`。本轮源码修复提交为 `b624041f5083b02d71ba638c3ed40eb740ec5519`；等待此次主分支 CI 的实际结果后再更新自动化状态。真实手机/TV 设备验收仍未执行。
 
 自动化通过后仍须按 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) 在真实手机和 TV 上验证正片所有权、长时间拖动 seek、快速切集、局域网发现/发送和遥控器焦点；不得把 CI PASS 写成设备 PASS。
 
