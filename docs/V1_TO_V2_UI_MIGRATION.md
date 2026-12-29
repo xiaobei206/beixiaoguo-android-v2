@@ -11,11 +11,12 @@
 | app-mobile/.../ui/CommonUi.kt | app-mobile/.../v2/ui/CommonUi.kt | 规范化源码内容高度接近 | 已复用大部分通用组件；仍需确认卡片/字体/间距视觉 |
 | app-mobile/.../ui/Router.kt | app-mobile/.../v2/ui/RouterV2.kt | 路由模型结构高度接近 | 对照底部导航、重复点击、返回栈、开详情/返回 |
 | app-mobile/.../ui/Theme.kt | app-mobile/.../v2/ui/ThemeV2.kt | Theme 实现已有适配和结构变化 | 对照明暗主题、播放器主题、颜色/圆角/状态栏 |
-| app-mobile/.../ui/CatalogScreens.kt | app-mobile/.../v2/ui/CatalogScreens.kt | V1 约 984 行，V2 约 577 行；逻辑与页面结构差异明显 | 重点验收排行榜、新剧、搜索、过滤、热搜/联想、历史卡片及空/错状态 |
+| app-mobile/.../ui/CatalogScreens.kt | app-mobile/.../v2/ui/CatalogScreens.kt | V2 使用 CoreCatalogV2 / CatalogPayloadParserV2，热搜解析有结构摘要与 ShortRank 降级；本轮补回排行榜和新剧续页失败后的“重试续页”，保留失败 cursor，避免旧实现将 cursor 置空后无法恢复 | 对照排行榜真实分组/榜单、分页、重试后续接、热搜/联想、搜索取消与历史，逐项测空/错/弱网；源码和 CI 通过不能替代上游 API 与设备验收 |
+| app-mobile/.../ui/CatalogScreens.kt（Mine/我的） | app-mobile/.../v2/ui/MineScreenV2.kt | V2 有设置、播放实验室、诊断/收件箱、备份恢复、关于/许可证、最近观看/追更/收藏/不感兴趣；本轮补回 V1“最近一次设备接力”的持久化结果区，包含目标设备、集数、成功/失败/回执未知与提示 | 对照 V1 各菜单入口、布局顺序、最近观看/收藏/追更空状态、备份恢复和设备接力失败/未知状态；持久化功能已实现，当前 CI 和设备实测待确认 |
 | app-mobile/.../ui/FeedScreen.kt | app-mobile/.../v2/FeedScreen.kt + FeedViewModel.kt | V2 文件更长，采用 V2 状态/播放接线；本轮已修复频道条浅色模式可读性并为 seek 加节流/拖动起点基准 | 待截图/实机验证竖向翻页、右侧操作栏、进度条、标题/标签、纹理、加载状态和 seek 手感 |
 | app-mobile/.../ui/PlayerScreen.kt | app-mobile/.../v2/ui/PlayerScreenV2.kt | V1 约 1228 行，V2 约 1105 行；结构不同；已增加紧凑顶栏、视频区外选集条、菜单 pin、快捷倍速、watched 标记和 seek 预览/切集动画；近期修复 Feed 所有权、seek 最新状态/竖横屏真帧、暂停态 seek 即时发布进度、Media3 播放/暂停/ENDED/FAILED 同步、缓冲 UI 状态，以及仅真实播放时保持屏幕常亮 | Run #133 / alpha.7 仅是历史自动化证据，不能当作当前 HEAD 的验收。仍需使用最新与 HEAD SHA 匹配的 CI APK 在手机实测暂停 seek、长拖动、快甩/回滑无声音串集、音频焦点及暂停/播完后的屏幕状态 |
-| app-mobile/.../ui/PlayerVisualComponents.kt | app-mobile/.../v2/ui/PlayerVisualComponentsV2.kt | V1 约 705 行，V2 约 225 行，组件覆盖方式有较大差异 | 对照播放统计图、网络/缓冲指标、弹幕和 seek 预览；确认没有因为简化而丢失目标能力 |
-| app-mobile/.../ui/SeriesScreen.kt | app-mobile/.../v2/ui/SeriesScreenV2.kt | V1 约 467 行，V2 约 208 行，页面组织不同 | 对照详情资料、简介展开、动作按钮、分季、分集分页/网格、不可播状态、返回播放器 |
+| app-mobile/.../ui/PlayerVisualComponents.kt | app-mobile/.../v2/ui/PlayerVisualComponentsV2.kt | V2 有流式进度、真帧 seek 预览、弹幕及 Stats for nerds；最新源码已恢复 RAM 媒体缓存、正文预取累计、资源预热/闪存占用指标，和双槽状态一并显示 | 对照 V1 图表刻度/布局与实际数值来源；验证打开统计浮层时指标会更新、关闭后不保留高频订阅；确认缓存和磁盘数据与实验室一致 |
+| app-mobile/.../ui/SeriesScreen.kt | app-mobile/.../v2/ui/SeriesScreenV2.kt | 近期补回可展开/收起的简介、详情分集为空时的明确提示、所有分集不可播时的错误说明；作品总集数回退到详情返回的分集数量 | 对照详情资料、简介交互、动作按钮、分季、100 集分段/5 列网格、长按标记已看、不可播锁定、续播位置和返回播放器；这些源码修复仍需在当前 APK 做真实交互验收 |
 | app-mobile/.../ui/AboutDialog.kt | app-mobile/.../v2/ui/AboutDialogV2.kt | 已增加分层应用图标和信息行布局 | 仍需对照 V1 样式、许可证入口与小屏显示 |
 | app-mobile/.../ui/CastHandoffDialog.kt | app-mobile/.../v2/ui/CastHandoffDialogV2.kt | 找到对应 V2 弹窗 | 检查发现设备、发送/接收、确认和错误/超时提示 |
 | app-mobile/.../ui/DiagnosticsCenterDialog.kt | app-mobile/.../v2/ui/DiagnosticsCenterDialogV2.kt | 操作按钮改为分组布局，增加手机诊断收件箱发送入口 | 对照自检、诊断输出、失败重试、发送回执和隐私脱敏 |
