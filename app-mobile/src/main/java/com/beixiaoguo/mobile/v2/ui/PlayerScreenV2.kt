@@ -324,6 +324,8 @@ fun FullscreenPlayerScreenV2(
     }
     val activity = context as? Activity
     var fullscreenTexture by remember(session.media.streamId) { mutableStateOf<TextureView?>(null) }
+    val useUnderlyingFeedSurface = session.seamlessFromFeed && !isLandscape && !isTablet
+    val hideSystemBars = isLandscape || (isTablet && !episodesVisible)
     val episodeSwipeOffset = remember(session.media.streamId) { Animatable(0f) }
     androidx.compose.runtime.DisposableEffect(activity) {
         val window = activity?.window
@@ -332,8 +334,6 @@ fun FullscreenPlayerScreenV2(
         val oldLightStatus = controller?.isAppearanceLightStatusBars
         val oldLightNavigation = controller?.isAppearanceLightNavigationBars
         val oldBrightness = window?.attributes?.screenBrightness
-        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller?.hide(WindowInsetsCompat.Type.systemBars())
         onDispose {
             controller?.show(WindowInsetsCompat.Type.systemBars())
             controller?.let { activeController ->
@@ -351,6 +351,17 @@ fun FullscreenPlayerScreenV2(
             window?.decorView?.keepScreenOn = false
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
+    }
+    androidx.compose.runtime.DisposableEffect(activity, hideSystemBars) {
+        val window = activity?.window
+        val controller = window?.let { WindowInsetsControllerCompat(it, it.decorView) }
+        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (hideSystemBars) controller?.hide(WindowInsetsCompat.Type.systemBars())
+        else controller?.show(WindowInsetsCompat.Type.systemBars())
+        onDispose { if (hideSystemBars) controller?.show(WindowInsetsCompat.Type.systemBars()) }
+    }
+    LaunchedEffect(useUnderlyingFeedSurface, session.logicalKey) {
+        if (useUnderlyingFeedSurface) viewModel.reattachSharedFeedTexture(session)
     }
     androidx.compose.runtime.SideEffect {
         activity?.window?.decorView?.keepScreenOn = playerState.isPlaying
@@ -413,7 +424,7 @@ fun FullscreenPlayerScreenV2(
     }
 
     PlayerTheme {
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().background(if (useUnderlyingFeedSurface) Color.Transparent else Color.Black)) {
         Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { translationY = episodeSwipeOffset.value }) {
         val vw = feedState.playerSnapshot.activeVideoWidth.takeIf { it > 0 }
@@ -424,19 +435,21 @@ fun FullscreenPlayerScreenV2(
         val videoModifier = if (videoRatio != null && videoRatio > 0f) {
             Modifier.align(Alignment.Center).aspectRatio(videoRatio, matchHeightConstraintsFirst = videoRatio < 1f)
         } else Modifier.fillMaxSize()
-        AndroidView(
-            factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
-            modifier = videoModifier,
-            update = {
-                fullscreenTexture = it
-                it.keepScreenOn = playerState.isPlaying
-                viewModel.attachFullscreenTexture(session, it)
-            },
-            onRelease = { released ->
-                if (fullscreenTexture === released) fullscreenTexture = null
-                viewModel.detachFullscreenTexture(released)
-            },
-        )
+        if (!useUnderlyingFeedSurface) {
+            AndroidView(
+                factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
+                modifier = videoModifier,
+                update = {
+                    fullscreenTexture = it
+                    it.keepScreenOn = playerState.isPlaying
+                    viewModel.attachFullscreenTexture(session, it)
+                },
+                onRelease = { released ->
+                    if (fullscreenTexture === released) fullscreenTexture = null
+                    viewModel.detachFullscreenTexture(released)
+                },
+            )
+        }
         val fullscreenError = playerState.errorMessage.ifBlank { feedState.playerSnapshot.activeErrorClass }
         if (fullscreenError.isNotBlank()) {
             Column(
@@ -907,7 +920,7 @@ fun FullscreenPlayerScreenV2(
             ) {
                 FullscreenSeekBarOverlay(
                     positionFlow = viewModel.position,
-                    textureView = fullscreenTexture,
+                    textureView = if (useUnderlyingFeedSurface) viewModel.activeTextureView() else fullscreenTexture,
                     videoAspectRatio = videoRatio,
                     fallbackDurationMs = session.media.durationMs,
                     onSeek = viewModel::seekFullscreen,
@@ -944,8 +957,22 @@ fun FullscreenPlayerScreenV2(
         }
         }
         if (!isLandscape && !isTablet) {
-            BottomEpisodeBarV2(total = session.detail.episodes.size, onOpen = { episodesVisible = true },
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp))
+            if (useUnderlyingFeedSurface) {
+                Box(
+                    Modifier.fillMaxWidth().background(Color(0xFF0B0B0D)).navigationBarsPadding()
+                        .height(80.dp).padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BottomEpisodeBarV2(
+                        total = session.detail.episodes.size,
+                        onOpen = { episodesVisible = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                BottomEpisodeBarV2(total = session.detail.episodes.size, onOpen = { episodesVisible = true },
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp))
+            }
         }
         }
         if (handoffDialogVisible) CastHandoffDialogV2(
