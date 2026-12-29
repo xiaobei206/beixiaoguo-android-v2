@@ -35,15 +35,15 @@ import java.util.TreeSet
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * A bounded disk cache for direct, non-protected HTTPS media only.
+ * Bounded playback byte caches adapted for the V2 Core-owned loopback data plane.
  *
- * Rust Core protected variants always bypass this class and continue through the Core-owned
- * loopback media proxy. We also bypass caching when request headers carry credentials. Cache
- * keys are SHA-256 digests of a canonical URL, so signed query parameters are never written
- * to the cache index as plaintext.
+ * RAM caching supports clear and protected Core streams under the active work/episode/quality
+ * scope. Disk caching only applies to non-protected clear media; protected/CENC streams bypass
+ * SimpleCache even when they use the same loopback transport. Credential-bearing direct HTTPS
+ * requests are rejected. Persistent keys are canonical hashes/scoped identities, never raw URLs.
  *
- * ON_DEMAND keeps disk I/O disabled until a resource error opens a short recovery window.
- * ACTIVE reads/writes the cache for eligible direct HTTPS media; OFF always uses the upstream.
+ * ON_DEMAND enables disk writes only during a short network recovery window; ACTIVE allows
+ * eligible clear media; OFF always bypasses SimpleCache.
  */
 internal fun canPrefetchWholeResource(declaredLength: Long, availableBudgetBytes: Long): Boolean =
     declaredLength > 0L &&
@@ -163,7 +163,8 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     }
     fun isProtectedResourceFullyCached(scopeKey:String)=ramCache.isFullyCached("cenc-loopback:$scopeKey",scopeKey)
     fun hasProtectedStartBytes(scopeKey:String)=ramCache.hasCoveredByte("cenc-loopback:$scopeKey",scopeKey,0L)
-    fun hasClearStartBytes(sourceUrl:String,scopeKey:String)=ramCache.hasCoveredByte(canonicalCacheKey(sourceUrl),scopeKey,0L)
+    fun hasClearStartBytes(sourceUrl: String, scopeKey: String): Boolean =
+        ramCache.hasCoveredByte(playbackResourceKey(sourceUrl, false, scopeKey, ::canonicalCacheKey), scopeKey, 0L)
 
     fun availableRamBudgetBytes(): Long {
         refreshRamBudget()
@@ -248,7 +249,7 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
             scopeKey.isBlank() || maxBytes <= 0L
         ) return 0L
         destination.parentFile?.mkdirs()
-        val resourceKey = canonicalCacheKey(sourceUrl)
+        val resourceKey = playbackResourceKey(sourceUrl, false, scopeKey, ::canonicalCacheKey)
         var position = 0L
         FileOutputStream(destination).use { output ->
             val buffer = ByteArray(64 * 1024)
@@ -273,7 +274,7 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
         refreshRamBudget()
         val limit = minOf(sourceFile.length(), maxBytes, availableRamBudgetBytes())
         if (limit <= 0L) return 0L
-        val resourceKey = canonicalCacheKey(sourceUrl)
+        val resourceKey = playbackResourceKey(sourceUrl, false, scopeKey, ::canonicalCacheKey)
         var position = 0L
         FileInputStream(sourceFile).use { input ->
             val buffer = ByteArray(64 * 1024)
@@ -392,7 +393,11 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
                     CacheDataSource.Factory()
                         .setCache(cache)
                         .setCacheKeyFactory(CacheKeyFactory { dataSpec ->
-                            dataSpec.key ?: canonicalCacheKey(dataSpec.uri.toString())
+                            dataSpec.key ?: if (isLoopbackHttp(dataSpec.uri.toString())) {
+                                "core-loopback:$scopeKey"
+                            } else {
+                                canonicalCacheKey(dataSpec.uri.toString())
+                            }
                         })
                         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                         .setUpstreamDataSourceFactory(ramAwareUpstream)
@@ -554,13 +559,25 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
 
 
 /** Stable key selection for protected loopback media; avoids transient proxy-port URLs. */
+private fun isLoopbackHttpResource(sourceUrl: String): Boolean {
+    val uri = runCatching { Uri.parse(sourceUrl) }.getOrNull() ?: return false
+    if (!uri.scheme.equals("http", ignoreCase = true)) return false
+    return uri.host?.lowercase() in setOf("127.0.0.1", "localhost", "::1", "[::1]")
+}
+
+/** Select a stable scoped key for local proxy streams without persisting a transient port/URL. */
 internal fun playbackResourceKey(
     sourceUrl: String,
     isProtected: Boolean,
     episodeScopeKey: String,
     canonicalize: (String) -> String,
 ): String {
-    if (isProtected && episodeScopeKey.isNotBlank()) return "cenc-loopback:$episodeScopeKey"
+    if (episodeScopeKey.isNotBlank() && isProtected && isLoopbackHttpResource(sourceUrl)) {
+        return "cenc-loopback:$episodeScopeKey"
+    }
+    if (episodeScopeKey.isNotBlank() && !isProtected && isLoopbackHttpResource(sourceUrl)) {
+        return "core-loopback:$episodeScopeKey"
+    }
     return canonicalize(sourceUrl)
 }
 

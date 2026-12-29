@@ -13,7 +13,10 @@ import kotlin.math.max
 import kotlin.math.min
 
 internal class RamByteCache(private val chunkBytes:Int=DEFAULT_CHUNK_BYTES) {
-    companion object { const val DEFAULT_CHUNK_BYTES=512*1024 }
+    companion object {
+        const val DEFAULT_CHUNK_BYTES=512*1024
+        private const val MAX_FEED_WORK_IDS=256
+    }
     internal data class Snapshot(val effectiveBudgetBytes:Long,val allocatedBytes:Long,val cachedBytes:Long,val cachedEpisodes:Int,val hitBytes:Long)
     private data class ChunkKey(val scopeKey:String,val resourceKey:String,val chunkIndex:Long)
     private data class ResourceKey(val scopeKey:String,val resourceKey:String)
@@ -37,7 +40,13 @@ internal class RamByteCache(private val chunkBytes:Int=DEFAULT_CHUNK_BYTES) {
     }
     @Synchronized fun setFeedWindow(keepWorkIds:Set<String>,unlimitedBack:Boolean){
         val valid=keepWorkIds.filterTo(LinkedHashSet()){it.isNotBlank()}
-        if(unlimitedBack)feedWorkIds.addAll(valid) else {feedWorkIds.clear();feedWorkIds.addAll(valid)}
+        if(unlimitedBack) {
+            feedWorkIds.addAll(valid)
+            while(feedWorkIds.size>MAX_FEED_WORK_IDS) feedWorkIds.remove(feedWorkIds.first())
+        } else {
+            feedWorkIds.clear()
+            feedWorkIds.addAll(valid.takeLast(MAX_FEED_WORK_IDS))
+        }
         if(!unlimitedBack&&valid.isEmpty())prune{false}else pruneFeedWindow()
     }
     @Synchronized fun clearFeedWindow(){feedWorkIds.clear()}

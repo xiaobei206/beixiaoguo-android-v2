@@ -49,6 +49,19 @@ class PlaybackMediaCacheKeyTest {
     }
 
     @Test
+    fun clearLoopbackKeysAreStableAcrossEphemeralPorts() {
+        val scopeKey = "catalog:7100#3|1080p"
+        val first = playbackResourceKey("http://127.0.0.1:41000/v1/media/random-a", false, scopeKey) {
+            "hash:$it"
+        }
+        val second = playbackResourceKey("http://127.0.0.1:52000/v1/media/random-b", false, scopeKey) {
+            "hash:$it"
+        }
+        assertEquals("core-loopback:$scopeKey", first)
+        assertEquals(first, second)
+    }
+
+    @Test
     fun unprotectedMediaStillUsesCanonicalResourceKey() {
         val key = playbackResourceKey("https://media.example/video.m3u8", false, "series#0") {
             assertTrue(it.startsWith("https://"))

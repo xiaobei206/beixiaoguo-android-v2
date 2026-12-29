@@ -182,7 +182,7 @@ class DualPlayerPool(
 
     fun seedClearMediaStarter(media: PreparedMediaStream, sourceFile: java.io.File, maxBytes: Long): Long {
         if (media.isProtected) return 0L
-        return mediaCache.seedPlainHttpsPrefixFromFile(media.playbackUrl, media.cacheScopeKey, maxBytes)
+        return mediaCache.seedPlainHttpsPrefixFromFile(media.playbackUrl, media.cacheScopeKey, sourceFile, maxBytes)
     }
 
     fun setPlaybackLabNetworkIsWifi(isWifi: Boolean) {
