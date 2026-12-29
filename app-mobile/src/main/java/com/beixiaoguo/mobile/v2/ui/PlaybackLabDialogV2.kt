@@ -1,6 +1,7 @@
 package com.beixiaoguo.mobile.v2.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,6 +20,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -30,6 +35,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -47,6 +55,16 @@ private val LabGoldV2 = Color(0xFFE1BF72)
 private val LabBackgroundV2 = Color(0xFF101010)
 private val LabPanelV2 = Color(0xFF1B1B1B)
 private val LabTextV2 = Color(0xFFF4F0E7)
+private val LabDividerV2 = Color(0xFF39332A)
+
+private data class LabPresetV2(
+    val title: String,
+    val summary: String,
+    val preferredQuality: String,
+    val autoplay: Boolean,
+    val hideControlsOnAutoNext: Boolean,
+    val speed: Float,
+)
 private val LabMutedV2 = Color(0xFFB7B7B7)
 
 @Composable
@@ -56,7 +74,17 @@ internal fun PlaybackLabDialogV2(
     onUpdateSettings: (LibraryPlaybackSettingsV2) -> Unit,
     onRefreshRuntimeStatus: () -> Unit,
     onDismiss: () -> Unit,
+    onClearCatalogCache: (() -> Unit)? = null,
+    onResetNetworkPool: (() -> Unit)? = null,
 ) {
+    var actionNote by remember { mutableStateOf("") }
+    val presets = remember {
+        listOf(
+            LabPresetV2("默认方案", "自动清晰度，兼容优先。", "", true, true, 1.0f),
+            LabPresetV2("高清流畅", "偏好 1080P，继续自动连播。", "1080p", true, true, 1.0f),
+            LabPresetV2("省流稳定", "偏好 720P，弱网场景更稳妥。", "720p", true, false, 1.0f),
+        )
+    }
     val qualityOptions = listOf(
         "" to "自动",
         "360p" to "360P",
@@ -67,6 +95,20 @@ internal fun PlaybackLabDialogV2(
         "原画" to "原画",
     )
     val currentStatus = remember(runtimeStatus) { summarizeRuntimeStatusV2(runtimeStatus) }
+    val labSwitchColors = SwitchDefaults.colors(
+        checkedThumbColor = LabBackgroundV2,
+        checkedTrackColor = LabGoldV2,
+        uncheckedThumbColor = LabMutedV2,
+        uncheckedTrackColor = Color(0xFF2B2B2B),
+        uncheckedBorderColor = Color(0xFF555555),
+    )
+    val labSliderColors = SliderDefaults.colors(
+        thumbColor = LabGoldV2,
+        activeTrackColor = LabGoldV2,
+        inactiveTrackColor = Color(0xFF484848),
+        activeTickColor = LabBackgroundV2,
+        inactiveTickColor = Color(0xFF686868),
+    )
     val isKnownQuality = qualityOptions.any { it.first.equals(settings.preferredVariantLabel, ignoreCase = true) }
 
     Dialog(
@@ -91,11 +133,57 @@ internal fun PlaybackLabDialogV2(
                     ) { Text("关闭") }
                 }
                 Spacer(Modifier.height(8.dp))
-                HorizontalDivider(color = Color(0xFF39332A))
+                HorizontalDivider(color = LabDividerV2)
                 Column(
                     Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    Text("一键方案", color = LabGoldV2, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                    presets.forEach { preset ->
+                        val selected = settings.preferredVariantLabel.equals(preset.preferredQuality, ignoreCase = true) &&
+                            settings.autoplay == preset.autoplay &&
+                            settings.suppressControlsOnAutoNext == preset.hideControlsOnAutoNext
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                onUpdateSettings(
+                                    settings.copy(
+                                        preferredVariantLabel = preset.preferredQuality,
+                                        autoplay = preset.autoplay,
+                                        suppressControlsOnAutoNext = preset.hideControlsOnAutoNext,
+                                        speed = preset.speed,
+                                    )
+                                )
+                                actionNote = "已套用「${preset.title}」"
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (selected) Color(0xFF292315) else LabPanelV2,
+                            border = BorderStroke(1.dp, if (selected) LabGoldV2 else LabDividerV2),
+                        ) {
+                            Row(
+                                Modifier.padding(13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    Modifier.size(34.dp).background(
+                                        if (selected) Color(0xFF40351C) else Color(0xFF282828),
+                                        RoundedCornerShape(10.dp),
+                                    ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(if (selected) "✓" else "▶", color = if (selected) LabGoldV2 else LabMutedV2)
+                                }
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(preset.title, color = if (selected) LabGoldV2 else LabTextV2,
+                                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                    Text(preset.summary, color = LabMutedV2, fontSize = 11.sp)
+                                }
+                                if (selected) Text("已选", color = LabGoldV2, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = LabDividerV2)
+                    Text("清晰度偏好", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
                     Text("清晰度偏好", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(qualityOptions, key = { it.first }) { (value, label) ->
@@ -103,6 +191,12 @@ internal fun PlaybackLabDialogV2(
                                 selected = settings.preferredVariantLabel.equals(value, ignoreCase = true),
                                 onClick = { onUpdateSettings(settings.copy(preferredVariantLabel = value)) },
                                 label = { Text(label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = LabPanelV2,
+                                    labelColor = LabTextV2,
+                                    selectedContainerColor = Color(0xFF292315),
+                                    selectedLabelColor = LabGoldV2,
+                                ),
                             )
                         }
                         if (!isKnownQuality && settings.preferredVariantLabel.isNotBlank()) {
@@ -111,6 +205,12 @@ internal fun PlaybackLabDialogV2(
                                     selected = true,
                                     onClick = {},
                                     label = { Text("当前：${settings.preferredVariantLabel.take(24)}") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = LabPanelV2,
+                                        labelColor = LabTextV2,
+                                        selectedContainerColor = Color(0xFF292315),
+                                        selectedLabelColor = LabGoldV2,
+                                    ),
                                 )
                             }
                         }
@@ -120,7 +220,7 @@ internal fun PlaybackLabDialogV2(
                         color = LabMutedV2,
                         fontSize = 11.sp,
                     )
-                    HorizontalDivider(color = Color(0xFF39332A))
+                    HorizontalDivider(color = LabDividerV2)
                     Text("播放策略", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -134,35 +234,58 @@ internal fun PlaybackLabDialogV2(
                         onValueChange = { value -> onUpdateSettings(settings.copy(speed = kotlin.math.round(value * 10f) / 10f)) },
                         valueRange = 0.5f..5.0f,
                         steps = 44,
+                        colors = labSliderColors,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.weight(1f)) {
                             Text("自动连播")
                             Text("播放到结尾后自动衔接下一集", fontSize = 11.sp, color = LabMutedV2)
                         }
-                        Switch(checked = settings.autoplay, onCheckedChange = { value -> onUpdateSettings(settings.copy(autoplay = value)) })
+                        Switch(checked = settings.autoplay, onCheckedChange = { value -> onUpdateSettings(settings.copy(autoplay = value)) }, colors = labSwitchColors)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.weight(1f)) {
                             Text("自动连播时隐藏控制栏")
                             Text("下一集开始时减少界面打扰", fontSize = 11.sp, color = LabMutedV2)
                         }
-                        Switch(checked = settings.suppressControlsOnAutoNext, onCheckedChange = { value -> onUpdateSettings(settings.copy(suppressControlsOnAutoNext = value)) })
+                        Switch(checked = settings.suppressControlsOnAutoNext, onCheckedChange = { value -> onUpdateSettings(settings.copy(suppressControlsOnAutoNext = value)) }, colors = labSwitchColors)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("弹幕", modifier = Modifier.weight(1f))
-                        Switch(checked = settings.danmakuEnabled, onCheckedChange = { value -> onUpdateSettings(settings.copy(danmakuEnabled = value)) })
+                        Switch(checked = settings.danmakuEnabled, onCheckedChange = { value -> onUpdateSettings(settings.copy(danmakuEnabled = value)) }, colors = labSwitchColors)
                     }
-                    HorizontalDivider(color = Color(0xFF39332A))
-                    Text("双槽播放状态（只读）", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
+                    HorizontalDivider(color = LabDividerV2)
+                    Text("双槽播放与 Core V2 状态（只读）", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
                     RuntimeStatusCardV2("双槽状态", currentStatus.first)
                     RuntimeStatusCardV2("Core 代理状态", currentStatus.second)
-                    TextButton(onClick = onRefreshRuntimeStatus, colors = ButtonDefaults.textButtonColors(contentColor = LabGoldV2)) {
-                        Text("刷新实时状态")
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OutlinedButton(
+                            onClick = { onRefreshRuntimeStatus(); actionNote = "已请求刷新实时状态" },
+                            modifier = Modifier.fillMaxWidth(),
+                            border = BorderStroke(1.dp, LabDividerV2),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = LabGoldV2),
+                        ) { Text("刷新实时状态") }
+                        if (onClearCatalogCache != null) OutlinedButton(
+                            onClick = { onClearCatalogCache(); actionNote = "已清理内存目录缓存" },
+                            modifier = Modifier.fillMaxWidth(),
+                            border = BorderStroke(1.dp, LabDividerV2),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = LabGoldV2),
+                        ) { Text("清理内存目录缓存") }
+                        if (onResetNetworkPool != null) OutlinedButton(
+                            onClick = { onResetNetworkPool(); actionNote = "已请求重置 Core 网络池" },
+                            modifier = Modifier.fillMaxWidth(),
+                            border = BorderStroke(1.dp, LabDividerV2),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = LabGoldV2),
+                        ) { Text("重置 Core 网络连接池") }
                     }
+                    if (actionNote.isNotBlank()) Text(actionNote, color = LabGoldV2, fontSize = 11.sp)
                 }
-                HorizontalDivider(color = Color(0xFF39332A))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                HorizontalDivider(color = LabDividerV2)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(
+                        onClick = { onUpdateSettings(LibraryPlaybackSettingsV2()); actionNote = "已恢复默认参数" },
+                        colors = ButtonDefaults.textButtonColors(contentColor = LabMutedV2),
+                    ) { Text("恢复默认") }
                     TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = LabGoldV2)) { Text("完成") }
                 }
             }
