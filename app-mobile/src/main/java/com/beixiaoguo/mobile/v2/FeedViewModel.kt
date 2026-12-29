@@ -1070,9 +1070,7 @@ class FeedViewModel(
         val snapshot = mutableState.value
         val current = snapshot.cards.getOrNull(snapshot.currentIndex) ?: return
         val settings = libraryStore.playbackSettings.value
-        val depth = if (player.supportsWarmup && settings.prewarmEnabled) {
-            settings.resourcePrewarmDepth.coerceIn(0, 3)
-        } else 0
+        val depth = if (settings.prewarmEnabled) settings.resourcePrewarmDepth.coerceIn(0, 3) else 0
         requestPrepared(current)
         snapshot.cards.drop(snapshot.currentIndex + 1).take(depth).forEach(::requestPrepared)
         if (depth == 0) {
@@ -1158,9 +1156,7 @@ class FeedViewModel(
         val snapshot = mutableState.value
         val current = snapshot.cards.getOrNull(snapshot.currentIndex)?.hardKey
         val settings = libraryStore.playbackSettings.value
-        val depth = if (player.supportsWarmup && settings.prewarmEnabled) {
-            settings.resourcePrewarmDepth.coerceIn(0, 3)
-        } else 0
+        val depth = if (settings.prewarmEnabled) settings.resourcePrewarmDepth.coerceIn(0, 3) else 0
         val upcomingKeys = snapshot.cards.drop(snapshot.currentIndex + 1).take(depth).map { it.hardKey }.toSet()
         return key == current || key in upcomingKeys
     }
@@ -1202,9 +1198,7 @@ class FeedViewModel(
         val snapshot = mutableState.value
         val currentKey = snapshot.cards.getOrNull(snapshot.currentIndex)?.hardKey
         val settings = libraryStore.playbackSettings.value
-        val depth = if (player.supportsWarmup && settings.prewarmEnabled) {
-            settings.resourcePrewarmDepth.coerceIn(0, 3)
-        } else 0
+        val depth = if (settings.prewarmEnabled) settings.resourcePrewarmDepth.coerceIn(0, 3) else 0
         val upcomingKeys = snapshot.cards.drop(snapshot.currentIndex + 1).take(depth).map { it.hardKey }
         releaseEverythingExcept(setOfNotNull(currentKey) + upcomingKeys)
     }
