@@ -68,6 +68,30 @@ class CatalogPayloadParserV2Test {
     }
 
     @Test
+    fun parsesNormalizedCoreV2HotSearchResponse() {
+        val raw = """{"guesses":[{"position":1,"series_id":"guess-1","title":"大家在搜"}],"boards":[{"name":"真正热搜榜","items":[{"position":3,"series_id":"hot-1","title":"榜单热剧","cover_url":"https://img.example.invalid/hot.jpg","episode_count":12,"content_type":1,"search_score":"8.8w","heat":"热度","tag":"新剧"}],"topics":[{"id":"topic-1","title":"话题热词","query":"话题热词","heat":"7.7w"}]}]}"""
+        val boards = CatalogPayloadParserV2.parseHotBoards(raw)
+        assertEquals(1, boards.size)
+        assertEquals("真正热搜榜", boards.single().name)
+        assertEquals("榜单热剧", boards.single().items.single().card.title)
+        assertEquals(3, boards.single().items.single().rank)
+        assertEquals("8.8w", boards.single().items.single().score)
+
+        val terms = CatalogPayloadParserV2.parseHotTerms(raw)
+        assertTrue(terms.contains("大家在搜"))
+        assertTrue(terms.contains("话题热词"))
+    }
+
+    @Test
+    fun keepsRealHotSearchTermsWhenNoRankedBoardIsReturned() {
+        val raw = """{"guesses":[{"position":1,"series_id":"guess-1","title":"真实热搜词"}],"boards":[{"name":"话题榜","items":[],"topics":[{"id":"topic-1","title":"话题标题","query":"真实话题词","heat":"7.7w"}]}]}"""
+        assertTrue(CatalogPayloadParserV2.parseHotBoards(raw).isEmpty())
+        val terms = CatalogPayloadParserV2.parseHotTerms(raw)
+        assertTrue(terms.contains("真实热搜词"))
+        assertTrue(terms.contains("真实话题词"))
+    }
+
+    @Test
     fun parsesPopulatedHotBoardsWhenEarlierBoardArrayIsEmpty() {
         val boards = CatalogPayloadParserV2.parseHotBoards(
             """{"data":{"boards":[],"hot_search_boards":[{"title":"大家在看","items":[{"id":"hot-1","title":"热门短剧"}]}]}}"""

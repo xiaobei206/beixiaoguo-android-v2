@@ -342,9 +342,8 @@ fun SearchScreenV2(
                 hotBoards = emptyList()
                 fallbackHotTerms = emptyList()
             }
-            if (hotBoards.isEmpty()) {
-                // Search suggestions (even when they contain terms) are not a ranked hot board.
-                // Do not call SearchSuggestions with an empty prefix: that can return local history.
+            if (hotBoards.isEmpty() && fallbackHotTerms.isEmpty()) {
+                // Use ShortRank only if the hot-search operation returned neither real boards nor terms.
                 val rankFallback = runCatching { catalog.shortRankPage("all", "").items }
                     .getOrDefault(emptyList())
                 if (rankFallback.isNotEmpty()) {

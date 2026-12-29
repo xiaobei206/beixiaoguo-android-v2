@@ -671,9 +671,6 @@ fun FullscreenPlayerScreenV2(
                     }) {
                         Icon(Icons.Filled.ScreenRotation, contentDescription = "切换横竖屏", tint = Color.White)
                     }
-                    androidx.compose.material3.IconButton(onClick = { searchDialogVisible = true; controlsVisible = true }) {
-                        Icon(Icons.Filled.Search, contentDescription = "播中搜索", tint = Color.White)
-                    }
                     androidx.compose.material3.IconButton(onClick = { handoffDialogVisible = true; controlsVisible = true }) {
                         Icon(Icons.Filled.Cast, contentDescription = "投屏 / 接力", tint = Color.White)
                     }
