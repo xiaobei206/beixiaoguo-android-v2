@@ -181,8 +181,11 @@ internal class PlaybackMediaCache(context: Context) : ComponentCallbacks2 {
         val free = (before.effectiveBudgetBytes - before.allocatedBytes).coerceAtLeast(0L)
         if (free < RamByteCache.DEFAULT_CHUNK_BYTES.toLong()) return@withContext 0L
         if (protected && !isLoopbackHttp(sourceUrl)) return@withContext 0L
-        if (!protected && (!sourceUrl.startsWith("https://", ignoreCase = true) ||
-                headers.keys.any { it.lowercase() in credentialHeaderNames })) return@withContext 0L
+        if (!protected && (
+                (!sourceUrl.startsWith("https://", ignoreCase = true) && !isLoopbackHttp(sourceUrl)) ||
+                    headers.keys.any { it.lowercase() in credentialHeaderNames }
+            )
+        ) return@withContext 0L
 
         val requestLimit = if (maxBytes > 0L) minOf(maxBytes, free) else free
         if (requestLimit <= 0L) return@withContext 0L
@@ -236,7 +239,9 @@ internal class PlaybackMediaCache(context: Context) : ComponentCallbacks2 {
 
     /** Export only a contiguous prefix already resident in RAM; no DataSource or network is opened. */
     fun writeCachedPlainHttpsPrefix(sourceUrl: String, scopeKey: String, maxBytes: Long, destination: File): Long {
-        if (!sourceUrl.startsWith("https://", ignoreCase = true) || scopeKey.isBlank() || maxBytes <= 0L) return 0L
+        if ((!sourceUrl.startsWith("https://", ignoreCase = true) && !isLoopbackHttp(sourceUrl)) ||
+            scopeKey.isBlank() || maxBytes <= 0L
+        ) return 0L
         destination.parentFile?.mkdirs()
         val resourceKey = canonicalCacheKey(sourceUrl)
         var position = 0L
@@ -257,8 +262,9 @@ internal class PlaybackMediaCache(context: Context) : ComponentCallbacks2 {
 
     /** Import a verified HTTPS starter file back into the bounded direct-buffer cache. */
     fun seedPlainHttpsPrefixFromFile(sourceUrl: String, scopeKey: String, sourceFile: File, maxBytes: Long): Long {
-        if (!sourceUrl.startsWith("https://", ignoreCase = true) || scopeKey.isBlank() ||
-            !sourceFile.isFile || maxBytes <= 0L || !config.ramCacheEnabled) return 0L
+        if ((!sourceUrl.startsWith("https://", ignoreCase = true) && !isLoopbackHttp(sourceUrl)) ||
+            scopeKey.isBlank() || !sourceFile.isFile || maxBytes <= 0L || !config.ramCacheEnabled
+        ) return 0L
         refreshRamBudget()
         val limit = minOf(sourceFile.length(), maxBytes, availableRamBudgetBytes())
         if (limit <= 0L) return 0L

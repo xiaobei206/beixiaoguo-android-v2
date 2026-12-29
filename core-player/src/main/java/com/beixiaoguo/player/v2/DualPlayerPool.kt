@@ -23,9 +23,16 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import okhttp3.OkHttpClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 data class PlayerPoolSnapshot(
     val activeKey: String = "",
@@ -110,6 +117,17 @@ class DualPlayerPool(
         .setUsage(C.USAGE_MEDIA)
         .build()
 
+    private val cacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val playbackLabStore = PlaybackLabStore(appContext)
+    private val mediaCache = PlaybackMediaCacheV2(appContext).apply {
+        configure(playbackLabStore.activeConfig)
+    }
+    private val cachePolicyJob: Job = cacheScope.launch {
+        playbackLabStore.state.collect { state ->
+            mediaCache.configure(state.activeConfig)
+        }
+    }
+
     class Slot internal constructor(val id: String, val player: ExoPlayer) {
         var boundKey: String = ""
             internal set
@@ -142,6 +160,41 @@ class DualPlayerPool(
 
     /** Both persistent ExoPlayer instances, independent of which one currently owns the active role. */
     val allPlayers: List<ExoPlayer> get() = listOfNotNull(activeSlot.player, warmupSlot?.player)
+
+    fun playbackLabStats(): PlaybackLabStats {
+        val resourceEntries = listOf(activeSlot.boundStreamId, warmupSlot?.boundStreamId.orEmpty())
+            .count { it.isNotBlank() }
+        return mediaCache.snapshot(resourceEntries, 0L)
+    }
+
+    fun clearMediaDiskCache() = mediaCache.clear()
+
+    fun clearMediaRamCache() = mediaCache.clearRam()
+
+    fun setPlaybackLabNetworkIsWifi(isWifi: Boolean) {
+        playbackLabStore.setNetworkMode(isWifi)
+    }
+
+    fun updateFeedCacheWindow(keepWorkIds: Set<String>, unlimitedBack: Boolean) {
+        mediaCache.setFeedWindow(keepWorkIds, unlimitedBack)
+    }
+
+    suspend fun prefetchMediaPrefix(media: PreparedMediaStream, maxBytes: Long): Long =
+        mediaCache.prefetchRamPrefix(
+            sourceUrl = media.playbackUrl,
+            scopeKey = media.episodeId,
+            maxBytes = maxBytes.coerceAtLeast(0L),
+            protected = media.isProtected,
+            headers = emptyMap(),
+        )
+
+    private fun updateCacheEpisode(media: PreparedMediaStream) {
+        mediaCache.setActiveEpisode(
+            media.cacheWorkId,
+            media.cacheEpisodeIndex,
+            playbackLabStore.activeConfig.backCacheEpisodes,
+        )
+    }
 
     private fun createSlot(id: String, active: Boolean): Slot {
         val renderers = DefaultRenderersFactory(appContext)
@@ -178,6 +231,7 @@ class DualPlayerPool(
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 slot.errorClass = error.javaClass.simpleName.take(80)
                 slot.errorCode = error.errorCode
+                if (slot.isActiveRole && error.errorCode in 2000..2999) mediaCache.noteNetworkTrouble()
                 publishSnapshot()
             }
         })
@@ -313,6 +367,7 @@ class DualPlayerPool(
         startPositionMs: Long = 0L,
     ): Boolean {
         val slot = activeSlot
+        updateCacheEpisode(media)
         if (slot.boundKey == key && slot.boundStreamId == media.streamId) {
             texturesByKey[key]?.let { attachExclusively(slot, it) }
             slot.player.setAudioAttributes(mediaAudioAttributes, true)
@@ -386,7 +441,14 @@ class DualPlayerPool(
             })
         }
         if (slot.isActiveRole) LivePlaybackMetricsV2.beginEpisode(media.episodeId)
-        val dataSource = DefaultDataSource.Factory(appContext, httpFactory)
+        val upstreamFactory = DefaultDataSource.Factory(appContext, httpFactory)
+        val dataSource = mediaCache.wrap(
+            upstream = upstreamFactory,
+            sourceUrl = media.playbackUrl,
+            protected = media.isProtected,
+            headers = emptyMap(),
+            episodeScopeKey = media.episodeId,
+        )
         val source: MediaSource = DefaultMediaSourceFactory(dataSource).createMediaSource(item)
         slot.player.setMediaSource(source)
         texturesByKey[key]?.let { attachExclusively(slot, it) }
@@ -395,7 +457,15 @@ class DualPlayerPool(
     fun enqueueNextOnActive(mediaIdTag: String, media: PreparedMediaStream) {
         val item = MediaItem.Builder().setMediaId(mediaIdTag).setUri(media.playbackUrl).build()
         val httpFactory = OkHttpDataSource.Factory(httpClient).setTransferListener(LivePlaybackMetricsV2)
-        val source = DefaultMediaSourceFactory(DefaultDataSource.Factory(appContext, httpFactory)).createMediaSource(item)
+        val upstreamFactory = DefaultDataSource.Factory(appContext, httpFactory)
+        val dataSource = mediaCache.wrap(
+            upstream = upstreamFactory,
+            sourceUrl = media.playbackUrl,
+            protected = media.isProtected,
+            headers = emptyMap(),
+            episodeScopeKey = media.episodeId,
+        )
+        val source = DefaultMediaSourceFactory(dataSource).createMediaSource(item)
         activeSlot.player.addMediaSource(source)
     }
 
@@ -412,6 +482,7 @@ class DualPlayerPool(
         slot.videoWidth = media.width
         slot.videoHeight = media.height
         LivePlaybackMetricsV2.beginEpisode(media.episodeId, media.width, media.height)
+        updateCacheEpisode(media)
         publishSnapshot()
     }
 
@@ -523,8 +594,11 @@ class DualPlayerPool(
     }
 
     override fun close() {
+        cachePolicyJob.cancel()
+        cacheScope.cancel()
         runCatching { activeSlot.player.release() }
         runCatching { warmupSlot?.player?.release() }
+        runCatching { mediaCache.release() }
         LoopbackOkHttpFactory.evictIdleConnections()
     }
 }

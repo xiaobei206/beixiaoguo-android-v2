@@ -132,6 +132,17 @@ class PreparedMediaStream internal constructor(
     val resolvedAtMs: Long,
     val variants: List<PlaybackVariantV2> = emptyList(),
 ) {
+    @Volatile internal var cacheWorkId: String = episodeId
+        private set
+    @Volatile internal var cacheEpisodeIndex: Int = 0
+        private set
+
+    /** Metadata-only identity for bounded cache eviction; never contains a media URL or credential. */
+    fun setCacheScope(workId: String, episodeIndex: Int) {
+        cacheWorkId = workId.take(256).ifBlank { episodeId }
+        cacheEpisodeIndex = episodeIndex.coerceAtLeast(0)
+    }
+
     val variantLabel: String
         get() = variants.firstOrNull {
             it.definition == definition && it.codec == codec &&
