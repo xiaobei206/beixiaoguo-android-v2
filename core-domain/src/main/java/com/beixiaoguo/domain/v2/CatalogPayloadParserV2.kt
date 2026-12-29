@@ -13,7 +13,12 @@ object CatalogPayloadParserV2 {
         "search_items", "searchItems", "search_result_list", "searchResultList", "search_results",
         "searchResults", "cell_data", "cellData", "data_list", "dataList", "short_drama_list", "shortDramaList"
     )
-    private val containerKeys = listOf("data", "result", "payload", "response", "content", "series", "detail", "work", "catalog")
+    private val containerKeys = listOf(
+        "data", "result", "payload", "response", "content", "series", "detail", "work", "catalog",
+        "search_result", "searchResult", "hot_search", "hotSearch", "page", "search",
+        "tab_data", "tabData", "book_data", "bookData", "search_response", "searchResponse",
+        "result_data", "resultData", "hot_search_data", "hotSearchData"
+    )
     private val itemContainerKeys = listOf(
         "series", "series_info", "seriesInfo", "book", "book_info", "bookInfo",
         "video_detail", "videoDetail", "detail", "work", "card", "item"
@@ -93,11 +98,11 @@ object CatalogPayloadParserV2 {
     fun parseHotBoards(raw: String, sourceId: String = "beixiaoguo-core"): List<HotBoardV2> {
         val root = parseObject(raw) ?: return emptyList()
         val containers = collectContainers(root)
-        val sourceBoards = containers.asSequence().mapNotNull { container ->
-            container.optJSONArray("boards") ?: container.optJSONArray("hot_search_boards")
-                ?: container.optJSONArray("board_list") ?: container.optJSONArray("tabs")
-                ?: container.optJSONArray("groups")
-        }.maxByOrNull { it.length() } ?: return emptyList()
+        val sourceBoards = containers.asSequence().flatMap { container ->
+            listOf("boards", "hot_search_boards", "board_list", "tabs", "groups")
+                .mapNotNull { key -> container.optJSONArray(key) }
+                .asSequence()
+        }.filter { it.length() > 0 }.maxByOrNull { it.length() } ?: return emptyList()
         return buildList {
             for (boardIndex in 0 until minOf(sourceBoards.length(), 16)) {
                 val board = sourceBoards.optJSONObject(boardIndex) ?: continue
@@ -131,6 +136,66 @@ object CatalogPayloadParserV2 {
                 if (ranked.isNotEmpty()) add(HotBoardV2(boardName, ranked))
             }
         }
+    }
+
+    /** Parses hot-search and suggestion words across Core V2 and legacy nested envelopes. */
+    fun parseHotTerms(raw: String, preferred: String? = null): List<String> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val root = parseObject(trimmed) ?: parseArray(trimmed)?.let { JSONObject().put("items", it) }
+            ?: return emptyList()
+        val containers = collectContainers(root)
+        val result = linkedSetOf<String>()
+
+        fun addTerm(rawTerm: String) {
+            val term = rawTerm.trim()
+            if (term.isNotEmpty() && term.length <= 128 && !term.contains('\n') && !term.contains('\r') &&
+                result.none { it.equals(term, ignoreCase = true) }
+            ) result += term
+        }
+        fun collectRows(rows: JSONArray, topicMode: Boolean = false) {
+            for (index in 0 until minOf(rows.length(), 60)) {
+                when (val item = rows.opt(index)) {
+                    is String -> addTerm(item)
+                    is JSONObject -> addTerm(
+                        if (topicMode) firstText(listOf(item), "query", "keyword", "text", "title", "name", "word")
+                        else firstText(listOf(item), "text", "title", "name", "word", "keyword", "query",
+                            "series_title", "seriesTitle", "search_word", "searchWord")
+                    )
+                }
+                if (result.size >= 24) return
+            }
+        }
+
+        val orderedKeys = (listOfNotNull(preferred) + listOf(
+            "guesses", "suggestions", "suggest_result", "suggestResult", "items", "words", "topics",
+            "query_result", "queryResult", "query_result_v2", "search_terms", "searchTerms",
+            "hot_words", "hotWords", "data_v1", "dataV1"
+        )).distinct()
+        for (container in containers) {
+            for (key in orderedKeys) {
+                container.optJSONArray(key)?.let {
+                    collectRows(it, topicMode = key.contains("topic", ignoreCase = true))
+                }
+                if (result.size >= 24) break
+            }
+            val boardArrays = listOf("boards", "hot_search_boards", "board_list", "tabs", "groups")
+                .mapNotNull { key -> container.optJSONArray(key) }
+            for (boards in boardArrays) {
+                for (boardIndex in 0 until minOf(boards.length(), 16)) {
+                    val board = boards.optJSONObject(boardIndex) ?: continue
+                    listOf("items", "list", "words", "topics", "video_topic", "videoTopic").forEach { key ->
+                        board.optJSONArray(key)?.let {
+                            collectRows(it, topicMode = key.contains("topic", ignoreCase = true))
+                        }
+                    }
+                    if (result.size >= 24) break
+                }
+                if (result.size >= 24) break
+            }
+            if (result.size >= 24) break
+        }
+        return result.take(24)
     }
 
     fun parseSeriesSeasons(raw: String): List<SeriesSeasonV2> {
