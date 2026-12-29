@@ -66,6 +66,7 @@ private data class LabPresetV2(
     val speed: Float,
     val prewarmEnabled: Boolean,
     val resourcePrewarmDepth: Int,
+    val resourcePrewarmDelaySeconds: Int,
 )
 private val LabMutedV2 = Color(0xFFB7B7B7)
 
@@ -83,9 +84,9 @@ internal fun PlaybackLabDialogV2(
     var actionNote by remember { mutableStateOf("") }
     val presets = remember {
         listOf(
-            LabPresetV2("默认方案", "自动清晰度、适度资源预热，兼容优先。", "", true, true, 1.0f, true, 1),
-            LabPresetV2("高清流畅", "偏好 1080P，最多提前解析 3 部后续资源。", "1080p", true, true, 1.0f, true, 3),
-            LabPresetV2("省流稳定", "偏好 720P，关闭主动资源预热以减少请求。", "720p", true, false, 1.0f, false, 0),
+            LabPresetV2("默认方案", "自动清晰度、立即适度预热，兼容优先。", "", true, true, 1.0f, true, 1, 0),
+            LabPresetV2("高清流畅", "偏好 1080P，最多提前解析 3 部后续资源。", "1080p", true, true, 1.0f, true, 3, 0),
+            LabPresetV2("省流稳定", "偏好 720P，关闭主动资源预热以减少请求。", "720p", true, false, 1.0f, false, 0, 0),
         )
     }
     val qualityOptions = listOf(
@@ -147,7 +148,8 @@ internal fun PlaybackLabDialogV2(
                             settings.autoplay == preset.autoplay &&
                             settings.suppressControlsOnAutoNext == preset.hideControlsOnAutoNext &&
                             settings.prewarmEnabled == preset.prewarmEnabled &&
-                            settings.resourcePrewarmDepth == preset.resourcePrewarmDepth
+                            settings.resourcePrewarmDepth == preset.resourcePrewarmDepth &&
+                            settings.resourcePrewarmDelaySeconds == preset.resourcePrewarmDelaySeconds
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 onUpdateSettings(
@@ -158,6 +160,7 @@ internal fun PlaybackLabDialogV2(
                                         speed = preset.speed,
                                         prewarmEnabled = preset.prewarmEnabled,
                                         resourcePrewarmDepth = preset.resourcePrewarmDepth,
+                                        resourcePrewarmDelaySeconds = preset.resourcePrewarmDelaySeconds,
                                     )
                                 )
                                 actionNote = "已套用「${preset.title}」"
@@ -319,6 +322,26 @@ internal fun PlaybackLabDialogV2(
                         colors = labSliderColors,
                     )
                     Text("0 = 关闭；1–3 = 预解析当前作品后最多 1–3 部。提前解析会增加瞬时 Core 请求和保留的流注册数量。", color = LabMutedV2, fontSize = 11.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("预热延迟", modifier = Modifier.weight(1f))
+                        Text(
+                            if (!settings.prewarmEnabled) "未启用"
+                            else if (settings.resourcePrewarmDelaySeconds == 0) "立即"
+                            else "${settings.resourcePrewarmDelaySeconds} 秒",
+                            color = LabGoldV2,
+                        )
+                    }
+                    Slider(
+                        value = settings.resourcePrewarmDelaySeconds.coerceIn(0, 60).toFloat(),
+                        onValueChange = { value ->
+                            onUpdateSettings(settings.copy(resourcePrewarmDelaySeconds = kotlin.math.round(value).toInt().coerceIn(0, 60)))
+                        },
+                        valueRange = 0f..60f,
+                        steps = 59,
+                        enabled = settings.prewarmEnabled,
+                        colors = labSliderColors,
+                    )
+                    Text("延迟只影响 Feed 后续作品资源解析的启动时间，不延迟当前作品起播。0 秒保持 V2 原有的立即预热行为。", color = LabMutedV2, fontSize = 11.sp)
                     HorizontalDivider(color = LabDividerV2)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.weight(1f)) {
@@ -383,6 +406,7 @@ internal fun PlaybackLabDialogV2(
                                     preferredVariantLabel = "",
                                     prewarmEnabled = true,
                                     resourcePrewarmDepth = 1,
+                                    resourcePrewarmDelaySeconds = 0,
                                 ),
                             )
                             actionNote = "已恢复当前网络配置的默认参数"
