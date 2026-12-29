@@ -334,7 +334,7 @@ fun SearchScreenV2(
                 hotError = "热搜榜暂未返回可展示数据"
             }
         } catch (failure: Exception) {
-            hotError = "热搜榜加载失败（${failure.javaClass.simpleName}）"
+            hotError = "热搜榜加载失败：${safeCatalogFailureSummary(failure)}"
         } finally {
             hotLoading = false
         }
@@ -370,7 +370,7 @@ fun SearchScreenV2(
                 cursor = first.cursor
                 gridState.scrollToItem(0)
             } catch (failure: Exception) {
-                if (requestId == searchRequestId) error = "搜索失败（" + failure.javaClass.simpleName + "）"
+                if (requestId == searchRequestId) error = "搜索失败：" + safeCatalogFailureSummary(failure)
             } finally {
                 if (requestId == searchRequestId) loading = false
             }
@@ -389,7 +389,7 @@ fun SearchScreenV2(
                         results = CatalogPageV2((results.items + next.items).distinctBy { it.hardKey }, next.cursor, next.hasMore)
                         cursor = next.cursor
                     }
-                    .onFailure { error = "继续搜索失败（" + it.javaClass.simpleName + "）"; cursor = "" }
+                    .onFailure { error = "继续搜索失败：" + safeCatalogFailureSummary(it); cursor = "" }
                 loadingMore = false
             }
         }
@@ -599,6 +599,18 @@ private fun parseRankContentGroupsV2(raw: String): List<RankContentGroupV2> {
         }
     }
     return output.values.toList()
+}
+
+internal fun safeCatalogFailureSummary(failure: Throwable): String {
+    val detail = failure.message.orEmpty()
+        .replace(Regex("""https?://[^\\s"'<>]+"""), "[链接已隐藏]")
+        .replace(Regex("""(?i)Bearer\\s+[^\\s,}]+"""), "Bearer [已隐藏]")
+        .replace(Regex("""(?i)(authorization|cookie|token|signature|key_material)\\s*[:=]\\s*[^\\s,}]+"""), "\\$1=[已隐藏]")
+        .replace(Regex("[\\r\\n\\t]+"), " ")
+        .trim()
+        .take(140)
+    return if (detail.isBlank()) failure.javaClass.simpleName
+    else "${failure.javaClass.simpleName}: $detail"
 }
 
 private fun parseHotSearchTermsV2(raw: String): List<String> = CatalogPayloadParserV2.parseHotTerms(raw)
