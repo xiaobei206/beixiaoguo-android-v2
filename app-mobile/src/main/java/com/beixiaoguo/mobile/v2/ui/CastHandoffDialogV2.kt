@@ -35,7 +35,10 @@ internal fun CastHandoffDialogV2(
             Column(Modifier.heightIn(max = 440.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("自动发现同一局域网内的设备；不需要提前开启本机接收。接力失败会恢复本机播放。", fontSize = 12.sp)
                 if (devices.isEmpty()) Text("正在搜索局域网设备。请确认发送端与接收端位于同一网络。", fontSize = 12.sp)
-                else LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                else LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     items(devices, key = { it.deviceId }) { device ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val isPhone = device.deviceType in setOf("phone", "tablet")
