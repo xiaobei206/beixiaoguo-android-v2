@@ -66,7 +66,7 @@ internal fun DiagnosticsCenterDialogV2(
         listOf(
             "播放状态" to if (root?.optBoolean("playing", false) == true) "播放中" else "未在播放",
             "当前进度" to "${(root?.optLong("positionMs", 0L) ?: 0L).coerceAtLeast(0L) / 1000L}s",
-            "首帧状态" to if (pool?.optBoolean("activeFirstFrameRendered", false) == true) "已渲染" else "待渲染",
+            "首帧状态" to if (pool?.optBoolean("activeFirstFrame", false) == true) "已渲染" else "待渲染",
             "解码器" to root?.optString("decoder").orEmpty().ifBlank { "暂无数据" }.take(48),
         )
     }
