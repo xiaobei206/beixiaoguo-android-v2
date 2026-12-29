@@ -603,10 +603,12 @@ private fun parseRankContentGroupsV2(raw: String): List<RankContentGroupV2> {
 
 internal fun safeCatalogFailureSummary(failure: Throwable): String {
     val detail = failure.message.orEmpty()
-        .replace(Regex("""https?://[^\\s"'<>]+"""), "[链接已隐藏]")
-        .replace(Regex("""(?i)Bearer\\s+[^\\s,}]+"""), "Bearer [已隐藏]")
-        .replace(Regex("""(?i)(authorization|cookie|token|signature|key_material)\\s*[:=]\\s*[^\\s,}]+"""), "\\$1=[已隐藏]")
-        .replace(Regex("[\\r\\n\\t]+"), " ")
+        .replace(Regex("""https?://[^\s"'<>]+"""), "[链接已隐藏]")
+        .replace(Regex("""(?i)Bearer\s+[^\s,}]+"""), "Bearer [已隐藏]")
+        .replace(Regex("""(?i)(authorization|cookie|token|signature|key_material)\s*[:=]\s*[^\s,}]+""")) {
+            "${it.groupValues[1]}=[已隐藏]"
+        }
+        .replace(Regex("[\r\n\t]+"), " ")
         .trim()
         .take(140)
     return if (detail.isBlank()) failure.javaClass.simpleName
