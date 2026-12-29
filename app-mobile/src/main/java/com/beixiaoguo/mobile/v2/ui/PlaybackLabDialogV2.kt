@@ -253,6 +253,11 @@ internal fun PlaybackLabDialogV2(
                         color = LabMutedV2,
                         fontSize = 11.sp,
                     )
+                    Text(
+                        "缓存边界：当前 V2 Core 不开放动态调整代理 RAM/闪存缓存容量的接口；受保护 CENC 媒体不会由此页面设置为磁盘缓存，避免出现看似可调、实际不生效的假参数。",
+                        color = LabMutedV2,
+                        fontSize = 11.sp,
+                    )
                     HorizontalDivider(color = LabDividerV2)
                     Text("播放策略", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -368,7 +373,20 @@ internal fun PlaybackLabDialogV2(
                 HorizontalDivider(color = LabDividerV2)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(
-                        onClick = { onUpdateSettings(LibraryPlaybackSettingsV2()); actionNote = "已恢复默认参数" },
+                        onClick = {
+                            onUpdateSettings(
+                                settings.copy(
+                                    speed = 1.0f,
+                                    autoplay = true,
+                                    danmakuEnabled = true,
+                                    suppressControlsOnAutoNext = true,
+                                    preferredVariantLabel = "",
+                                    prewarmEnabled = true,
+                                    resourcePrewarmDepth = 1,
+                                ),
+                            )
+                            actionNote = "已恢复当前网络配置的默认参数"
+                        },
                         colors = ButtonDefaults.textButtonColors(contentColor = LabMutedV2),
                     ) { Text("恢复默认") }
                     TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = LabGoldV2)) { Text("完成") }
