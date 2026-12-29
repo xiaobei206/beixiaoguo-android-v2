@@ -248,19 +248,51 @@ fun NewReleasesScreenV2(
     var cursor by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
+    var loadMoreFailed by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var reloadKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val gridState = rememberLazyGridState()
+
+    suspend fun loadNextPage() {
+        if (loading || loadingMore || !page.hasMore || cursor.isBlank() || page.items.isEmpty()) return
+        val requested = cursor
+        loadingMore = true
+        try {
+            val next = catalog.newReleasePage(date, requested)
+            page = CatalogPageV2(
+                (page.items + next.items).distinctBy { it.hardKey },
+                next.cursor,
+                next.hasMore,
+                next.dates.ifEmpty { page.dates },
+            )
+            cursor = next.cursor
+            if (next.dates.isNotEmpty()) availableDates = next.dates
+            error = ""
+            loadMoreFailed = false
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            error = "继续加载失败（${failure.javaClass.simpleName}）"
+            loadMoreFailed = true
+            // Keep the failed cursor so the user can retry this exact page.
+            cursor = requested
+        } finally {
+            loadingMore = false
+        }
+    }
 
     LaunchedEffect(date, reloadKey) {
         loading = true
         error = ""
         cursor = ""
+        loadMoreFailed = false
         page = CatalogPageV2(emptyList())
         try {
             page = catalog.newReleasePage(date)
             cursor = page.cursor
             availableDates = page.dates
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (failure: Exception) {
             page = CatalogPageV2(emptyList())
             error = "新剧日历加载失败（" + failure.javaClass.simpleName + "）"
@@ -268,22 +300,14 @@ fun NewReleasesScreenV2(
             loading = false
         }
     }
-    LaunchedEffect(gridState, date, reloadKey) {
+    LaunchedEffect(gridState, date, reloadKey, loadMoreFailed) {
         snapshotFlow {
             val info = gridState.layoutInfo
             Triple(info.visibleItemsInfo.lastOrNull()?.index ?: -1, info.totalItemsCount, page.items.size)
         }.collect { (last, total, _) ->
-            if (!loading && !loadingMore && page.hasMore && cursor.isNotBlank() && page.items.isNotEmpty() &&
+            if (!loading && !loadingMore && !loadMoreFailed && page.hasMore && cursor.isNotBlank() && page.items.isNotEmpty() &&
                 last >= (total - 5).coerceAtLeast(0)) {
-                val requested = cursor; loadingMore = true
-                runCatching { catalog.newReleasePage(date, requested) }
-                    .onSuccess { next ->
-                        page = CatalogPageV2((page.items + next.items).distinctBy { it.hardKey }, next.cursor, next.hasMore, next.dates.ifEmpty { page.dates })
-                        cursor = next.cursor
-                        if (next.dates.isNotEmpty()) availableDates = next.dates
-                    }
-                    .onFailure { error = "继续加载失败（" + it.javaClass.simpleName + "）"; cursor = "" }
-                loadingMore = false
+                loadNextPage()
             }
         }
     }
@@ -313,6 +337,12 @@ fun NewReleasesScreenV2(
                     onClick = { onOpenSeries(card) },
                     onToggleFavorite = { viewModel.toggleFavorite(card) },
                 )
+            }
+            if (loadMoreFailed) fullLine("release-more-error") {
+                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(error.ifBlank { "新剧续页失败，请稍后重试" }, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { loadMoreFailed = false; scope.launch { loadNextPage() } }) { Text("重试续页") }
+                }
             }
             if (loadingMore) fullLine("release-loading-more") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) }
         }
