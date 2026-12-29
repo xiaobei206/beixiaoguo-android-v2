@@ -1,11 +1,14 @@
 package com.beixiaoguo.mobile.v2
 
+import android.content.Context
 import android.view.TextureView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.beixiaoguo.player.v2.DualPlayerPool
 import com.beixiaoguo.player.v2.Media3CodecCapabilitiesV2
 import com.beixiaoguo.player.v2.PlaybackOrchestrator
+import com.beixiaoguo.player.v2.PlaybackLabStats
+import com.beixiaoguo.player.v2.PlaybackLabStore
 import com.beixiaoguo.player.v2.PlaybackPosition
 import com.beixiaoguo.player.v2.PlaybackStatus
 import com.beixiaoguo.player.v2.PlaybackUiState
@@ -30,6 +33,20 @@ class PlayerViewModel(
     val position: StateFlow<PlaybackPosition> = playback.position
     val snapshot: StateFlow<PlayerPoolSnapshot> = pool.snapshot
     val supportsWarmup: Boolean get() = pool.enableDualCore
+    val playbackLabStore: PlaybackLabStore get() = pool.playbackLabStore
+    val applicationContext: Context get() = pool.applicationContext
+
+    fun playbackLabStats(): PlaybackLabStats = pool.playbackLabStats()
+    fun clearMediaRamCache() = pool.clearMediaRamCache()
+    fun clearMediaDiskCache() = pool.clearMediaDiskCache()
+    fun updateFeedCacheWindow(keepWorkIds: Set<String>, unlimitedBack: Boolean) =
+        pool.updateFeedCacheWindow(keepWorkIds, unlimitedBack)
+    suspend fun prefetchMediaPrefix(media: PreparedMediaStream, maxBytes: Long): Long =
+        pool.prefetchMediaPrefix(media, maxBytes)
+    fun exportClearMediaStarter(media: PreparedMediaStream, maxBytes: Long, destination: java.io.File): Long =
+        pool.exportClearMediaStarter(media, maxBytes, destination)
+    fun seedClearMediaStarter(media: PreparedMediaStream, sourceFile: java.io.File, maxBytes: Long): Long =
+        pool.seedClearMediaStarter(media, sourceFile, maxBytes)
     private val episodeByStreamId = ConcurrentHashMap<String, String>()
     private val preparedByStreamId = ConcurrentHashMap<String, PreparedMediaStream>()
     private var fallbackAttemptedKey: String? = null

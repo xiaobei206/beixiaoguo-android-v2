@@ -20,6 +20,8 @@ import com.beixiaoguo.player.v2.HandoffPlayReplyV2
 import com.beixiaoguo.player.v2.HandoffPlayRequestV2
 import com.beixiaoguo.player.v2.PlayerPoolSnapshot
 import com.beixiaoguo.player.v2.PreparedMediaStream
+import com.beixiaoguo.player.v2.PlaybackLabStats
+import com.beixiaoguo.player.v2.PlaybackLabStore
 import com.beixiaoguo.player.v2.PlaybackStatus
 import com.beixiaoguo.player.v2.SeamlessEpisodeQueueController
 import kotlinx.coroutines.CancellationException
@@ -36,6 +38,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 data class FeedUiState(
     val cards: List<WorkCardV2> = emptyList(),
@@ -118,6 +121,15 @@ class FeedViewModel(
     }
     private val mobileQueue by mobileQueueLazy
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val homeFeedSnapshotCache = HomeFeedSnapshotCacheV2(player.applicationContext)
+    private val mediaPrefetchJobs = ConcurrentHashMap<String, Job>()
+    private val starterPersistJobs = ConcurrentHashMap<String, Job>()
+
+    val playbackLabStore: PlaybackLabStore get() = player.playbackLabStore
+    fun playbackLabStats(): PlaybackLabStats = player.playbackLabStats()
+    fun clearMediaRamCache() = player.clearMediaRamCache()
+    fun clearMediaDiskCache() = player.clearMediaDiskCache()
+    fun clearHomeFeedCache() = homeFeedSnapshotCache.clear()
 
     init {
         player.onActiveMediaReplaced = { key, replacement -> onActiveMediaReplaced(key, replacement) }
@@ -171,6 +183,7 @@ class FeedViewModel(
         viewModelScope.launch {
             awaitLibraryReady()
             libraryStore.playbackSettings.collect { settings ->
+                player.playbackLabStore.setNetworkMode(settings.activeNetworkIsWifi)
                 player.setSpeed(settings.speed)
                 mutableState.value = mutableState.value.copy(playbackSettings = settings)
                 if (!settings.prewarmEnabled || !settings.warmupFirstFrameEnabled || settings.resourcePrewarmDepth == 0) {
@@ -227,12 +240,14 @@ class FeedViewModel(
     fun refresh() {
         if (refreshInProgress) return
         refreshInProgress = true
+        if (mutableState.value.cards.isEmpty()) restoreCachedSnapshot(selectedChannel)
         viewModelScope.launch {
             mutableState.value = mutableState.value.copy(loading = true, error = "", playbackError = "")
             try {
                 awaitLibraryReady()
                 val page = catalog.discoverPage(selectedChannel)
                 val visibleItems = page.items.filter { it.hardKey !in libraryStore.notInterestedWorkIds.value }
+                persistHomeSnapshot(selectedChannel, visibleItems, 0)
                 val activeKey = player.activeKey()
                 if (activeKey.isNotBlank()) player.stopActiveIfBound(activeKey)
                 releaseEverythingExcept(emptySet())
@@ -264,7 +279,19 @@ class FeedViewModel(
         val normalized = channel.trim().takeIf { it in setOf("推荐", "真人剧", "漫剧", "找剧") } ?: "推荐"
         if (normalized == selectedChannel) return
         selectedChannel = normalized
-        mutableState.value = mutableState.value.copy(selectedChannel = normalized)
+        val cached = homeFeedSnapshotCache.restoreSnapshot(
+            normalized, playbackLabStore.activeConfig.homeColdStartCacheModeId,
+        )
+        mutableState.value = mutableState.value.copy(
+            cards = cached,
+            selectedChannel = normalized,
+            currentIndex = 0,
+            loading = true,
+            error = "",
+            cursor = "",
+            hasMore = false,
+        )
+        ensureWindow()
         refresh()
     }
 
@@ -282,6 +309,7 @@ class FeedViewModel(
                 awaitLibraryReady()
                 val page = catalog.discoverPage(selectedChannel, cursor)
                 val visibleItems = page.items.filter { it.hardKey !in libraryStore.notInterestedWorkIds.value }
+                persistHomeSnapshot(selectedChannel, visibleItems, 0)
                 val activeKey = player.activeKey()
                 if (activeKey.isNotBlank()) player.stopActiveIfBound(activeKey)
                 releaseEverythingExcept(emptySet())
@@ -461,6 +489,10 @@ class FeedViewModel(
         resourcePrewarmJob?.cancel()
         resourcePrewarmJob = null
         resourcePrewarmTargetKey = ""
+        mediaPrefetchJobs.values.forEach { it.cancel() }
+        mediaPrefetchJobs.clear()
+        starterPersistJobs.values.forEach { it.cancel() }
+        starterPersistJobs.clear()
         val snapshot = mutableState.value
         val currentKey = if (mutableFullscreenPlayback.value == null) {
             snapshot.cards.getOrNull(snapshot.currentIndex)?.hardKey
@@ -1190,7 +1222,16 @@ class FeedViewModel(
         val snapshot = mutableState.value
         val current = snapshot.cards.getOrNull(snapshot.currentIndex) ?: return
         val settings = libraryStore.playbackSettings.value
-        val depth = if (settings.prewarmEnabled) settings.resourcePrewarmDepth.coerceIn(0, 3) else 0
+        val lab = playbackLabStore.activeConfig
+        val depth = effectiveFeedResourceDepth(settings)
+        val backDepth = lab.homeFeedBackCacheWorks.coerceIn(0, 20)
+        val cacheStart = if (backDepth == 0) 0 else (snapshot.currentIndex - backDepth).coerceAtLeast(0)
+        val keepThrough = (snapshot.currentIndex + maxOf(depth, lab.homeFeedMetaDepth, lab.homeFeedBodyDepth))
+            .coerceAtMost(snapshot.cards.lastIndex)
+        val keepIds = if (keepThrough >= cacheStart) {
+            snapshot.cards.subList(cacheStart, keepThrough + 1).mapTo(LinkedHashSet()) { it.hardKey }
+        } else emptySet()
+        player.updateFeedCacheWindow(keepIds, unlimitedBack = backDepth == 0)
         requestPrepared(current)
         if (depth == 0) {
             resourcePrewarmJob?.cancel()
@@ -1215,11 +1256,10 @@ class FeedViewModel(
                         mutableFullscreenPlayback.value == null &&
                         feedVisible &&
                         latest.cards.getOrNull(latest.currentIndex)?.hardKey == current.hardKey &&
-                        latestSettings.prewarmEnabled &&
-                        latestSettings.resourcePrewarmDepth > 0
+                        effectiveFeedResourceDepth(latestSettings) > 0
                     ) {
                         latest.cards.drop(latest.currentIndex + 1)
-                            .take(latestSettings.resourcePrewarmDepth.coerceIn(0, 3))
+                            .take(effectiveFeedResourceDepth(latestSettings))
                             .forEach(::requestPrepared)
                     }
                 }
@@ -1252,6 +1292,22 @@ class FeedViewModel(
                     episode.id,
                     com.beixiaoguo.player.v2.Media3CodecCapabilitiesV2.playbackOptionsJson(quality = requestedQuality),
                 )
+                val episodeIndex = episode.index.coerceAtLeast(0)
+                media.setCacheScope(card.hardKey, episodeIndex)
+                val lab = playbackLabStore.activeConfig
+                if (!media.isProtected && lab.homeColdStartCacheModeId == "metadata_and_clear_starter") {
+                    val maxStarterBytes = lab.homeColdStartStarterLimitMiB.toLong() * 1024L * 1024L
+                    val starter = withContext(Dispatchers.IO) {
+                        homeFeedSnapshotCache.findClearStarter(
+                            card.hardKey, episode.id, episodeIndex, media.variantLabel, maxStarterBytes,
+                        )
+                    }
+                    if (starter != null) {
+                        withContext(Dispatchers.IO) {
+                            player.seedClearMediaStarter(media, starter.file, starter.lengthBytes)
+                        }
+                    }
+                }
                 val prepared = PreparedFeedEpisode(card, episode, media, resumePositionMs)
                 if (!isWithinWindow(key)) {
                     player.discardIfBound(key)
@@ -1259,6 +1315,7 @@ class FeedViewModel(
                     return@launch
                 }
                 preparedByKey[key] = prepared
+                maybePrefetchMediaBody(prepared)
                 applyPrepared(prepared)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1289,6 +1346,7 @@ class FeedViewModel(
                 player.startActive(key, prepared.media, prepared.resumePositionMs)
             }
             loadDanmakuForMedia(prepared.card, prepared.media)
+            maybePersistClearStarter(prepared)
             mutableState.value = mutableState.value.copy(playbackError = "")
             cleanupOutsideWindow()
         } else if (
@@ -1302,11 +1360,119 @@ class FeedViewModel(
         }
     }
 
+    private fun effectiveFeedResourceDepth(
+        settings: LibraryPlaybackSettingsV2 = libraryStore.playbackSettings.value,
+    ): Int {
+        val lab = playbackLabStore.activeConfig
+        if (!settings.prewarmEnabled || !lab.homeFeedPrewarmEnabled) return 0
+        val base = settings.resourcePrewarmDepth.coerceIn(0, 3)
+        val mediaExtra = if (lab.mediaPrefetchEnabled) lab.mediaPrefetchDepth else 0
+        val bodyExtra = if (lab.homeFeedPrewarmEnabled) lab.homeFeedBodyDepth else 0
+        return minOf(3, base + maxOf(mediaExtra, bodyExtra).coerceAtMost(2))
+    }
+
+    private fun persistHomeSnapshot(channel: String, cards: List<WorkCardV2>, currentIndex: Int) {
+        val lab = playbackLabStore.activeConfig
+        homeFeedSnapshotCache.persistSnapshot(
+            channel = channel,
+            cards = cards,
+            currentIndex = currentIndex,
+            mode = lab.homeColdStartCacheModeId,
+            maxCards = lab.homeFeedMetaDepth.coerceIn(0, 24),
+        )
+    }
+
+    private fun restoreCachedSnapshot(channel: String) {
+        val lab = playbackLabStore.activeConfig
+        val cached = homeFeedSnapshotCache.restoreSnapshot(channel, lab.homeColdStartCacheModeId)
+        if (cached.isEmpty()) return
+        mutableState.value = mutableState.value.copy(
+            cards = cached,
+            selectedChannel = channel,
+            currentIndex = 0,
+            loading = true,
+            error = "",
+            cursor = "",
+            hasMore = false,
+        )
+        ensureWindow()
+    }
+
+    private fun maybePrefetchMediaBody(prepared: PreparedFeedEpisode) {
+        val lab = playbackLabStore.activeConfig
+        if (!lab.ramCacheEnabled || !lab.homeFeedPrewarmEnabled) return
+        val snapshot = mutableState.value
+        val feedIndex = snapshot.cards.indexOfFirst { it.hardKey == prepared.card.hardKey }
+        if (feedIndex < 0) return
+        val distance = (feedIndex - snapshot.currentIndex).coerceAtLeast(0)
+        val mediaPrefetch = lab.mediaPrefetchEnabled && distance <= lab.mediaPrefetchDepth
+        val homePrefetch = distance <= lab.homeFeedBodyDepth && lab.homeFeedBodyDepth > 0
+        if (!mediaPrefetch && !homePrefetch) return
+        if (mediaPrefetchJobs.containsKey(prepared.media.streamId)) return
+        val capOptions = buildList {
+            if (mediaPrefetch && lab.prefetchLimitMiB > 0) add(lab.prefetchLimitMiB)
+            if (homePrefetch && lab.homeFeedBodyCapMiB > 0) add(lab.homeFeedBodyCapMiB)
+        }
+        val maxBytes = (capOptions.minOrNull() ?: 0).toLong() * 1024L * 1024L
+        mediaPrefetchJobs[prepared.media.streamId] = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                player.prefetchMediaPrefix(prepared.media, maxBytes)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Cache prefetch is an optimization and must never interrupt playback.
+            } finally {
+                mediaPrefetchJobs.remove(prepared.media.streamId)
+            }
+        }
+    }
+
+    private fun maybePersistClearStarter(prepared: PreparedFeedEpisode) {
+        val lab = playbackLabStore.activeConfig
+        val media = prepared.media
+        if (lab.homeColdStartCacheModeId != "metadata_and_clear_starter" || media.isProtected) return
+        if (starterPersistJobs.containsKey(media.streamId)) return
+        val capBytes = lab.homeColdStartStarterLimitMiB.toLong() * 1024L * 1024L
+        starterPersistJobs[media.streamId] = viewModelScope.launch(Dispatchers.IO) {
+            val temp = runCatching {
+                java.io.File.createTempFile("bxg-clear-starter-", ".part", player.applicationContext.cacheDir)
+            }.getOrNull()
+            if (temp == null) {
+                starterPersistJobs.remove(media.streamId)
+                return@launch
+            }
+            try {
+                delay(4_000L)
+                if (media.isProtected) return@launch
+                val size = player.exportClearMediaStarter(media, capBytes, temp)
+                if (size > 0L) {
+                    homeFeedSnapshotCache.saveClearStarter(
+                        workId = prepared.card.hardKey,
+                        episodeId = prepared.episode.id,
+                        episodeIndex = prepared.episode.index,
+                        variantLabel = media.variantLabel,
+                        sourceFile = temp,
+                        maxTotalBytes = capBytes * 3L,
+                    )
+                } else {
+                    temp.delete()
+                }
+            } catch (cancelled: CancellationException) {
+                temp.delete()
+                throw cancelled
+            } catch (_: Exception) {
+                temp.delete()
+            } finally {
+                starterPersistJobs.remove(media.streamId)
+                temp.delete()
+            }
+        }
+    }
+
     private fun isWithinWindow(key: String): Boolean {
         val snapshot = mutableState.value
         val current = snapshot.cards.getOrNull(snapshot.currentIndex)?.hardKey
-        val settings = libraryStore.playbackSettings.value
-        val depth = if (settings.prewarmEnabled) settings.resourcePrewarmDepth.coerceIn(0, 3) else 0
+        val depth = effectiveFeedResourceDepth()
         val upcomingKeys = snapshot.cards.drop(snapshot.currentIndex + 1).take(depth).map { it.hardKey }.toSet()
         return key == current || key in upcomingKeys
     }
@@ -1326,11 +1492,13 @@ class FeedViewModel(
                 val known = latest.cards.mapTo(HashSet()) { it.hardKey }
                 val added = page.items.filter { it.hardKey !in ignored && known.add(it.hardKey) }
                 val nextCursor = page.cursor.takeIf { it.isNotBlank() && it != requestedCursor }.orEmpty()
+                val mergedCards = latest.cards + added
                 mutableState.value = latest.copy(
-                    cards = latest.cards + added,
+                    cards = mergedCards,
                     cursor = nextCursor,
                     hasMore = page.hasMore && nextCursor.isNotBlank() && added.isNotEmpty(),
                 )
+                persistHomeSnapshot(selectedChannel, mergedCards, mutableState.value.currentIndex)
                 ensureWindow()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1347,8 +1515,7 @@ class FeedViewModel(
     private fun cleanupOutsideWindow() {
         val snapshot = mutableState.value
         val currentKey = snapshot.cards.getOrNull(snapshot.currentIndex)?.hardKey
-        val settings = libraryStore.playbackSettings.value
-        val depth = if (settings.prewarmEnabled) settings.resourcePrewarmDepth.coerceIn(0, 3) else 0
+        val depth = effectiveFeedResourceDepth()
         val upcomingKeys = snapshot.cards.drop(snapshot.currentIndex + 1).take(depth).map { it.hardKey }
         releaseEverythingExcept(setOfNotNull(currentKey) + upcomingKeys)
     }
@@ -1360,6 +1527,10 @@ class FeedViewModel(
         if (mobileQueueLazy.isInitialized()) runCatching { mobileQueue.close() }
         preparingByKey.values.forEach { it.cancel() }
         preparingByKey.clear()
+        mediaPrefetchJobs.values.forEach { it.cancel() }
+        mediaPrefetchJobs.clear()
+        starterPersistJobs.values.forEach { it.cancel() }
+        starterPersistJobs.clear()
         player.pauseForBackground()
         val activeKey = player.activeKey()
         if (activeKey.isNotBlank()) player.stopActiveIfBound(activeKey)
