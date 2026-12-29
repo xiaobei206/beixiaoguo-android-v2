@@ -1,8 +1,10 @@
 # 项目状态与完成度
 
-检查日期：2026-12-29。当前分支：`main`，手机与 TV 默认版本同步升至 `2.0.0-alpha.14` / versionCode `14`。本轮修正 CENC 状态字段误脱敏，诊断报告改读真实 MediaCodec 解码器/硬解状态，并加入倍速、缓冲、掉帧、重缓冲和多流 Range 缓存合计。Core 热搜协议修复已提交到 `beixiaoguo-core-rust-v2` 并等待 CI 与新版本发布；Android 当前仍固定 Core `v1.0.0` AAR，因此 alpha.14 构建本身不会包含尚未发布的 Core 热搜修复。CI 状态以匹配当前 SHA 的 Actions run 为准，所有真机画面与播放行为仍需设备回归。
+检查日期：2026-12-30。当前 `main` 正在收口 Core v1.0.2 集成，手机与 TV 默认开发版本同步升至 `2.0.0-alpha.15` / versionCode `15`。Core AAR 获取脚本已改为默认解析最新稳定正式 Release，通过 GitHub API asset SHA-256、Release `SHA256SUMS.txt`、AAR 必需 JNI 条目和精确 Core commit 进行校验，并输出 provenance。播放实验室新增 Core 原生每路媒体 Range 缓存上限（0–8 MiB），该设置按 Wi-Fi/移动数据分别持久化，切换生效配置时调用 v1.0.2 的真实 ABI，并在诊断里显示配置/运行状态。签名 Release workflow 已调整为读取与 Android 源码 SHA 精确匹配的成功 CI artifact 中的 Core provenance，再固定同一 Core tag/source SHA 构建，避免 `latest` 漂移。当前 CI 必须以与最新 main HEAD 完全一致的 Actions run 为准；本文件不把旧 SHA 的 CI 当成当前通过证明。手机/TV 画面、真实播放、遥控器、接力、安装升级仍需目标设备记录。
 
-检查日期：2026-12-29。当前搜索请求修复代码基线：`e800d4c6585a8ba09ffce8b3b42b53a42deca08d`，手机与 TV 默认版本同步升至 `2.0.0-alpha.9` / versionCode `9`。alpha.8 UI/行为修复已由 [Android V2 CI Run #138](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52485080507) 全绿。alpha.9 修复了 SearchCatalogWithOptions 参数命名不匹配：搜索页面改走 ABI 已能正确接收 query/cursor 的 SearchCatalog 操作；错误提示增加 URL 与凭据脱敏。alpha.9 的 CI 在本轮合入后待核验，手机/TV 真机回归仍须单独执行。
+## 历史审计快照（2026-12-29；以下 alpha.9/alpha.7 记录不代表当前 HEAD）
+
+检查日期：2026-12-29。当前搜索请求修复代码基线：`e800d4c6585a8ba09ffce8b3b42b53a42deca08d`，手机与 TV 默认版本同步升至 `2.0.0-alpha.9` / versionCode `9`。alpha.8 UI/行为修复已由 [Android V2 CI Run #138](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52485080507) 全绿。alpha.9 修复了 SearchCatalogWithOptions 参数命名不匹配：搜索页面改走 ABI 已能正确接收 query/cursor 的 SearchCatalog 操作；错误提示增加 URL 与凭据脱敏。alpha.9 的 CI 在该历史审计快照中待核验，手机/TV 真机回归仍须单独执行。
 
 ## 本轮修复范围（待 CI / 真机验证）
 
@@ -37,11 +39,11 @@ V2 的工程结构、Core V2 接入、单测和 APK 自动构建已有可用基�
 | 正式发布 | 未闭环 | release workflow 已定义签名校验、APK、provenance、license 和 SHA256SUMS 生成步骤 | 验证 secrets、真实成功的签名 release、安装/升级、应用内更新 |
 | 文档与交接 | 本次补齐基础框架 | 文档导航、交接、状态、UI 矩阵、设备清单、下一阶段计划新增 | 每次真实验收后填入结果、SHA、日志链接，保持同步 |
 
-## 自动化证据
+## 历史自动化证据（不代替当前 HEAD CI）
 
-上一轮已完成的自动化证据是 [Android V2 CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996)，其 `head_sha` 精确匹配 alpha.7 源码 `291dbc8cc5b548ee5670b45602775715d2852edb`。它仅记录前一轮通过的项目：
+[Android V2 CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996) 的 `head_sha` 精确匹配历史 alpha.7 源码 `291dbc8cc5b548ee5670b45602775715d2852edb`。它只证明该历史提交的自动化结果，不得作为 alpha.15 / Core v1.0.2 当前构建的 CI 证据：
 
-- 获取并校验固定 Core V2 AAR 与 provenance；
+- 获取并校验当时固定的 Core V2 AAR 与 provenance；
 - 执行单元测试；
 - 构建手机 Debug/Release（Release 产物不代表已签名）和 TV Debug APK；
 - 暂存构建证据并上传 APK/Core provenance。
@@ -58,7 +60,7 @@ V2 的工程结构、Core V2 接入、单测和 APK 自动构建已有可用基�
 - **分页/偏好/界面恢复（P1/P2）**：Feed 仅在频道或首条卡片变化时恢复 pager，分页增量不会强行拉回上一页；播放器实验室的短清晰度标签按 quality/definition/label 匹配并传入 Core 选项；详情页展示起播失败，退出全屏恢复原屏幕亮度；准备好的下一条优先提升 warmup slot。
 - **推荐流切页声音串集（P0）**：切页未命中 warmup 且当前 activeKey 不等于新卡片时，立即停止旧 active slot；`PlayerViewModel.stopActiveIfBound()` 同步清空 position 与播放态，避免回滑、快甩和弱网下旧声音/进度覆盖新卡片。缓冲期 UI 区分实际暂停与 BUFFERING。
 - **播放器状态、画质和重试稳定性（P1）**：DualPlayerPool 监听 `onIsPlayingChanged` / `onPlayWhenReadyChanged`，快照暴露实际播放状态；自动连播与 Feed 预加载透传当前画质，短标签命中时不重复切编码；榜单/新剧重试由 `reloadKey` 驱动正常加载 effect，详情换作品清空旧起播错误并提供重试；Stats for nerds 复用诊断脱敏并仅显示数组计数。最后一项收口将全屏 `keepScreenOn` 绑定到真实 `isPlaying`，暂停、ENDED、FAILED 时释放常亮标记。
-- **版本和验证**：手机与 TV 默认版本已同步升至 `2.0.0-alpha.9` / versionCode `9`。alpha.8 的 Run #138 全绿；alpha.9 绕开锁定 AAR 中 `optionsJSON` / Rust ABI `options_json` 不一致的路径，改用稳定 SearchCatalog 调用，并为搜索失败提示补充安全错误摘要。alpha.9 CI 结果待核验；真实手机/TV 设备验收仍未执行。
+- **历史版本和验证**：以下是 alpha.9 阶段的源码修复摘要，仅用于追溯此前变更；它不表示当前 Core 版本、应用版本或当前 CI 状态。手机/TV 真机验收仍需另行记录。
 
 自动化通过后仍须按 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) 在真实手机和 TV 上验证正片所有权、长时间拖动 seek、快速切集、局域网发现/发送和遥控器焦点；不得把 CI PASS 写成设备 PASS。
 
@@ -79,7 +81,7 @@ V2 的工程结构、Core V2 接入、单测和 APK 自动构建已有可用基�
 
 1. **UI 移植风险**：V2 同名或相近页面与 V1 的源码长度/结构有明显差异；这种差异可能是有意重构，也可能遗漏行为。需要 UI 对照表与视觉验收，不能仅凭代码量下结论。
 2. **实机未知**：目前没有在 V2 文档内保存手机/TV 目标设备的可追踪测试记录。
-3. **发布未知**：仓库检查时未见 GitHub Release；workflow 存在不等于 Release 签名 secrets 及全流程已成功。
+3. **Android 签名发布仍需证据**：Core v1.0.2 已有正式 Core Release；Android V2 的签名 APK release、signing secrets、安装/覆盖升级和应用内更新是否成功，仍必须以对应 Android Release 工作流及设备实测确认。
 4. **交接风险**：缺少统一的“当前状态→下一步→验收证据”登记。此目录提供起点，但每次设备验收之后仍要维护。
 5. **Core 能力边界**：取消单个任意目录请求、动态调整 metadata Range cache 等接口缺口，以 [CORE_V2_GAPS.md](../CORE_V2_GAPS.md) 为准，不要用 V1 hack 掩盖。
 
