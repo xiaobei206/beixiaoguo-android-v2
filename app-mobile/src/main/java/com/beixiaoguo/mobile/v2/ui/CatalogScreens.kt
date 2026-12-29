@@ -122,14 +122,38 @@ fun RankingScreenV2(
     var cursor by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
+    var loadMoreFailed by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var reloadKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val gridState = rememberLazyGridState()
+
+    suspend fun loadNextPage() {
+        if (loading || loadingMore || !page.hasMore || cursor.isBlank() || page.items.isEmpty()) return
+        val requested = cursor
+        loadingMore = true
+        try {
+            val next = catalog.shortRankPage(content, board, requested)
+            page = CatalogPageV2((page.items + next.items).distinctBy { it.hardKey }, next.cursor, next.hasMore)
+            cursor = next.cursor
+            error = ""
+            loadMoreFailed = false
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            error = "继续加载失败（${failure.javaClass.simpleName}）"
+            loadMoreFailed = true
+            // Keep the failed cursor so the user can retry this exact page.
+            cursor = requested
+        } finally {
+            loadingMore = false
+        }
+    }
 
     LaunchedEffect(content, board, reloadKey) {
         loading = true
         error = ""
         cursor = ""
+        loadMoreFailed = false
         page = CatalogPageV2(emptyList())
         try {
             val raw = catalog.shortRankRawJson(content, board)
@@ -137,6 +161,8 @@ fun RankingScreenV2(
             groups = parsedGroups.ifEmpty { listOf(RankContentGroupV2("all", "全部")) }
             page = CatalogPayloadParserV2.parseCatalogPage(raw)
             cursor = page.cursor
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (failure: Exception) {
             page = CatalogPageV2(emptyList())
             error = "排行榜加载失败（${failure.javaClass.simpleName}）"
@@ -144,23 +170,15 @@ fun RankingScreenV2(
             loading = false
         }
     }
-    LaunchedEffect(gridState, content, board, reloadKey) {
+    LaunchedEffect(gridState, content, board, reloadKey, loadMoreFailed) {
         snapshotFlow {
             val info = gridState.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
             Triple(last, info.totalItemsCount, page.items.size)
         }.collect { (last, total, _) ->
-            if (!loading && !loadingMore && page.hasMore && cursor.isNotBlank() && page.items.isNotEmpty() &&
+            if (!loading && !loadingMore && !loadMoreFailed && page.hasMore && cursor.isNotBlank() && page.items.isNotEmpty() &&
                 last >= (total - 5).coerceAtLeast(0)) {
-                val requested = cursor
-                loadingMore = true
-                runCatching { catalog.shortRankPage(content, board, requested) }
-                    .onSuccess { next ->
-                        page = CatalogPageV2((page.items + next.items).distinctBy { it.hardKey }, next.cursor, next.hasMore)
-                        cursor = next.cursor
-                    }
-                    .onFailure { error = "继续加载失败（" + it.javaClass.simpleName + "）"; cursor = "" }
-                loadingMore = false
+                loadNextPage()
             }
         }
     }
@@ -202,6 +220,12 @@ fun RankingScreenV2(
                     onClick = { onOpenSeries(card) },
                     onToggleFavorite = { viewModel.toggleFavorite(card) },
                 )
+            }
+            if (loadMoreFailed) fullLine("rank-more-error") {
+                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(error.ifBlank { "榜单续页失败，请稍后重试" }, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { loadMoreFailed = false; scope.launch { loadNextPage() } }) { Text("重试续页") }
+                }
             }
             if (loadingMore) fullLine("rank-loading-more") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) }
         }
