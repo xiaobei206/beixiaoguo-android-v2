@@ -1145,7 +1145,7 @@ private fun FullscreenFineSeekBarV2(
         val now = SystemClock.elapsedRealtime()
         if (force || now - lastSeekElapsedMs >= 140L) {
             lastSeekElapsedMs = now
-            onSeek(target)
+            latestOnSeek(target)
         }
         val activeTexture = latestTextureView
         if (dragging && activeTexture != null && activeTexture.isAvailable &&
