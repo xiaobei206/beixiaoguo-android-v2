@@ -289,13 +289,24 @@ fun FullscreenPlayerScreenV2(
                         seriesTitle = session.card.title,
                     )
                 }.getOrNull()
-                handoffMessage = if (result?.accepted == true) {
+                val handoffSuccess = result?.accepted == true
+                val handoffMessageText = if (handoffSuccess) {
                     handoffDialogVisible = false
                     "已接力到 ${target.displayName}"
                 } else {
                     if (wasPlayingBeforeHandoff) viewModel.resumeFullscreenPlayback()
                     "接力失败：${result?.message ?: "网络不可用"}"
                 }
+                com.beixiaoguo.mobile.v2.cast.PhoneHandoffResultRecordV2.record(
+                    context = context,
+                    deviceName = target.displayName,
+                    episode = session.episodeIndex + 1,
+                    seriesId = session.card.id,
+                    success = handoffSuccess,
+                    outcomeUnknown = result == null,
+                    message = result?.message ?: "未收到有效接力回执",
+                )
+                handoffMessage = handoffMessageText
                 handoffSending = false
             }
         }
