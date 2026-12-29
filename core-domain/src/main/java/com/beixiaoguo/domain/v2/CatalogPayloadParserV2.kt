@@ -127,7 +127,7 @@ object CatalogPayloadParserV2 {
                         val rank = firstInt(listOf(item), "position", "rank", "ranking").takeIf { it > 0 } ?: (itemIndex + 1)
                         add(RankedWorkV2(card = card, rank = rank, score = card.heat))
                     }
-                }
+                }.distinctBy { it.card.hardKey }
                 if (ranked.isNotEmpty()) add(HotBoardV2(boardName, ranked))
             }
         }
