@@ -477,15 +477,15 @@ internal fun PlaybackLabDialogV2(
                     if (draft.autoplay && draft.seamlessQueueEnabled) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("队列提前入队时间", modifier = Modifier.weight(1f))
-                            Text("距结尾 ${draft.queueLeadSeconds} 秒", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
+                            Text(if (draft.queueLeadSeconds == 0) "资源就绪即入队" else "距结尾 ${draft.queueLeadSeconds} 秒", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
                         }
                         Slider(
-                            value = draft.queueLeadSeconds.coerceIn(5, 45).toFloat(),
+                            value = draft.queueLeadSeconds.coerceIn(0, 120).toFloat(),
                             onValueChange = { value ->
-                                editProfile { it.copy(queueLeadSeconds = kotlin.math.round(value).toInt().coerceIn(5, 45)) }
+                                editProfile { it.copy(queueLeadSeconds = kotlin.math.round(value).toInt().coerceIn(0, 120)) }
                             },
-                            valueRange = 5f..45f,
-                            steps = 39,
+                            valueRange = 0f..120f,
+                            steps = 119,
                             colors = labSliderColors,
                         )
                     }
@@ -553,22 +553,17 @@ internal fun PlaybackLabDialogV2(
                         stats = labStats,
                         onApply = { next ->
                             val safe = next.normalized()
-                            legacyLabStore.update(
-                                safe.copy(
-                                    prewarmEnabled = savedProfile.prewarmEnabled,
-                                    delaySeconds = savedProfile.resourcePrewarmDelaySeconds,
-                                    resourceDepth = savedProfile.resourcePrewarmDepth.coerceAtLeast(1),
-                                    suppressControlsOnAutoNext = savedProfile.suppressControlsOnAutoNext,
-                                ).normalized(),
-                                forWifi = editingWifi,
-                            )
+                            legacyLabStore.update(safe, forWifi = editingWifi)
                             val nextProfile = savedProfile.copy(
+                                prewarmEnabled = safe.prewarmEnabled,
+                                resourcePrewarmDelaySeconds = safe.delaySeconds,
+                                resourcePrewarmDepth = if (safe.prewarmEnabled) safe.resourceDepth.coerceIn(1, 3) else 0,
                                 seamlessQueueEnabled = safe.transitionModeId != EpisodeTransitionMode.CLASSIC.id,
-                                warmupFirstFrameEnabled = safe.transitionModeId == EpisodeTransitionMode.DUAL_RELAY.id &&
-                                    safe.relayPrerenderFirstFrame,
+                                warmupFirstFrameEnabled = safe.relayPrerenderFirstFrame,
                                 queueLeadSeconds = if (safe.transitionModeId == EpisodeTransitionMode.DUAL_RELAY.id) {
-                                    safe.relayLeadSeconds.coerceIn(5, 45)
-                                } else safe.queueLeadSeconds.coerceIn(5, 45),
+                                    safe.relayLeadSeconds.coerceIn(3, 60)
+                                } else safe.queueLeadSeconds.coerceIn(0, 120),
+                                suppressControlsOnAutoNext = safe.suppressControlsOnAutoNext,
                             ).normalized()
                             if (onApplyNetworkProfile != null) onApplyNetworkProfile(editingWifi, nextProfile)
                             else onUpdateSettings(settings.withProfileFor(editingWifi, nextProfile))
@@ -577,6 +572,7 @@ internal fun PlaybackLabDialogV2(
                         },
                         onClearRam = onClearMediaRamCache,
                         onClearDisk = onClearMediaDiskCache,
+                        onClearPreparedResources = { onClearPreparedResources?.invoke() },
                         onClearHomeSnapshot = onClearHomeColdStartCache,
                     )
                     if (actionNote.isNotBlank()) Text(actionNote, color = LabGoldV2, fontSize = 11.sp)

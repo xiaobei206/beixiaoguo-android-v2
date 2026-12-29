@@ -100,9 +100,11 @@ class SeamlessEpisodeQueueController(
                 if (player.playbackState == Player.STATE_ENDED) return@launch
                 val durationMs = player.duration
                 val speed = player.playbackParameters.speed.coerceIn(0.5f, 5.0f)
-                val baseLeadMs = leadBeforeEndMsProvider().coerceIn(5_000L, 45_000L)
+                val baseLeadMs = leadBeforeEndMsProvider().coerceIn(0L, 120_000L)
+                // 0 means prepare the next item as soon as the current episode starts.
+                if (baseLeadMs == 0L) break
                 val effectiveLeadMs = (baseLeadMs.toDouble() * speed.toDouble())
-                    .toLong().coerceIn(baseLeadMs, 45_000L)
+                    .toLong().coerceIn(baseLeadMs, 120_000L)
                 if (durationMs > 0L && durationMs - player.currentPosition <= effectiveLeadMs) break
                 delay(350L)
             }

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.beixiaoguo.player.v2.DiskCacheMode
 import com.beixiaoguo.player.v2.EpisodeTransitionMode
 import com.beixiaoguo.player.v2.PlaybackLabConfig
+import com.beixiaoguo.player.v2.PlaybackLabPreset
 import com.beixiaoguo.player.v2.PlaybackLabStats
 import kotlin.math.roundToInt
 
@@ -49,6 +50,7 @@ internal fun PlaybackLabAdvancedControlsV2(
     onApply: (PlaybackLabConfig) -> Unit,
     onClearRam: () -> Unit,
     onClearDisk: () -> Unit,
+    onClearPreparedResources: () -> Unit,
     onClearHomeSnapshot: () -> Unit,
 ) {
     var draft by remember(config) { mutableStateOf(config.normalized()) }
@@ -75,6 +77,21 @@ internal fun PlaybackLabAdvancedControlsV2(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text("V1 高级功能 · V2 安全适配", color = AdvancedLabGold, fontWeight = FontWeight.SemiBold)
+            Text("一键缓存方案", color = AdvancedLabText, fontWeight = FontWeight.Medium)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                PlaybackLabPreset.oneTap.forEach { preset ->
+                    FilterChip(
+                        selected = draft.profileId == preset.id && !dirty,
+                        onClick = {
+                            val selected = PlaybackLabConfig.forPreset(preset).normalized()
+                            draft = selected
+                            onApply(selected)
+                            note = "已立即应用「${preset.title}」到当前网络的缓存配置"
+                        },
+                        label = { Text(preset.title, fontSize = 10.sp) },
+                    )
+                }
+            }
             Text(
                 "缓存仅在播放数据源中生效。受保护 CENC 流只允许进程内 RAM 命中，绝不进入 SimpleCache/闪存；磁盘策略只作用于非受保护媒体。",
                 color = AdvancedLabMuted, fontSize = 11.sp,
@@ -286,10 +303,10 @@ internal fun PlaybackLabAdvancedControlsV2(
             Text(EpisodeTransitionMode.fromId(draft.transitionModeId).summary, color = AdvancedLabMuted, fontSize = 11.sp)
             SliderLineV2(
                 title = "队列提前入队时间",
-                valueText = "${draft.queueLeadSeconds} 秒",
+                valueText = if (draft.queueLeadSeconds == 0) "资源就绪即入队" else "${draft.queueLeadSeconds} 秒",
                 value = draft.queueLeadSeconds.toFloat(),
-                range = 5f..45f,
-                steps = 39,
+                range = 0f..120f,
+                steps = 119,
                 enabled = draft.transitionModeId == EpisodeTransitionMode.QUEUE.id,
                 onValueChange = { raw -> change { it.copy(queueLeadSeconds = raw.roundToInt().coerceIn(5, 45)) } },
             )
@@ -346,6 +363,11 @@ internal fun PlaybackLabAdvancedControlsV2(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
+                    onClick = { onClearPreparedResources(); note = "资源预热与待执行预取已清理" },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292315), contentColor = AdvancedLabGold),
+                    modifier = Modifier.weight(1f),
+                ) { Text("清预热", fontSize = 10.sp) }
+                Button(
                     onClick = { onClearRam(); note = "RAM 字节缓存已清除" },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292315), contentColor = AdvancedLabGold),
                     modifier = Modifier.weight(1f),
@@ -362,6 +384,16 @@ internal fun PlaybackLabAdvancedControlsV2(
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("清首页冷启动缓存") }
             if (note.isNotBlank()) Text(note, color = AdvancedLabGold, fontSize = 11.sp)
+            Button(
+                onClick = {
+                    val defaults = PlaybackLabConfig.forPreset(PlaybackLabPreset.DEFAULT).normalized()
+                    draft = defaults
+                    onApply(defaults)
+                    note = "已恢复默认缓存与首页参数"
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292315), contentColor = AdvancedLabGold),
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("恢复默认缓存参数") }
             Button(
                 onClick = { onApply(draft.normalized()); note = "高级缓存与首页参数已应用并保存" },
                 enabled = dirty,

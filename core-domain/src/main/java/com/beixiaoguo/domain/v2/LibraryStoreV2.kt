@@ -74,7 +74,7 @@ data class PlaybackLabProfileV2(
         preferredVariantLabel = preferredVariantLabel.trim().take(120),
         resourcePrewarmDepth = resourcePrewarmDepth.coerceIn(0, 3),
         resourcePrewarmDelaySeconds = resourcePrewarmDelaySeconds.coerceIn(0, 60),
-        queueLeadSeconds = queueLeadSeconds.coerceIn(5, 45),
+        queueLeadSeconds = queueLeadSeconds.coerceIn(0, 120),
     )
 }
 
@@ -99,7 +99,7 @@ data class LibraryPlaybackSettingsV2(
         preferredVariantLabel = preferredVariantLabel.trim().take(120),
         resourcePrewarmDepth = resourcePrewarmDepth.coerceIn(0, 3),
         resourcePrewarmDelaySeconds = resourcePrewarmDelaySeconds.coerceIn(0, 60),
-        queueLeadSeconds = queueLeadSeconds.coerceIn(5, 45),
+        queueLeadSeconds = queueLeadSeconds.coerceIn(0, 120),
         wifiProfile = wifiProfile.normalized(),
         mobileProfile = mobileProfile.normalized(),
     )
@@ -178,7 +178,7 @@ private fun PlaybackLabProfileV2.toJsonObject(): JSONObject = JSONObject()
     .put("resourcePrewarmDelaySeconds", resourcePrewarmDelaySeconds.coerceIn(0, 60))
     .put("warmupFirstFrameEnabled", warmupFirstFrameEnabled)
     .put("seamlessQueueEnabled", seamlessQueueEnabled)
-    .put("queueLeadSeconds", queueLeadSeconds.coerceIn(5, 45))
+    .put("queueLeadSeconds", queueLeadSeconds.coerceIn(0, 120))
 
 private fun JSONObject.toPlaybackLabProfile(fallback: PlaybackLabProfileV2): PlaybackLabProfileV2 {
     val speed = optDouble("speed", fallback.speed.toDouble()).toFloat()
@@ -507,7 +507,7 @@ class LibraryStoreV2(
                 .put("resourcePrewarmDelaySeconds", settings.resourcePrewarmDelaySeconds.coerceIn(0, 60))
                 .put("warmupFirstFrameEnabled", settings.warmupFirstFrameEnabled)
                 .put("seamlessQueueEnabled", settings.seamlessQueueEnabled)
-                .put("queueLeadSeconds", settings.queueLeadSeconds.coerceIn(5, 45))
+                .put("queueLeadSeconds", settings.queueLeadSeconds.coerceIn(0, 120))
                 .put("activeNetworkIsWifi", settings.activeNetworkIsWifi)
                 .put("wifiProfile", settings.wifiProfile.normalized().toJsonObject())
                 .put("mobileProfile", settings.mobileProfile.normalized().toJsonObject()))

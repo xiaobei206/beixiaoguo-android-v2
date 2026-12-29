@@ -121,12 +121,12 @@ class FeedViewModel(
                 val lab = player.playbackLabStore.activeConfig
                 if (lab.transitionModeId == EpisodeTransitionMode.DUAL_RELAY.id) {
                     (lab.relayLeadSeconds.coerceIn(3, 60) * 1_000L + lab.relayHandoffLeadMs.coerceIn(0, 300).toLong())
-                        .coerceIn(5_000L, 45_000L)
+                        .coerceIn(0L, 120_000L)
                 } else {
                     val lead = if (lab.transitionModeId == EpisodeTransitionMode.QUEUE.id) {
                         lab.queueLeadSeconds
                     } else libraryStore.playbackSettings.value.queueLeadSeconds
-                    lead.coerceIn(5, 45) * 1_000L
+                    lead.coerceIn(0, 120) * 1_000L
                 }
             },
         )

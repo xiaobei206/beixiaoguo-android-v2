@@ -1010,6 +1010,7 @@ fun FullscreenPlayerScreenV2(
             onReadPlaybackLabStats = { viewModel.playbackLabStats() },
             onClearMediaRamCache = { viewModel.clearMediaRamCache() },
             onClearMediaDiskCache = { viewModel.clearMediaDiskCache() },
+            onClearPreparedResources = { viewModel.clearPrewarmedResources() },
             onClearHomeColdStartCache = { viewModel.clearHomeFeedCache() },
             onDismiss = { playbackLabVisible = false },
         )
