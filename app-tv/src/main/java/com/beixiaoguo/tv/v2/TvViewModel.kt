@@ -124,8 +124,9 @@ class TvViewModel(
                 if (!snapshot.autoPlayNext || autoNextHandledKey == handled) return
                 autoNextHandledKey = handled
                 viewModelScope.launch {
-                    val nextIndex = snapshot.selectedEpisodeIndex + 1
-                    if (nextIndex < detail.episodes.size) {
+                    val nextIndex = ((snapshot.selectedEpisodeIndex + 1) until detail.episodes.size)
+                        .firstOrNull { detail.episodes[it].playable }
+                    if (nextIndex != null) {
                         playEpisode(nextIndex)
                     } else {
                         val seasons = runCatching { catalog.getSeriesSeasons(card.id) }.getOrDefault(emptyList())
@@ -413,7 +414,13 @@ class TvViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.value = mutableState.value.copy(error = "详情加载失败（" + error.javaClass.simpleName + "）")
+                val message = "详情加载失败（" + error.javaClass.simpleName + "）"
+                if (mutableState.value.selectedCard?.hardKey == card.hardKey) {
+                    mutableState.value = mutableState.value.copy(
+                        error = message,
+                        playbackError = if (autoplay) message else mutableState.value.playbackError,
+                    )
+                }
             }
         }
     }
@@ -931,13 +938,18 @@ class TvViewModel(
 
     fun playNext() {
         val snapshot = mutableState.value
-        val next = snapshot.selectedEpisodeIndex + 1
-        if (next >= 0) playEpisode(next)
+        val episodes = snapshot.detail?.episodes ?: return
+        val next = ((snapshot.selectedEpisodeIndex + 1) until episodes.size)
+            .firstOrNull { episodes[it].playable } ?: return
+        playEpisode(next)
     }
 
     fun playPrevious() {
-        val previous = mutableState.value.selectedEpisodeIndex - 1
-        if (previous >= 0) playEpisode(previous)
+        val snapshot = mutableState.value
+        val episodes = snapshot.detail?.episodes ?: return
+        val previous = (snapshot.selectedEpisodeIndex - 1 downTo 0)
+            .firstOrNull { episodes[it].playable } ?: return
+        playEpisode(previous)
     }
 
     private fun onQueuedEpisodeAdvanced(
@@ -972,7 +984,7 @@ class TvViewModel(
                 episodeIndex = index,
                 isPlaying = true,
                 dualCoreActive = false,
-                variantTitle = media.definition,
+                variantTitle = media.variantLabel,
                 decoderName = media.codec,
                 videoWidth = media.width,
                 videoHeight = media.height,

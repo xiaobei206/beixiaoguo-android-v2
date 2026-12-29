@@ -139,7 +139,7 @@ class PhoneDiagnosticReceiverV2(context: Context) {
             serviceName = "beixiaoguo-diag-" + UUID.randomUUID().toString().take(8)
             serviceType = SERVICE_TYPE
             this.port = port
-            setAttribute("label", "贝小果")
+            setAttribute("label", "贝小果 · " + RelayDeviceNames.currentPhoneModel())
             setAttribute("protocol", PROTOCOL_VERSION.toString())
         }
         val listener = object : NsdManager.RegistrationListener {

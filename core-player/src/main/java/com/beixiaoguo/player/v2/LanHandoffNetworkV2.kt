@@ -407,9 +407,11 @@ class LanHandoffNetworkV2(
                         )
                         // Keep legacy devices visible when they do not implement device_info.
                         updateDevice(baseDevice)
-                        workerScope.launch {
-                            val enriched = runCatching { queryDeviceInfo(baseDevice) }.getOrNull()
-                            if (enriched != null && enriched.deviceId != deviceId) updateDevice(enriched)
+                        if (normalizeType(resolvedType) != normalizeType(DIAGNOSTIC_SERVICE_TYPE)) {
+                            workerScope.launch {
+                                val enriched = runCatching { queryDeviceInfo(baseDevice) }.getOrNull()
+                                if (enriched != null && enriched.deviceId != deviceId) updateDevice(enriched)
+                            }
                         }
                     } finally {
                         finishResolveAndPump(key)

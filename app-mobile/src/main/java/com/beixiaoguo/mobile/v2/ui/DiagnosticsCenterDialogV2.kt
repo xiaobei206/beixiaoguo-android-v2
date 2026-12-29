@@ -51,7 +51,7 @@ internal fun DiagnosticsCenterDialogV2(
                     Text("暂未发现已开启诊断接收的手机。请保持同一局域网，并确认接收端已打开诊断接收。", fontSize = 11.sp)
                 } else {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(targets, key = { it.shortCode }) { target ->
+                        items(targets, key = { it.deviceId }) { target ->
                             TextButton(onClick = { onSendToPhone(target) }) {
                                 Text("发送到 ${target.displayName}", maxLines = 1)
                             }

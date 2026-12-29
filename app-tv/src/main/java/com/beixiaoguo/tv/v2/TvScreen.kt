@@ -97,6 +97,7 @@ fun TvScreen(viewModel: TvViewModel, handoffNetwork: LanHandoffNetworkV2? = null
     var diagnostics by remember { mutableStateOf("") }
     var diagnosticsVisible by remember { mutableStateOf(false) }
     var handoffMessage by remember { mutableStateOf("") }
+    var diagnosticSendStatus by remember { mutableStateOf("") }
     var searchPage by remember { mutableStateOf(false) }
     var playlistPage by remember { mutableStateOf(false) }
 
@@ -130,6 +131,7 @@ fun TvScreen(viewModel: TvViewModel, handoffNetwork: LanHandoffNetworkV2? = null
                         scope.launch {
                             diagnostics = runCatching { viewModel.buildDiagnosticsReport() }
                                 .getOrElse { "{\"error\":\"" + it.javaClass.simpleName + "\"}" }
+                            diagnosticSendStatus = ""
                             diagnosticsVisible = true
                         }
                     },
@@ -162,6 +164,7 @@ fun TvScreen(viewModel: TvViewModel, handoffNetwork: LanHandoffNetworkV2? = null
                         scope.launch {
                             diagnostics = runCatching { viewModel.buildDiagnosticsReport() }
                                 .getOrElse { "{\"error\":\"" + it.javaClass.simpleName + "\"}" }
+                            diagnosticSendStatus = ""
                             diagnosticsVisible = true
                         }
                     },
@@ -185,7 +188,7 @@ fun TvScreen(viewModel: TvViewModel, handoffNetwork: LanHandoffNetworkV2? = null
                 TvDiagnosticsOverlay(
                     text = diagnostics,
                     targets = diagnosticTargets,
-                    sendStatus = handoffMessage,
+                    sendStatus = diagnosticSendStatus,
                     onSendToPhone = { target ->
                         scope.launch {
                             val current = handoffNetwork
@@ -193,13 +196,13 @@ fun TvScreen(viewModel: TvViewModel, handoffNetwork: LanHandoffNetworkV2? = null
                                 current?.sendDiagnostic(target, diagnostics)
                                     ?: throw IllegalStateException("TV 局域网服务不可用")
                             }
-                            handoffMessage = result.fold(
+                            diagnosticSendStatus = result.fold(
                                 { reply -> if (reply.accepted) "诊断报告已发送到 ${target.displayName}" else "发送诊断失败：${reply.message}" },
                                 { error -> "发送诊断失败：${error.javaClass.simpleName}" },
                             )
                         }
                     },
-                    onDismiss = { diagnosticsVisible = false },
+                    onDismiss = { diagnosticsVisible = false; diagnosticSendStatus = "" },
                     onCopy = {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("Beixiaoguo TV diagnostics", diagnostics))
@@ -596,6 +599,7 @@ private fun TvImmersivePlayerOverlay(
     var episodePickerVisible by remember { mutableStateOf(false) }
     var qualityPickerVisible by remember { mutableStateOf(false) }
     var speedPickerVisible by remember { mutableStateOf(false) }
+    var sliderDragging by remember { mutableStateOf(false) }
 
     fun touch() {
         controlsVisible = true
@@ -606,11 +610,18 @@ private fun TvImmersivePlayerOverlay(
     LaunchedEffect(controlsVisible) {
         if (!controlsVisible) runCatching { focusRequester.requestFocus() }
     }
-    LaunchedEffect(controlsVisible, lastInteractionMs, state.playing, episodesVisible) {
-        if (controlsVisible && state.playing) {
+    LaunchedEffect(
+        controlsVisible, lastInteractionMs, state.playing, episodesVisible,
+        episodePickerVisible, qualityPickerVisible, speedPickerVisible, sliderDragging,
+    ) {
+        if (controlsVisible && state.playing && !episodePickerVisible && !qualityPickerVisible &&
+            !speedPickerVisible && !sliderDragging
+        ) {
             delay(5_000L)
-            controlsVisible = false
-            episodesVisible = false
+            if (!episodePickerVisible && !qualityPickerVisible && !speedPickerVisible && !sliderDragging) {
+                controlsVisible = false
+                episodesVisible = false
+            }
         }
     }
     DisposableEffect(activity) {
@@ -814,7 +825,12 @@ private fun TvImmersivePlayerOverlay(
                     }
                 }
                 if (state.selectedCard != null) {
-                    TvPlaybackClockText(positionFlow = viewModel.position, speed = state.speed, onSeek = { delta -> viewModel.seekBy(delta); touch() })
+                    TvPlaybackClockText(
+                        positionFlow = viewModel.position,
+                        speed = state.speed,
+                        onDraggingChange = { dragging -> sliderDragging = dragging; if (dragging) touch() },
+                        onSeek = { delta -> viewModel.seekBy(delta); touch() },
+                    )
                 }
             }
         }
@@ -928,6 +944,7 @@ private fun formatTvTime(ms: Long): String {
 private fun TvPlaybackClockText(
     positionFlow: kotlinx.coroutines.flow.StateFlow<com.beixiaoguo.player.v2.PlaybackPosition>,
     speed: Float,
+    onDraggingChange: (Boolean) -> Unit,
     onSeek: (Long) -> Unit,
 ) {
     val position by positionFlow.collectAsState()
@@ -944,10 +961,14 @@ private fun TvPlaybackClockText(
         }
         if (position.durationMs > 0L) Slider(
             value = (draggingFraction ?: liveFraction).coerceIn(0f, 1f),
-            onValueChange = { fraction -> draggingFraction = fraction.coerceIn(0f, 1f) },
+            onValueChange = { fraction ->
+                if (draggingFraction == null) onDraggingChange(true)
+                draggingFraction = fraction.coerceIn(0f, 1f)
+            },
             onValueChangeFinished = {
                 val targetFraction = draggingFraction
                 draggingFraction = null
+                onDraggingChange(false)
                 if (targetFraction != null) {
                     val targetMs = (position.durationMs.toDouble() * targetFraction.toDouble()).toLong()
                         .coerceIn(0L, position.durationMs)
