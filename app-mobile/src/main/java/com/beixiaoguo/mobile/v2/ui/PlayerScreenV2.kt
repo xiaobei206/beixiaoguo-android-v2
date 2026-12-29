@@ -326,7 +326,6 @@ fun FullscreenPlayerScreenV2(
         val oldBrightness = window?.attributes?.screenBrightness
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.systemBars())
-        window?.decorView?.keepScreenOn = true
         onDispose {
             controller?.show(WindowInsetsCompat.Type.systemBars())
             controller?.let { activeController ->
@@ -344,6 +343,9 @@ fun FullscreenPlayerScreenV2(
             window?.decorView?.keepScreenOn = false
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
+    }
+    androidx.compose.runtime.SideEffect {
+        activity?.window?.decorView?.keepScreenOn = playerState.isPlaying
     }
     LaunchedEffect(session.episodeIndex) { episodeSegment = session.episodeIndex / 100 }
     LaunchedEffect(
