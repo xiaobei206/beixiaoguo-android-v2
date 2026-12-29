@@ -105,6 +105,7 @@ class FeedViewModel(
             orchestrator = player.playback,
             pool = player.pool,
             keyPrefix = "mobile:",
+            preferredQualityProvider = { libraryStore.playbackSettings.value.preferredVariantLabel },
             onAutoAdvanced = ::onMobileQueueAdvanced,
         )
     }
@@ -294,6 +295,10 @@ class FeedViewModel(
         mutableState.value = snapshot.copy(currentIndex = nextIndex, playbackError = "")
         preparedByKey[card.hardKey]?.let { loadDanmakuForMedia(card, it.media) }
         if (!wasPromoted) {
+            val previousActiveKey = player.activeKey()
+            if (previousActiveKey.isNotBlank() && previousActiveKey != card.hardKey) {
+                player.stopActiveIfBound(previousActiveKey)
+            }
             preparedByKey[card.hardKey]?.let { prepared ->
                 textureByKey[card.hardKey]?.let { texture ->
                     player.bindTextureForKey(card.hardKey, texture)
@@ -417,6 +422,12 @@ class FeedViewModel(
 
     fun toggleFavoriteFromSaved(card: WorkCardV2) = toggleFavorite(card)
 
+    fun clearPlaybackError() {
+        if (mutableState.value.playbackError.isNotBlank()) {
+            mutableState.value = mutableState.value.copy(playbackError = "")
+        }
+    }
+
     fun seekFeed(positionMs: Long) = player.seekTo(positionMs)
     fun setFeedScrubbing(scrubbing: Boolean) = player.setScrubbingSeekMode(scrubbing)
     fun currentPlaybackPositionMs(): Long = player.currentPositionMs()
@@ -479,6 +490,7 @@ class FeedViewModel(
         if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
         fullscreenJob?.cancel()
         val generation = ++fullscreenGeneration
+        mutableState.value = mutableState.value.copy(stopAtEndOfEpisode = false)
         val intendedPositionMs = resumePositionMs.coerceAtLeast(0L)
         player.playback.publishPosition(
             com.beixiaoguo.player.v2.PlaybackPosition(
@@ -512,7 +524,11 @@ class FeedViewModel(
                 val logicalKey = "mobile:" + card.hardKey + "#" + episode.id
                 player.setSpeed(playbackSettings.speed)
                 player.startActive(logicalKey, media, resumePositionMs.coerceAtLeast(0L))
-                val matchedVariant = if (preferred.isNotBlank()) {
+                val alreadyMatchesPreferred = preferred.isBlank() ||
+                    media.variantLabel.equals(preferred, ignoreCase = true) ||
+                    media.definition.equals(preferred, ignoreCase = true) ||
+                    media.variantLabel.substringBefore(" · ").trim().equals(preferred, ignoreCase = true)
+                val matchedVariant = if (preferred.isNotBlank() && !alreadyMatchesPreferred) {
                     media.variants.firstOrNull {
                         it.label.equals(preferred, ignoreCase = true) ||
                             it.definition.equals(preferred, ignoreCase = true) ||
@@ -623,6 +639,7 @@ class FeedViewModel(
         loadDetailJob = null
         fullscreenGeneration += 1L
         if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
+        mutableState.value = mutableState.value.copy(stopAtEndOfEpisode = false)
         val session = mutableFullscreenPlayback.value ?: return
         val lastPositionMs = if (player.isActiveBinding(session.logicalKey, session.media.streamId)) {
             player.currentPositionMs()
@@ -826,6 +843,15 @@ class FeedViewModel(
         player.registerPreparedStream(media)
         val session = MobileEpisodeSessionV2(card, detail, index, logicalKey, media)
         mutableFullscreenPlayback.value = session
+        val activePlayer = player.pool.activeSlot.player
+        player.playback.publishPosition(
+            com.beixiaoguo.player.v2.PlaybackPosition(
+                episodeId = media.episodeId,
+                positionMs = activePlayer.currentPosition.coerceAtLeast(0L),
+                bufferedPositionMs = activePlayer.bufferedPosition.coerceAtLeast(0L),
+                durationMs = activePlayer.duration.takeIf { it > 0L } ?: media.durationMs.coerceAtLeast(0L),
+            )
+        )
         mutableState.value = mutableState.value.copy(lastTransitionWasAuto = true, playbackError = "")
         player.playback.updateUiState {
             it.copy(
@@ -947,7 +973,12 @@ class FeedViewModel(
                     savedPosition > 5_000L &&
                     (episode.durationMs <= 0L || savedPosition < episode.durationMs - 10_000L)
                 ) (savedPosition - 3_000L).coerceAtLeast(0L) else 0L
-                val media = player.prepareEpisode(episode.id)
+                val preferred = libraryStore.playbackSettings.value.preferredVariantLabel.trim()
+                val requestedQuality = preferred.substringBefore(" · ").trim().ifBlank { "1080p" }
+                val media = player.prepareEpisode(
+                    episode.id,
+                    com.beixiaoguo.player.v2.Media3CodecCapabilitiesV2.playbackOptionsJson(quality = requestedQuality),
+                )
                 val prepared = PreparedFeedEpisode(card, episode, media, resumePositionMs)
                 if (!isWithinWindow(key)) {
                     player.discardIfBound(key)

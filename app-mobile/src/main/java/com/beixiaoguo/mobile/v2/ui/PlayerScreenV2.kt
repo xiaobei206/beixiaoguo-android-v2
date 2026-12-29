@@ -168,6 +168,7 @@ import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.automirrored.filled.ArrowBackIos
 import com.beixiaoguo.mobile.v2.*
 import com.beixiaoguo.mobile.v2.secureArtworkUrl
+import com.beixiaoguo.player.v2.PlaybackStatus
 
 private enum class PlayerMorePageV2 { MAIN, SPEED, QUALITY, SLEEP }
 
@@ -574,7 +575,7 @@ fun FullscreenPlayerScreenV2(
                     )
                 }
         )
-        if (!playerState.isPlaying && controlsVisible) {
+        if (!playerState.isPlaying && playerState.status != PlaybackStatus.BUFFERING && controlsVisible) {
             androidx.compose.material3.Surface(
                 onClick = { viewModel.toggleFullscreenPlayback(); controlsVisible = true },
                 modifier = Modifier.align(Alignment.Center).size(76.dp),

@@ -44,7 +44,24 @@ class PlayerViewModel(
 
     init {
         viewModelScope.launch {
-            pool.snapshot.collect { snapshot -> maybeStartAvcFallback(snapshot) }
+            pool.snapshot.collect { snapshot ->
+                if (snapshot.activeKey.isNotBlank()) {
+                    val activePlaying = snapshot.activeIsPlaying
+                    val nextStatus = when {
+                        snapshot.activeErrorClass.isNotBlank() -> PlaybackStatus.FAILED
+                        snapshot.activeState == androidx.media3.common.Player.STATE_ENDED -> PlaybackStatus.ENDED
+                        activePlaying -> PlaybackStatus.PLAYING
+                        snapshot.activePlayWhenReady &&
+                            snapshot.activeState == androidx.media3.common.Player.STATE_BUFFERING -> PlaybackStatus.BUFFERING
+                        else -> PlaybackStatus.PAUSED
+                    }
+                    val currentState = uiState.value
+                    if (currentState.isPlaying != activePlaying || currentState.status != nextStatus) {
+                        playback.updateUiState { it.copy(status = nextStatus, isPlaying = activePlaying) }
+                    }
+                }
+                maybeStartAvcFallback(snapshot)
+            }
         }
         viewModelScope.launch {
             while (isActive) {
@@ -177,7 +194,20 @@ class PlayerViewModel(
     }
 
     fun discardIfBound(key: String) = pool.discardIfBound(key)
-    fun stopActiveIfBound(key: String) = pool.stopActiveIfBound(key)
+    fun stopActiveIfBound(key: String) {
+        val wasActive = key.isNotBlank() && pool.activeKey() == key
+        pool.stopActiveIfBound(key)
+        if (wasActive) {
+            playback.publishPosition(PlaybackPosition())
+            playback.updateUiState {
+                it.copy(
+                    status = PlaybackStatus.IDLE,
+                    isPlaying = false,
+                    errorMessage = "",
+                )
+            }
+        }
+    }
 
     /** Re-resolve through Core with a requested quality/codec; never proxy a candidate URL directly. */
     fun switchVariant(label: String) {

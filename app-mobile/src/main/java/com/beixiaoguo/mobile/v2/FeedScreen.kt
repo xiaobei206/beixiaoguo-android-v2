@@ -81,6 +81,7 @@ import coil.compose.AsyncImage
 import com.beixiaoguo.domain.v2.DanmakuMessageV2
 import com.beixiaoguo.domain.v2.WorkCardV2
 import com.beixiaoguo.player.v2.PlaybackPosition
+import com.beixiaoguo.player.v2.PlaybackStatus
 import com.beixiaoguo.player.v2.SmoothDanmakuLayer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -162,7 +163,9 @@ fun FeedScreen(
                         isNext && snapshot.warmupKey == card.hardKey -> snapshot.warmupVideoHeight
                         else -> 0
                     }
-                    val playingCard = isCurrent && playbackState.isPlaying && snapshot.activeKey == card.hardKey
+                    val playingCard = isCurrent &&
+                        (playbackState.isPlaying || playbackState.status == PlaybackStatus.BUFFERING) &&
+                        snapshot.activeKey == card.hardKey
                     FeedVideoPage(
                         card = card,
                         isCurrent = isCurrent,

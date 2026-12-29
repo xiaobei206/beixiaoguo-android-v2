@@ -108,6 +108,10 @@ class TvViewModel(
             orchestrator = playback,
             pool = pool,
             keyPrefix = "tv:",
+            preferredQualityProvider = {
+                currentMedia?.definition.orEmpty()
+                    .ifBlank { libraryStore.playbackSettings.value.preferredVariantLabel }
+            },
             onAutoAdvanced = ::onQueuedEpisodeAdvanced,
         )
     }
@@ -436,7 +440,12 @@ class TvViewModel(
         val saved = libraryStore.records.value[detail.card.hardKey]
         val savedIndex = detail.episodes.indexOfFirst { it.playable && it.id == saved?.lastEpisodeId }
         val index = savedIndex.takeIf { it >= 0 } ?: detail.episodes.indexOfFirst { it.playable }
-        if (index < 0) return
+        if (index < 0) {
+            val error = "该短剧暂时没有可播放分集。"
+            mutableState.value = mutableState.value.copy(playing = false, playbackError = error)
+            playback.updateUiState { it.copy(status = PlaybackStatus.FAILED, isPlaying = false, errorMessage = error) }
+            return
+        }
         val episode = detail.episodes[index]
         val position = saved?.positionMs ?: 0L
         val resume = if (
@@ -964,11 +973,11 @@ class TvViewModel(
     }
 
     fun flushLibraryForBackground() {
+        pool.pauseAll()
         viewModelScope.launch {
             runCatching {
                 awaitLibraryReady()
                 persistCurrentProgress(force = true)
-                pool.pauseAll()
                 libraryStore.flushNow()
             }
         }

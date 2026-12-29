@@ -33,6 +33,8 @@ data class PlayerPoolSnapshot(
     val activeFirstFrameRendered: Boolean = false,
     val warmupFirstFrameRendered: Boolean = false,
     val activeState: Int = Player.STATE_IDLE,
+    val activePlayWhenReady: Boolean = false,
+    val activeIsPlaying: Boolean = false,
     val activeVideoWidth: Int = 0,
     val activeVideoHeight: Int = 0,
     val warmupVideoWidth: Int = 0,
@@ -157,6 +159,10 @@ class DualPlayerPool(
         val slot = Slot(id, player).apply { isActiveRole = active }
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) = publishSnapshot()
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) = publishSnapshot()
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = publishSnapshot()
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
@@ -375,6 +381,7 @@ class DualPlayerPool(
         slot.boundEpisodeId = media.episodeId
         slot.firstFrameRendered = false
         slot.errorClass = ""
+        slot.errorCode = 0
         slot.videoWidth = media.width
         slot.videoHeight = media.height
         LivePlaybackMetricsV2.beginEpisode(media.episodeId, media.width, media.height)
@@ -476,6 +483,8 @@ class DualPlayerPool(
             activeFirstFrameRendered = activeSlot.firstFrameRendered,
             warmupFirstFrameRendered = warmupSlot?.firstFrameRendered ?: false,
             activeState = activeSlot.player.playbackState,
+            activePlayWhenReady = activeSlot.player.playWhenReady,
+            activeIsPlaying = activeSlot.player.isPlaying,
             activeVideoWidth = activeSlot.videoWidth,
             activeVideoHeight = activeSlot.videoHeight,
             warmupVideoWidth = warmupSlot?.videoWidth ?: 0,

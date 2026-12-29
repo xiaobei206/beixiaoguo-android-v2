@@ -175,6 +175,10 @@ fun TvScreen(viewModel: TvViewModel, handoffNetwork: LanHandoffNetworkV2? = null
                         viewModel.selectWork(card, autoplay = true)
                         immersive = true
                     },
+                    onOpenEpisode = { index ->
+                        viewModel.playEpisode(index)
+                        immersive = true
+                    },
                 )
             }
             if (handoffMessage.isNotBlank() && !immersive) {
@@ -186,10 +190,6 @@ fun TvScreen(viewModel: TvViewModel, handoffNetwork: LanHandoffNetworkV2? = null
                 )
             }
             if (diagnosticsVisible) {
-                BackHandler {
-                    diagnosticsVisible = false
-                    diagnosticSendStatus = ""
-                }
                 TvDiagnosticsOverlay(
                     text = diagnostics,
                     targets = diagnosticTargets,
@@ -391,6 +391,7 @@ private fun TvHomeScreen(
     onOpenSearch: () -> Unit,
     onOpenPlaylist: () -> Unit,
     onOpenFullscreen: (WorkCardV2) -> Unit,
+    onOpenEpisode: (Int) -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
     Column(
@@ -408,6 +409,7 @@ private fun TvHomeScreen(
             OutlinedButton(onClick = onShowDiagnostics) { Text("诊断") }
         }
         if (state.error.isNotBlank()) Text(state.error, color = Color(0xFFFFD180))
+        if (state.playbackError.isNotBlank()) Text(state.playbackError, color = Color(0xFFFF9B9B))
         if (state.loading) Text("加载中…", color = Color.LightGray)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -490,7 +492,7 @@ private fun TvHomeScreen(
                             items(detail.episodes, key = { it.id }) { episode ->
                                 val index = detail.episodes.indexOfFirst { it.id == episode.id }
                                 OutlinedButton(
-                                    onClick = { if (index >= 0) viewModel.playEpisode(index) },
+                                    onClick = { if (index >= 0) onOpenEpisode(index) },
                                     enabled = episode.playable,
                                 ) { Text((index + 1).toString() + " 集") }
                             }
@@ -598,6 +600,7 @@ private fun TvImmersivePlayerOverlay(
     val scope = rememberCoroutineScope()
     var handoffStatus by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
+    val playPauseFocusRequester = remember { FocusRequester() }
     var controlsVisible by remember { mutableStateOf(true) }
     var episodesVisible by remember { mutableStateOf(false) }
     var lastInteractionMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
@@ -612,11 +615,15 @@ private fun TvImmersivePlayerOverlay(
         lastInteractionMs = SystemClock.elapsedRealtime()
     }
 
-    LaunchedEffect(Unit) {
-        if (!diagnosticsVisible) runCatching { focusRequester.requestFocus() }
-    }
-    LaunchedEffect(controlsVisible, diagnosticsVisible) {
-        if (!controlsVisible && !diagnosticsVisible) runCatching { focusRequester.requestFocus() }
+    LaunchedEffect(controlsVisible, diagnosticsVisible, episodesVisible, episodePickerVisible, qualityPickerVisible, speedPickerVisible, state.selectedCard?.hardKey) {
+        if (diagnosticsVisible || episodesVisible || episodePickerVisible || qualityPickerVisible || speedPickerVisible) {
+            return@LaunchedEffect
+        }
+        if (controlsVisible) {
+            runCatching { playPauseFocusRequester.requestFocus() }
+        } else {
+            runCatching { focusRequester.requestFocus() }
+        }
     }
     LaunchedEffect(
         controlsVisible, lastInteractionMs, state.playing, episodesVisible,
@@ -724,7 +731,12 @@ private fun TvImmersivePlayerOverlay(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item { OutlinedButton(onClick = { touch(); viewModel.playPrevious() }) { Text("上一集") } }
                     item { OutlinedButton(onClick = { touch(); viewModel.seekBy(-15_000L) }) { Text("−15 秒") } }
-                    item { Button(onClick = { touch(); viewModel.togglePlayback() }) { Text(if (state.playing) "暂停" else "播放") } }
+                    item {
+                        Button(
+                            onClick = { touch(); viewModel.togglePlayback() },
+                            modifier = Modifier.focusRequester(playPauseFocusRequester),
+                        ) { Text(if (state.playing) "暂停" else "播放") }
+                    }
                     item { OutlinedButton(onClick = { touch(); viewModel.seekBy(15_000L) }) { Text("+15 秒") } }
                     item { OutlinedButton(onClick = { touch(); viewModel.playNext() }) { Text("下一集") } }
                     item { OutlinedButton(onClick = { touch(); episodePickerVisible = true }) { Text("选集") } }
@@ -907,29 +919,34 @@ private fun TvDiagnosticsOverlay(
 ) {
     val closeFocusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { closeFocusRequester.requestFocus() } }
-    Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
-        Column(
-            Modifier.fillMaxWidth(0.82f).background(Color(0xFF1D2026), RoundedCornerShape(12.dp)).padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text("TV 诊断报告（按需生成）", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text(text, color = Color.LightGray, fontSize = 11.sp, modifier = Modifier.fillMaxWidth().height(270.dp).verticalScroll(rememberScrollState()))
-            if (targets.isNotEmpty()) {
-                Text("发送到手机诊断收件箱", color = Color(0xFF9BD66E), fontSize = 12.sp)
-                targets.forEach { target ->
-                    Button(onClick = { onSendToPhone(target) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("发送到 ${target.displayName}", maxLines = 1)
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
+            Column(
+                Modifier.fillMaxWidth(0.82f).background(Color(0xFF1D2026), RoundedCornerShape(12.dp)).padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("TV 诊断报告（按需生成）", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(text, color = Color.LightGray, fontSize = 11.sp, modifier = Modifier.fillMaxWidth().height(270.dp).verticalScroll(rememberScrollState()))
+                if (targets.isNotEmpty()) {
+                    Text("发送到手机诊断收件箱", color = Color(0xFF9BD66E), fontSize = 12.sp)
+                    targets.forEach { target ->
+                        Button(onClick = { onSendToPhone(target) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("发送到 ${target.displayName}", maxLines = 1)
+                        }
                     }
+                } else {
+                    Text("未发现已开启诊断接收的手机。", color = Color.LightGray, fontSize = 11.sp)
                 }
-            } else {
-                Text("未发现已开启诊断接收的手机。", color = Color.LightGray, fontSize = 11.sp)
-            }
-            if (sendStatus.isNotBlank()) {
-                Text(sendStatus, color = if (sendStatus.startsWith("发送诊断失败")) Color(0xFFFF9B9B) else Color(0xFF9BD66E), fontSize = 11.sp)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onCopy) { Text("复制报告") }
-                OutlinedButton(onClick = onDismiss, modifier = Modifier.focusRequester(closeFocusRequester)) { Text("关闭") }
+                if (sendStatus.isNotBlank()) {
+                    Text(sendStatus, color = if (sendStatus.startsWith("发送诊断失败")) Color(0xFFFF9B9B) else Color(0xFF9BD66E), fontSize = 11.sp)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onCopy) { Text("复制报告") }
+                    OutlinedButton(onClick = onDismiss, modifier = Modifier.focusRequester(closeFocusRequester)) { Text("关闭") }
+                }
             }
         }
     }

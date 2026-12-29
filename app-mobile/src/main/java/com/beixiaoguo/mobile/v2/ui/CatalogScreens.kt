@@ -123,16 +123,18 @@ fun RankingScreenV2(
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var reloadKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val gridState = rememberLazyGridState()
 
-    LaunchedEffect(content, board) {
+    LaunchedEffect(content, board, reloadKey) {
         loading = true
         error = ""
         cursor = ""
+        page = CatalogPageV2(emptyList())
         try {
             val raw = catalog.shortRankRawJson(content, board)
             val parsedGroups = parseRankContentGroupsV2(raw)
-            if (parsedGroups.isNotEmpty()) groups = parsedGroups
+            groups = parsedGroups.ifEmpty { listOf(RankContentGroupV2("all", "全部")) }
             page = CatalogPayloadParserV2.parseCatalogPage(raw)
             cursor = page.cursor
         } catch (failure: Exception) {
@@ -142,7 +144,7 @@ fun RankingScreenV2(
             loading = false
         }
     }
-    LaunchedEffect(gridState, content, board) {
+    LaunchedEffect(gridState, content, board, reloadKey) {
         snapshotFlow {
             val info = gridState.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -189,7 +191,7 @@ fun RankingScreenV2(
                 }
             }
             if (loading && page.items.isEmpty()) fullLine("rank-loading") { Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() } }
-            if (error.isNotBlank() && page.items.isEmpty()) fullLine("rank-error") { ErrorView(error) { scope.launch { loading = true; runCatching { catalog.shortRankRawJson(content, board) }.onSuccess { page = CatalogPayloadParserV2.parseCatalogPage(it); cursor = page.cursor; error = "" }.onFailure { error = it.javaClass.simpleName }; loading = false } } }
+            if (error.isNotBlank() && page.items.isEmpty()) fullLine("rank-error") { ErrorView(error) { reloadKey++ } }
             if (!loading && error.isBlank() && page.items.isEmpty()) fullLine("rank-empty") { EmptyView(Icons.Outlined.StarOutline, "暂无榜单内容", "更换分类或榜单试试") }
             itemsIndexed(page.items, key = { _, item -> item.hardKey }) { index, card ->
                 DramaGridCard(
@@ -223,19 +225,26 @@ fun NewReleasesScreenV2(
     var loading by remember { mutableStateOf(false) }
     var loadingMore by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var reloadKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val gridState = rememberLazyGridState()
 
-    LaunchedEffect(date) {
-        loading = true; error = ""; cursor = ""
+    LaunchedEffect(date, reloadKey) {
+        loading = true
+        error = ""
+        cursor = ""
+        page = CatalogPageV2(emptyList())
         try {
             page = catalog.newReleasePage(date)
             cursor = page.cursor
-            if (page.dates.isNotEmpty()) availableDates = page.dates
+            availableDates = page.dates
         } catch (failure: Exception) {
-            page = CatalogPageV2(emptyList()); error = "新剧日历加载失败（" + failure.javaClass.simpleName + "）"
-        } finally { loading = false }
+            page = CatalogPageV2(emptyList())
+            error = "新剧日历加载失败（" + failure.javaClass.simpleName + "）"
+        } finally {
+            loading = false
+        }
     }
-    LaunchedEffect(gridState, date) {
+    LaunchedEffect(gridState, date, reloadKey) {
         snapshotFlow {
             val info = gridState.layoutInfo
             Triple(info.visibleItemsInfo.lastOrNull()?.index ?: -1, info.totalItemsCount, page.items.size)
@@ -265,7 +274,7 @@ fun NewReleasesScreenV2(
                 }
             }
             if (loading && page.items.isEmpty()) fullLine("release-loading") { Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() } }
-            if (error.isNotBlank() && page.items.isEmpty()) fullLine("release-error") { ErrorView(error) { date = date; scope.launch { loading = true; runCatching { catalog.newReleasePage(date) }.onSuccess { page = it; cursor = it.cursor; error = "" }.onFailure { error = it.javaClass.simpleName }; loading = false } } }
+            if (error.isNotBlank() && page.items.isEmpty()) fullLine("release-error") { ErrorView(error) { reloadKey++ } }
             if (!loading && error.isBlank() && page.items.isEmpty()) fullLine("release-empty") { EmptyView(Icons.Outlined.StarOutline, "今天暂时没有新剧", "稍后再来看看") }
             items(page.items, key = { it.hardKey }) { card ->
                 DramaGridCard(

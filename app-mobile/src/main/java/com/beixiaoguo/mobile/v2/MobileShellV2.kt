@@ -98,8 +98,10 @@ fun MobileShellV2(
     var seasons by remember { mutableStateOf<List<SeriesSeasonV2>>(emptyList()) }
     var detailLoading by remember { mutableStateOf(false) }
     var detailError by remember { mutableStateOf("") }
+    var detailReloadKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
 
-    LaunchedEffect(selectedCard?.hardKey) {
+    LaunchedEffect(selectedCard?.hardKey, detailReloadKey) {
+        viewModel.clearPlaybackError()
         val card = selectedCard
         if (card == null) {
             detail = null
@@ -176,6 +178,7 @@ fun MobileShellV2(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(detailError.ifBlank { "详情暂不可用" }, color = MaterialTheme.colorScheme.onBackground)
+                            Button(onClick = { detailReloadKey++ }) { Text("重试") }
                             Button(onClick = { router.back() }) { Text("返回") }
                         }
                         else -> SeriesScreenV2(

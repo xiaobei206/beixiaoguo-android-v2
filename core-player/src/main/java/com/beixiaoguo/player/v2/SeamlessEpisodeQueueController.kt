@@ -24,6 +24,7 @@ class SeamlessEpisodeQueueController(
     private val pool: DualPlayerPool,
     private val leadBeforeEndMs: Long = 15_000L,
     private val keyPrefix: String = "player:",
+    private val preferredQualityProvider: () -> String = { "1080p" },
     private val onAutoAdvanced: (WorkCardV2, WorkDetailV2, Int, String, PreparedMediaStream) -> Unit,
 ) : AutoCloseable {
     private data class QueuedEpisode(
@@ -106,10 +107,11 @@ class SeamlessEpisodeQueueController(
             }
             if (!isActive || generation != token) return@launch
 
+            val requestedQuality = preferredQualityProvider().substringBefore(" · ").trim().ifBlank { "1080p" }
             val nextMedia = try {
                 orchestrator.prepareEpisode(
                     episodeId = nextEpisode.id,
-                    optionsJson = Media3CodecCapabilitiesV2.playbackOptionsJson(),
+                    optionsJson = Media3CodecCapabilitiesV2.playbackOptionsJson(quality = requestedQuality),
                     updateForegroundState = false,
                 )
             } catch (cancelled: CancellationException) {

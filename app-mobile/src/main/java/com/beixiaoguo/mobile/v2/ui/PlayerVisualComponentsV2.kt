@@ -210,14 +210,14 @@ private fun StatsGraphRowV2(
 }
 
 private fun sanitizeProxyStatusV2(raw: String): String {
-    val value = runCatching { JSONObject(raw) }.getOrNull() ?: return if (raw.isBlank()) "不可用" else "已返回状态"
+    val value = com.beixiaoguo.player.v2.DiagnosticsSanitizerV2.sanitizeJsonObject(raw)
     val safeKeys = listOf("status", "state", "ready", "healthy", "active_requests", "request_count", "active_streams", "streams", "bytes_in", "bytes_out")
     val entries = safeKeys.mapNotNull { key ->
         if (!value.has(key) || value.isNull(key)) null
         else {
-            val text = value.opt(key)?.toString()?.take(36).orEmpty()
-            if (text.contains("http", true) || text.contains("token", true) || text.contains("key", true)) null
-            else "$key:$text"
+            val item = value.opt(key)
+            val text = if (item is org.json.JSONArray) item.length().toString() else item?.toString()?.take(36).orEmpty()
+            if (text.contains("REDACTED", true)) null else "$key:$text"
         }
     }
     return entries.joinToString(" · ").take(120).ifBlank { "状态已读取" }
