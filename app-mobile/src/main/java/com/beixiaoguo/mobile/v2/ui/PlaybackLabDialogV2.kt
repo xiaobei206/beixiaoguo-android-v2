@@ -350,8 +350,35 @@ internal fun PlaybackLabDialogV2(
                         color = LabMutedV2,
                         fontSize = 11.sp,
                     )
+                    HorizontalDivider(color = LabDividerV2)
+                    Text("Core 原生 Range 缓存", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("每路媒体流缓存上限")
+                            Text(
+                                "设置已注册及新注册 Core 代理流的原生 Range 缓存容量；不等同于应用层 RAM 字节缓存。",
+                                color = LabMutedV2,
+                                fontSize = 11.sp,
+                            )
+                        }
+                        Text(
+                            if (draft.coreRangeCacheLimitMiB == 0) "关闭"
+                            else "${draft.coreRangeCacheLimitMiB} MiB / 流",
+                            color = LabGoldV2,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Slider(
+                        value = draft.coreRangeCacheLimitMiB.coerceIn(0, 8).toFloat(),
+                        onValueChange = { value ->
+                            editProfile { it.copy(coreRangeCacheLimitMiB = kotlin.math.round(value).toInt().coerceIn(0, 8)) }
+                        },
+                        valueRange = 0f..8f,
+                        steps = 7,
+                        colors = labSliderColors,
+                    )
                     Text(
-                        "缓存边界：当前 V2 Core 不开放动态调整代理 RAM/闪存缓存容量的接口；受保护 CENC 媒体不会由此页面设置为磁盘缓存，避免出现看似可调、实际不生效的假参数。",
+                        "0 = 清空并关闭 Core Range 缓存；1–8 MiB 为每路流上限。此项由 Core V2 原生 ABI 真实生效，不会开启 CENC/明文媒体磁盘缓存。",
                         color = LabMutedV2,
                         fontSize = 11.sp,
                     )
