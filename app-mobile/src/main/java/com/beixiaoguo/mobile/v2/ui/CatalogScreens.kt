@@ -313,6 +313,7 @@ fun SearchScreenV2(
     var fallbackHotTerms by remember { mutableStateOf(emptyList<String>()) }
     var hotLoading by remember { mutableStateOf(false) }
     var hotError by remember { mutableStateOf("") }
+    var hotUsingRankFallback by remember { mutableStateOf(false) }
     var hotReloadKey by remember { mutableIntStateOf(0) }
     var selectedHotBoard by rememberSaveable { mutableIntStateOf(0) }
     var results by remember { mutableStateOf(CatalogPageV2(emptyList())) }
@@ -326,6 +327,7 @@ fun SearchScreenV2(
     LaunchedEffect(hotReloadKey) {
         hotLoading = true
         hotError = ""
+        hotUsingRankFallback = false
         try {
             var primaryFailure = ""
             try {
@@ -333,26 +335,29 @@ fun SearchScreenV2(
                 hotBoards = CatalogPayloadParserV2.parseHotBoards(hotRaw)
                 fallbackHotTerms = CatalogPayloadParserV2.parseHotTerms(hotRaw)
                 if (hotBoards.isEmpty() && fallbackHotTerms.isEmpty()) {
-                    primaryFailure = "热搜接口已返回，但没有识别到可展示的榜单或关键词"
+                    primaryFailure = "热搜接口未识别到榜单（${CatalogPayloadParserV2.summarizePayloadSchema(hotRaw)}）"
                 }
             } catch (failure: Exception) {
                 primaryFailure = "热搜榜加载失败：${safeCatalogFailureSummary(failure)}"
                 hotBoards = emptyList()
                 fallbackHotTerms = emptyList()
             }
-            // HotSearch and SearchSuggestions are separate Core operations. If the former is
-            // unavailable for this profile/backend response, preserve the empty-prefix suggestions
-            // as a visible fallback list instead of dropping them into the transient query state.
             if (hotBoards.isEmpty() && fallbackHotTerms.isEmpty()) {
-                val suggestionFallback = runCatching {
-                    CatalogPayloadParserV2.parseHotTerms(catalog.searchSuggestionsJson(""), "suggestions")
-                }.getOrDefault(emptyList())
-                if (suggestionFallback.isNotEmpty()) {
-                    fallbackHotTerms = suggestionFallback
-                    hotError = primaryFailure
-                } else {
-                    hotError = primaryFailure.ifBlank { "热搜榜暂未返回可展示数据" }
+                // Do not call SearchSuggestions with an empty prefix here. In V1 that path
+                // intentionally returns local history; it isn't a hot-search fallback.
+                val rankFallback = runCatching { catalog.shortRankPage("all", "").items }.getOrDefault(emptyList())
+                if (rankFallback.isNotEmpty()) {
+                    hotBoards = listOf(
+                        HotBoardV2(
+                            name = "热门短剧（热搜降级）",
+                            items = rankFallback.take(30).mapIndexed { index, card ->
+                                RankedWorkV2(card = card, rank = index + 1, score = card.heat)
+                            },
+                        )
+                    )
+                    hotUsingRankFallback = true
                 }
+                hotError = primaryFailure.ifBlank { "热搜榜暂未返回可展示数据" }
             }
         } finally {
             hotLoading = false
@@ -468,6 +473,16 @@ fun SearchScreenV2(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(history.take(16), key = { it }) { term -> FilterChipPill(term, false) { submitSearch(term) } }
                         }
+                    }
+                }
+                if (hotUsingRankFallback && hotError.isNotBlank()) fullLine("hot-board-fallback-notice") {
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(hotError, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp,
+                            modifier = Modifier.weight(1f))
+                        TextButton(onClick = { hotReloadKey++ }) { Text("重试热搜") }
                     }
                 }
                 if (hotBoards.size > 1) fullLine("hot-board-tabs") {
