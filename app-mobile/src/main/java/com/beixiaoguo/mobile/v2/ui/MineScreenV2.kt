@@ -418,6 +418,9 @@ fun MineScreenV2(
         settings = settings,
         runtimeStatus = playbackLabRuntimeStatus,
         onUpdateSettings = { updated -> scope.launch { libraryStore.updatePlaybackSettings(updated) } },
+        onApplyNetworkProfile = { forWifi, profile ->
+            scope.launch { libraryStore.updateNetworkProfile(forWifi, profile) }
+        },
         onRefreshRuntimeStatus = {
             scope.launch {
                 playbackLabRuntimeStatus = runCatching { viewModel.buildDiagnosticsReport() }
