@@ -27,10 +27,13 @@ object DiagnosticsSanitizerV2 {
         var count = 0
         while (keys.hasNext() && count < MAX_OBJECT_KEYS) {
             val key = keys.next()
-            if (sensitiveKeyMarkers.any { key.contains(it, ignoreCase = true) }) {
+            val value = source.opt(key)
+            val safeTelemetryScalar = key.lowercase() in safeTelemetryKeys &&
+                (value is Boolean || value is Number)
+            if (!safeTelemetryScalar && sensitiveKeyMarkers.any { key.contains(it, ignoreCase = true) }) {
                 output.put(key, REDACTED)
             } else {
-                output.put(key, sanitizeValue(source.opt(key), depth + 1))
+                output.put(key, sanitizeValue(value, depth + 1))
             }
             count++
         }
@@ -63,6 +66,8 @@ object DiagnosticsSanitizerV2 {
         }
         else -> value
     }
+
+    private val safeTelemetryKeys = setOf("cenc_key_registered", "cenc_index_ready")
 
     private const val REDACTED = "[REDACTED]"
     private const val MAX_DEPTH = 5

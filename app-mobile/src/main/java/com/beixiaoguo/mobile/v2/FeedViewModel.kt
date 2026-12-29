@@ -15,6 +15,7 @@ import com.beixiaoguo.domain.v2.WorkCardV2
 import com.beixiaoguo.domain.v2.WorkDetailV2
 import com.beixiaoguo.domain.v2.withPlaybackProgress
 import com.beixiaoguo.ffi.v2.CoreV2Gateway
+import com.beixiaoguo.player.v2.LivePlaybackMetricsV2
 import com.beixiaoguo.player.v2.HandoffPlayReplyV2
 import com.beixiaoguo.player.v2.HandoffPlayRequestV2
 import com.beixiaoguo.player.v2.PlayerPoolSnapshot
@@ -998,15 +999,23 @@ class FeedViewModel(
             .getOrElse { "{\"unavailable\":\"" + it.javaClass.simpleName + "\"}" }
         val session = mutableFullscreenPlayback.value
         val poolSnap = player.snapshot.value
+        val position = player.position.value
+        val metrics = LivePlaybackMetricsV2.snapshot()
+        val bufferedAheadMs = (position.bufferedPositionMs - position.positionMs).coerceAtLeast(0L)
         return org.json.JSONObject()
             .put("app", "beixiaoguo-android-v2")
             .put("createdAtMs", System.currentTimeMillis())
             .put("playing", player.uiState.value.isPlaying)
-            .put("episodeId", player.position.value.episodeId.take(256))
-            .put("positionMs", player.position.value.positionMs.coerceAtLeast(0L))
-            .put("durationMs", player.position.value.durationMs.coerceAtLeast(0L))
-            .put("decoder", player.uiState.value.decoderName.take(80))
-            .put("codec", session?.media?.codec.orEmpty().take(80))
+            .put("episodeId", position.episodeId.take(256))
+            .put("positionMs", position.positionMs.coerceAtLeast(0L))
+            .put("durationMs", position.durationMs.coerceAtLeast(0L))
+            .put("decoder", metrics.decoderName.ifBlank { "unknown" }.take(80))
+            .put("decoderHardware", metrics.decoderHardware ?: org.json.JSONObject.NULL)
+            .put("codec", metrics.videoCodec.ifBlank { player.uiState.value.decoderName }.take(80))
+            .put("playbackSpeed", player.activePlaybackSpeed().toDouble())
+            .put("bufferedAheadMs", bufferedAheadMs)
+            .put("droppedVideoFrames", metrics.droppedFrames)
+            .put("rebufferCount", metrics.rebufferCount)
             .put(
                 "playerPool",
                 org.json.JSONObject()

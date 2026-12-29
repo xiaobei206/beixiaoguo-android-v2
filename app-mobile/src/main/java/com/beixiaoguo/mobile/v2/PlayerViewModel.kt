@@ -112,6 +112,7 @@ class PlayerViewModel(
     }
 
     fun activeKey(): String = pool.activeKey()
+    fun activePlaybackSpeed(): Float = pool.activeSlot.player.playbackParameters.speed
     fun isActiveBinding(key: String, streamId: String): Boolean = pool.isActiveBinding(key, streamId)
     fun rebindActiveKey(oldKey: String, newKey: String): Boolean = pool.rebindActiveKey(oldKey, newKey)
     fun aliasTextureKey(oldKey: String, newKey: String) = pool.aliasTextureKey(oldKey, newKey)

@@ -34,6 +34,18 @@ class DiagnosticsSanitizerV2Test {
     }
 
     @Test
+    fun preservesCencStateBooleansButStillRedactsStringKeyValues() {
+        val sanitized = DiagnosticsSanitizerV2.sanitizeJsonObject(
+            """{"cenc_key_registered":true,"cenc_index_ready":false,"cenc_key":"secret-material","cenc_key_registered_text":"true"}"""
+        )
+
+        assertEquals(true, sanitized.getBoolean("cenc_key_registered"))
+        assertEquals(false, sanitized.getBoolean("cenc_index_ready"))
+        assertEquals("[REDACTED]", sanitized.getString("cenc_key"))
+        assertEquals("[REDACTED]", sanitized.getString("cenc_key_registered_text"))
+    }
+
+    @Test
     fun malformedAndBlankPayloadsDoNotEchoRawText() {
         assertEquals("unparsed", DiagnosticsSanitizerV2.sanitizeJsonObject("apiKey=very-secret").getString("status"))
         assertEquals("unavailable", DiagnosticsSanitizerV2.sanitizeJsonObject("").getString("status"))

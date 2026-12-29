@@ -158,7 +158,10 @@ class DualPlayerPool(
             .build()
         val slot = Slot(id, player).apply { isActiveRole = active }
         player.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(playbackState: Int) = publishSnapshot()
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (slot.isActiveRole) LivePlaybackMetricsV2.onPlaybackStateChanged(playbackState)
+                publishSnapshot()
+            }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) = publishSnapshot()
 

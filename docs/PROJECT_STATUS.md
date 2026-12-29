@@ -1,6 +1,6 @@
 # 项目状态与完成度
 
-检查日期：2026-12-29。当前修复分支：`main`，手机与 TV 默认版本同步升至 `2.0.0-alpha.13` / versionCode `13`。本轮针对 alpha.12 复审中的首页/正片回交、连播首帧遮罩、诊断导出、搜索联想探针、播放器布局与播放实验室统计，以及 TV 热搜解析问题进行修复。CI 状态以与当前提交 SHA 一致的 Actions run 为准；无闪烁与自动连播画面仍需真实设备回归。
+检查日期：2026-12-29。当前分支：`main`，手机与 TV 默认版本同步升至 `2.0.0-alpha.14` / versionCode `14`。本轮修正 CENC 状态字段误脱敏，诊断报告改读真实 MediaCodec 解码器/硬解状态，并加入倍速、缓冲、掉帧、重缓冲和多流 Range 缓存合计。Core 热搜协议修复已提交到 `beixiaoguo-core-rust-v2` 并等待 CI 与新版本发布；Android 当前仍固定 Core `v1.0.0` AAR，因此 alpha.14 构建本身不会包含尚未发布的 Core 热搜修复。CI 状态以匹配当前 SHA 的 Actions run 为准，所有真机画面与播放行为仍需设备回归。
 
 检查日期：2026-12-29。当前搜索请求修复代码基线：`e800d4c6585a8ba09ffce8b3b42b53a42deca08d`，手机与 TV 默认版本同步升至 `2.0.0-alpha.9` / versionCode `9`。alpha.8 UI/行为修复已由 [Android V2 CI Run #138](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52485080507) 全绿。alpha.9 修复了 SearchCatalogWithOptions 参数命名不匹配：搜索页面改走 ABI 已能正确接收 query/cursor 的 SearchCatalog 操作；错误提示增加 URL 与凭据脱敏。alpha.9 的 CI 在本轮合入后待核验，手机/TV 真机回归仍须单独执行。
 

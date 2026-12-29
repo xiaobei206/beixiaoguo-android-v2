@@ -547,7 +547,17 @@ private fun buildHumanRuntimeSummaryV2(context: Context, raw: String): List<Pair
         if (value <= 0L) "—" else String.format(Locale.ROOT, "%.1f GiB", value / (1024.0 * 1024.0 * 1024.0))
     val isPlaying = root.optBoolean("playing", false)
     val decoder = root.optString("decoder").takeIf { it.isNotBlank() && it != "null" } ?: "未知"
+    val decoderHardware = when (root.opt("decoderHardware")) {
+        true -> "硬解"
+        false -> "软解"
+        else -> "未知"
+    }
     val codec = root.optString("codec").takeIf { it.isNotBlank() && it != "null" } ?: "自动"
+    val playbackSpeed = root.optDouble("playbackSpeed", 1.0)
+        .takeIf { it.isFinite() && it > 0.0 } ?: 1.0
+    val bufferedAheadMs = root.optLong("bufferedAheadMs", -1L).takeIf { it >= 0L }
+    val droppedVideoFrames = root.optLong("droppedVideoFrames", -1L).takeIf { it >= 0L }
+    val rebufferCount = root.optInt("rebufferCount", -1).takeIf { it >= 0 }
     val mainFrame = if (pool?.optBoolean("activeFirstFrame", false) == true) "已出首帧" else "等待首帧"
     val warmup = when (pool?.optString("warmupState").orEmpty()) {
         "ready" -> "副槽首帧已就绪"
@@ -569,20 +579,26 @@ private fun buildHumanRuntimeSummaryV2(context: Context, raw: String): List<Pair
         }
         return if (found) sum else null
     }
-    val cachedBytes = range?.optLong("cached_bytes", -1L)?.takeIf { it >= 0L }
+    // Streams are the per-stream counters; summing them avoids showing only the last stream.
+    val cachedBytes = sumStreamLong("range_cache_bytes")
+        ?: range?.optLong("cached_bytes", -1L)?.takeIf { it >= 0L }
         ?: proxy?.optLong("range_cache_bytes", -1L)?.takeIf { it >= 0L }
-        ?: sumStreamLong("range_cache_bytes")
-    val rangeHits = range?.optLong("hits", -1L)?.takeIf { it >= 0L }
+    val rangeHits = sumStreamLong("range_cache_hits")
+        ?: range?.optLong("hits", -1L)?.takeIf { it >= 0L }
         ?: proxy?.optLong("range_cache_hits", -1L)?.takeIf { it >= 0L }
-        ?: sumStreamLong("range_cache_hits")
+    val rangeMisses = sumStreamLong("range_cache_misses")
+        ?: range?.optLong("misses", -1L)?.takeIf { it >= 0L }
+        ?: proxy?.optLong("range_cache_misses", -1L)?.takeIf { it >= 0L }
     val memoryText = if (memory.totalMem > 0L) {
         "${gib(memory.availMem)} 可用 / ${gib(memory.totalMem)} 总计"
     } else "系统未提供内存统计"
     return listOf(
-        "播放 / 解码" to "${if (isPlaying) "播放中" else "暂停或待机"} · $decoder / $codec",
+        "播放 / 解码" to "${if (isPlaying) "播放中" else "暂停或待机"} · $decoder（$decoderHardware）/ $codec",
+        "倍速 / 缓冲" to "${String.format(Locale.ROOT, "%.2fx", playbackSpeed)} · ${bufferedAheadMs?.let { "$it ms" } ?: "—"}",
+        "丢帧 / 重缓冲" to "${droppedVideoFrames?.toString() ?: "—"} / ${rebufferCount?.toString() ?: "—"}",
         "主槽 / 副槽" to "$mainFrame · $warmup",
         "Core 并发代理" to "活动流 $activeStreams / $maxStreams",
-        "Range 缓存" to "${cachedBytes?.let { String.format(Locale.ROOT, "%.0f KiB", it / 1024.0) } ?: "—"} · 命中 ${rangeHits?.toString() ?: "—"}",
+        "Range 缓存" to "${cachedBytes?.let { String.format(Locale.ROOT, "%.0f KiB", it / 1024.0) } ?: "—"} · 命中 ${rangeHits?.toString() ?: "—"} · 未命中 ${rangeMisses?.toString() ?: "—"}",
         "设备物理内存" to memoryText,
     )
 }

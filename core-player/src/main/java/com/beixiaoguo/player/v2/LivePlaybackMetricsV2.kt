@@ -4,6 +4,7 @@ import android.media.MediaCodecList
 import android.os.Build
 import android.os.SystemClock
 import androidx.media3.common.Format
+import androidx.media3.common.Player
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
@@ -28,6 +29,7 @@ object LivePlaybackMetricsV2 : TransferListener {
         val frameRate: Float,
         val bitrate: Int,
         val droppedFrames: Long,
+        val rebufferCount: Int,
         val totalNetworkBytes: Long
     )
 
@@ -53,6 +55,9 @@ object LivePlaybackMetricsV2 : TransferListener {
     @Volatile private var frameRate = 0f
     @Volatile private var bitrate = 0
     @Volatile private var droppedFrames = 0L
+    @Volatile private var rebufferCount = 0
+    @Volatile private var hasReachedReady = false
+    @Volatile private var lastPlaybackState = Player.STATE_IDLE
 
     fun beginEpisode(episodeId: String, sourceWidth: Int = 0, sourceHeight: Int = 0) {
         val changed = synchronized(lock) {
@@ -77,6 +82,9 @@ object LivePlaybackMetricsV2 : TransferListener {
             frameRate = 0f
             bitrate = 0
             droppedFrames = 0L
+            rebufferCount = 0
+            hasReachedReady = false
+            lastPlaybackState = Player.STATE_IDLE
         }
         if (sourceWidth > 0) width = sourceWidth
         if (sourceHeight > 0) height = sourceHeight
@@ -110,6 +118,19 @@ object LivePlaybackMetricsV2 : TransferListener {
 
     fun onDroppedVideoFrames(count: Int) {
         if (count > 0) droppedFrames += count.toLong()
+    }
+
+    /** Counts buffering after the first READY state, excluding initial startup buffering. */
+    fun onPlaybackStateChanged(state: Int) {
+        val previous = lastPlaybackState
+        if (state == Player.STATE_BUFFERING && hasReachedReady && previous != Player.STATE_BUFFERING) {
+            if (rebufferCount < Int.MAX_VALUE) rebufferCount++
+        }
+        when (state) {
+            Player.STATE_READY -> hasReachedReady = true
+            Player.STATE_IDLE -> hasReachedReady = false
+        }
+        lastPlaybackState = state
     }
 
     fun snapshot(): Snapshot {
@@ -157,6 +178,7 @@ object LivePlaybackMetricsV2 : TransferListener {
             frameRate = frameRate,
             bitrate = bitrate,
             droppedFrames = droppedFrames,
+            rebufferCount = rebufferCount,
             totalNetworkBytes = total
         )
     }
