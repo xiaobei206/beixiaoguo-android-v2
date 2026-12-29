@@ -479,7 +479,7 @@ fun SearchScreenV2(
                         }
                     }
                 }
-                if (hotError.isNotBlank()) fullLine("hot-board-fallback-notice") {
+                if ((hotUsingRankFallback || fallbackHotTerms.isNotEmpty()) && hotError.isNotBlank()) fullLine("hot-board-fallback-notice") {
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,

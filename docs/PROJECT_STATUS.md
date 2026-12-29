@@ -1,6 +1,6 @@
 # 项目状态与完成度
 
-检查日期：2026-12-29。当前修复分支：`fix/audit-hot-search-lab-seamless-20261229`，手机与 TV 默认版本计划同步升至 `2.0.0-alpha.11` / versionCode `11`。本轮针对热搜榜解析、结构化诊断、播放实验室网络配置与草稿态，以及首页/正片 TextureView 生命周期进行改造。当前分支尚未通过 CI，禁止将本轮标记为 CI PASS 或设备 PASS。
+检查日期：2026-12-29。当前修复分支：`main`，手机与 TV 默认版本同步升至 `2.0.0-alpha.13` / versionCode `13`。本轮针对 alpha.12 复审中的首页/正片回交、连播首帧遮罩、诊断导出、搜索联想探针、播放器布局与播放实验室统计，以及 TV 热搜解析问题进行修复。CI 状态以与当前提交 SHA 一致的 Actions run 为准；无闪烁与自动连播画面仍需真实设备回归。
 
 检查日期：2026-12-29。当前搜索请求修复代码基线：`e800d4c6585a8ba09ffce8b3b42b53a42deca08d`，手机与 TV 默认版本同步升至 `2.0.0-alpha.9` / versionCode `9`。alpha.8 UI/行为修复已由 [Android V2 CI Run #138](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52485080507) 全绿。alpha.9 修复了 SearchCatalogWithOptions 参数命名不匹配：搜索页面改走 ABI 已能正确接收 query/cursor 的 SearchCatalog 操作；错误提示增加 URL 与凭据脱敏。alpha.9 的 CI 在本轮合入后待核验，手机/TV 真机回归仍须单独执行。
 

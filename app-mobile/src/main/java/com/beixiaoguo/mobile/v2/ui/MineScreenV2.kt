@@ -200,6 +200,7 @@ fun MineScreenV2(
     var resetConfirm by remember { mutableStateOf(false) }
     var diagnosticsVisible by remember { mutableStateOf(false) }
     var diagnosticReport by remember { mutableStateOf("") }
+    var diagnosticExportPayload by remember { mutableStateOf("") }
     var diagnosticSendStatus by remember { mutableStateOf("") }
     var diagnosticDiscoveryNetwork by remember { mutableStateOf<LanHandoffNetworkV2?>(null) }
     var inboxVisible by remember { mutableStateOf(false) }
@@ -266,7 +267,8 @@ fun MineScreenV2(
             val saved = withContext(Dispatchers.IO) {
                 runCatching {
                     val output = context.contentResolver.openOutputStream(uri) ?: error("无法打开目标文件")
-                    output.bufferedWriter(Charsets.UTF_8).use { it.write(diagnosticReport) }
+                    val payload = diagnosticExportPayload.ifBlank { diagnosticReport }
+                    output.bufferedWriter(Charsets.UTF_8).use { it.write(payload) }
                     true
                 }.getOrDefault(false)
             }
@@ -476,15 +478,18 @@ fun MineScreenV2(
     )
     if (diagnosticsVisible) DiagnosticsCenterDialogV2(
         report = diagnosticReport,
-        onCopy = {
+        onCopy = { payload ->
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("Beixiaoguo diagnostics", diagnosticReport))
+            clipboard.setPrimaryClip(ClipData.newPlainText("Beixiaoguo diagnostics", payload))
             message = "诊断报告已复制"
         },
-        onExport = { diagnosticExportLauncher.launch("beixiaoguo-diagnostics-v2.txt") },
-        onShare = {
+        onExport = { payload ->
+            diagnosticExportPayload = payload
+            diagnosticExportLauncher.launch("beixiaoguo-diagnostics-v2.txt")
+        },
+        onShare = { payload ->
             runCatching {
-                val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, diagnosticReport) }
+                val send = Intent(Intent.ACTION_SEND).apply { type = "text/plain"; putExtra(Intent.EXTRA_TEXT, payload) }
                 context.startActivity(Intent.createChooser(send, "分享诊断报告"))
             }.onFailure { message = "无法打开分享面板：" + it.javaClass.simpleName }
         },
@@ -499,14 +504,14 @@ fun MineScreenV2(
         targets = diagnosticPeers,
         sendStatus = diagnosticSendStatus,
         onRunSelfCheck = { progress -> viewModel.runDiagnosticsSelfCheck(progress) },
-        onSendToPhone = { target ->
+        onSendToPhone = { target, payload ->
             val network = diagnosticDiscoveryNetwork
             if (network == null) {
                 diagnosticSendStatus = "局域网发现尚未启动"
             } else {
                 diagnosticSendStatus = "正在发送到 ${target.displayName}…"
                 scope.launch {
-                    val result = runCatching { network.sendDiagnostic(target, diagnosticReport) }
+                    val result = runCatching { network.sendDiagnostic(target, payload) }
                     diagnosticSendStatus = result.fold(
                         { reply -> if (reply.accepted) "已发送到 ${target.displayName}" else "发送失败：${reply.message}" },
                         { error -> "发送失败：${error.javaClass.simpleName}" },

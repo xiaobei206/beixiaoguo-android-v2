@@ -193,7 +193,7 @@ internal fun PlaybackLabDialogV2(
                 ) {
                     Text("一键方案", color = LabGoldV2, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                     presets.forEach { preset ->
-                        val selected = draft == preset.profile && !dirty
+                        val selected = draft.normalized() == preset.profile.normalized()
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 draft = preset.profile.normalized()
@@ -225,7 +225,7 @@ internal fun PlaybackLabDialogV2(
                                     }
                                     Text(preset.summary, color = LabMutedV2, fontSize = 11.sp)
                                 }
-                                if (selected) Text("已选", color = LabGoldV2, fontSize = 12.sp)
+                                if (selected) Text(if (dirty) "待应用" else "已生效", color = LabGoldV2, fontSize = 12.sp)
                             }
                         }
                     }
@@ -311,9 +311,9 @@ internal fun PlaybackLabDialogV2(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("默认倍速")
-                            Text("${"%.1f".format(Locale.ROOT, draft.speed)}×", color = LabGoldV2, fontSize = 12.sp)
+                            Text("0.5× – 5.0×，应用于首页与正片播放", color = LabMutedV2, fontSize = 11.sp)
                         }
-                        Text("${"%.1f".format(Locale.ROOT, draft.speed.coerceIn(0.5f, 5f))}×", color = LabTextV2)
+                        Text("${formatSpeedV2(draft.speed)}×", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
                     }
                     Slider(
                         value = draft.speed.coerceIn(0.5f, 5f),
@@ -540,7 +540,7 @@ private fun buildHumanRuntimeSummaryV2(context: Context, raw: String): List<Pair
     val proxy = root.optJSONObject("mediaProxyStatus")
     val diagnostics = proxy?.optJSONObject("diagnostics")
     val range = diagnostics?.optJSONObject("range_cache")
-    val stream = proxy?.optJSONArray("streams")?.optJSONObject(0)
+    val streams = proxy?.optJSONArray("streams")
     val memory = ActivityManager.MemoryInfo()
     (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.getMemoryInfo(memory)
     fun gib(value: Long): String =
@@ -556,10 +556,25 @@ private fun buildHumanRuntimeSummaryV2(context: Context, raw: String): List<Pair
     }
     val activeStreams = proxy?.optInt("active_streams", -1)?.takeIf { it >= 0 }?.toString() ?: "—"
     val maxStreams = proxy?.optInt("max_active_streams", -1)?.takeIf { it >= 0 }?.toString() ?: "—"
+    fun sumStreamLong(key: String): Long? {
+        if (streams == null || streams.length() == 0) return null
+        var sum = 0L
+        var found = false
+        for (i in 0 until streams.length()) {
+            val value = streams.optJSONObject(i)?.optLong(key, -1L) ?: -1L
+            if (value >= 0L) {
+                sum = if (Long.MAX_VALUE - sum < value) Long.MAX_VALUE else sum + value
+                found = true
+            }
+        }
+        return if (found) sum else null
+    }
     val cachedBytes = range?.optLong("cached_bytes", -1L)?.takeIf { it >= 0L }
-        ?: stream?.optLong("range_cache_bytes", -1L)?.takeIf { it >= 0L }
+        ?: proxy?.optLong("range_cache_bytes", -1L)?.takeIf { it >= 0L }
+        ?: sumStreamLong("range_cache_bytes")
     val rangeHits = range?.optLong("hits", -1L)?.takeIf { it >= 0L }
-        ?: stream?.optLong("range_cache_hits", -1L)?.takeIf { it >= 0L }
+        ?: proxy?.optLong("range_cache_hits", -1L)?.takeIf { it >= 0L }
+        ?: sumStreamLong("range_cache_hits")
     val memoryText = if (memory.totalMem > 0L) {
         "${gib(memory.availMem)} 可用 / ${gib(memory.totalMem)} 总计"
     } else "系统未提供内存统计"

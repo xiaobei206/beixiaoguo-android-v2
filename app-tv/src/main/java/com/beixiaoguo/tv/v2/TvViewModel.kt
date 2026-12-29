@@ -279,7 +279,10 @@ class TvViewModel(
             val raw = runCatching {
                 if (normalized.isBlank()) catalog.hotSearchJson() else catalog.searchSuggestionsJson(normalized)
             }.getOrDefault("")
-            val terms = parseDiscoveryTermsV2(raw)
+            val terms = com.beixiaoguo.domain.v2.CatalogPayloadParserV2.parseHotTerms(
+                raw,
+                preferred = if (normalized.isBlank()) null else "suggestions",
+            )
             if (normalized.isBlank()) {
                 mutableState.value = mutableState.value.copy(hotSearchTerms = terms, searchSuggestions = emptyList())
             } else if (mutableState.value.query.trim() == normalized) {
@@ -1102,42 +1105,4 @@ private fun cardFromLibraryRecordV2(record: LibraryRecord): WorkCardV2 {
     } else {
         WorkCardV2(id = record.workId, title = record.title, coverUrl = record.coverUrl, episodeCount = record.episodeCount)
     }
-}
-
-private fun parseDiscoveryTermsV2(raw: String): List<String> {
-    val output = linkedSetOf<String>()
-    val collectionKeys = setOf(
-        "data", "result", "payload", "guesses", "items", "list", "suggestions",
-        "keywords", "hot_search", "hotSearch", "words", "history", "series",
-        "work", "works", "results",
-    )
-    fun add(value: String?) {
-        val term = value?.trim()?.take(80).orEmpty()
-        if (term.isNotBlank() && term != "null" && term.none { Character.isISOControl(it) }) output += term
-    }
-    fun visit(value: Any?, depth: Int) {
-        if (depth > 5 || output.size >= 24 || value == null) return
-        when (value) {
-            is org.json.JSONObject -> {
-                for (key in listOf("title", "text", "keyword", "name", "word", "query", "hot_word", "hotWord")) {
-                    add(value.opt(key)?.toString())
-                }
-                for (key in collectionKeys) {
-                    if (output.size >= 24) break
-                    visit(value.opt(key), depth + 1)
-                }
-            }
-            is org.json.JSONArray -> {
-                for (index in 0 until minOf(value.length(), 60)) {
-                    if (output.size >= 24) break
-                    visit(value.opt(index), depth + 1)
-                }
-            }
-            is String -> add(value)
-        }
-    }
-    val array = runCatching { org.json.JSONArray(raw) }.getOrNull()
-    if (array != null) visit(array, 0)
-    else runCatching { org.json.JSONObject(raw) }.getOrNull()?.let { visit(it, 0) }
-    return output.take(24)
 }
