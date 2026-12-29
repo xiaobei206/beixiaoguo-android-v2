@@ -4,7 +4,7 @@
 
 ## 当前阶段：审计回归修复后的实机验收
 
-审计回归修复的代码 SHA `a713c0c0e62960e8e028076766525d5e96496378` 对应 [Android V2 CI Run #113](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52450292415)，已通过固定 Core 校验、单元测试、手机 Debug/Release 和 TV Debug APK 构建。当前默认版本为 `2.0.0-alpha.3` / code `3`。下一步不要假定源码改动等于完成；安装该 run 的 CI APK，按 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) 验证推荐流点击进入正片时播放器不被抢回、竖屏 seek 预览不闪退且不压扁、控制栏不会中途隐藏、切集提示保持、诊断网络退场释放、TV 焦点/不可播分集/错误提示，以及局域网发现发送回执。记录 PASS/FAIL/BLOCKED。
+第二轮审计修复的代码 SHA `42f0022d18f66973e954bb0458bd081a1c456bc9` 对应 [Android V2 CI Run #123](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52460775998)，已通过固定 Core 校验、单元测试、手机 Debug/Release、TV Debug APK 构建及产物上传。默认版本为 `2.0.0-alpha.4` / code `4`。下一步仍是实机验收：按 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) 验证全屏进入后播放器所有权、竖屏长 seek 真帧比例与回调、取消拖动不跳回 00:00、手动暂停后拖动不误起播、返回 Feed 恢复播放、无缝连播控制栏行为、TV 诊断焦点/返回键、不可播分集跳过和局域网接力。记录 PASS/FAIL/BLOCKED。
 
 ## P0-A：建立 UI 移植的可审计基线
 
