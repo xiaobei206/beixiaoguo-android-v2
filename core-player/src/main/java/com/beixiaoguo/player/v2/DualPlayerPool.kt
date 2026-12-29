@@ -238,6 +238,15 @@ class DualPlayerPool(
     fun isActiveBinding(key: String, streamId: String): Boolean =
         activeSlot.boundKey == key && activeSlot.boundStreamId == streamId
 
+    fun activeTextureView(): TextureView? = activeSlot.texture
+
+    /** Alias an already mounted surface to a new logical key without creating a second Surface. */
+    fun aliasTextureKey(existingKey: String, newKey: String) {
+        if (existingKey.isBlank() || newKey.isBlank() || existingKey == newKey) return
+        val texture = texturesByKey[existingKey] ?: activeSlot.texture ?: return
+        texturesByKey[newKey] = texture
+    }
+
     /** Transfer the active player to a new logical owner without reloading its media item. */
     fun rebindActiveKey(oldKey: String, newKey: String): Boolean {
         if (oldKey.isBlank() || newKey.isBlank() || oldKey == newKey) return false
@@ -345,7 +354,8 @@ class DualPlayerPool(
         slot.player.pause()
         slot.player.stop()
         slot.player.clearMediaItems()
-        detachSlotTexture(slot)
+        val nextTexture = texturesByKey[key]
+        if (nextTexture == null || slot.texture !== nextTexture) detachSlotTexture(slot)
         slot.boundKey = key
         slot.boundStreamId = media.streamId
         slot.boundEpisodeId = media.episodeId
