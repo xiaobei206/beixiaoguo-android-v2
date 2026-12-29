@@ -265,12 +265,12 @@ internal fun PlaybackLabDialogV2(
                         fontSize = 11.sp,
                     )
                     HorizontalDivider(color = LabDividerV2)
-                    Text("清晰度偏好", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
+                    Text("清晰度与默认倍速", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(qualityOptions, key = { it.first }) { (value, label) ->
                             FilterChip(
-                                selected = settings.preferredVariantLabel.equals(value, ignoreCase = true),
-                                onClick = { onUpdateSettings(settings.copy(preferredVariantLabel = value)) },
+                                selected = draft.preferredVariantLabel.equals(value, ignoreCase = true),
+                                onClick = { editProfile { it.copy(preferredVariantLabel = value) } },
                                 label = { Text(label) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     containerColor = LabPanelV2,
@@ -280,12 +280,12 @@ internal fun PlaybackLabDialogV2(
                                 ),
                             )
                         }
-                        if (!isKnownQuality && settings.preferredVariantLabel.isNotBlank()) {
+                        if (!isKnownQuality && draft.preferredVariantLabel.isNotBlank()) {
                             item(key = "custom-current-quality") {
                                 FilterChip(
                                     selected = true,
                                     onClick = {},
-                                    label = { Text("当前：${settings.preferredVariantLabel.take(24)}") },
+                                    label = { Text("当前：${draft.preferredVariantLabel.take(24)}") },
                                     colors = FilterChipDefaults.filterChipColors(
                                         containerColor = LabPanelV2,
                                         labelColor = LabTextV2,
@@ -311,13 +311,13 @@ internal fun PlaybackLabDialogV2(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("默认倍速")
-                            Text("${"%.1f".format(Locale.ROOT, settings.speed)}×", color = LabGoldV2, fontSize = 12.sp)
+                            Text("${"%.1f".format(Locale.ROOT, draft.speed)}×", color = LabGoldV2, fontSize = 12.sp)
                         }
-                        Text("${"%.1f".format(Locale.ROOT, settings.speed.coerceIn(0.5f, 5f))}×", color = LabTextV2)
+                        Text("${"%.1f".format(Locale.ROOT, draft.speed.coerceIn(0.5f, 5f))}×", color = LabTextV2)
                     }
                     Slider(
-                        value = settings.speed.coerceIn(0.5f, 5f),
-                        onValueChange = { value -> onUpdateSettings(settings.copy(speed = kotlin.math.round(value * 10f) / 10f)) },
+                        value = draft.speed.coerceIn(0.5f, 5f),
+                        onValueChange = { value -> editProfile { it.copy(speed = kotlin.math.round(value * 10f) / 10f) } },
                         valueRange = 0.5f..5.0f,
                         steps = 44,
                         colors = labSliderColors,
@@ -334,12 +334,15 @@ internal fun PlaybackLabDialogV2(
                             )
                         }
                         Switch(
-                            checked = settings.prewarmEnabled,
+                            checked = draft.prewarmEnabled,
                             onCheckedChange = { enabled ->
-                                onUpdateSettings(settings.copy(
-                                    prewarmEnabled = enabled,
-                                    resourcePrewarmDepth = if (enabled && settings.resourcePrewarmDepth == 0) 1 else settings.resourcePrewarmDepth,
-                                ))
+                                editProfile {
+                                    it.copy(
+                                        prewarmEnabled = enabled,
+                                        resourcePrewarmDepth = if (enabled && it.resourcePrewarmDepth == 0) 1 else it.resourcePrewarmDepth,
+                                        warmupFirstFrameEnabled = if (enabled) it.warmupFirstFrameEnabled else false,
+                                    )
+                                }
                             },
                             colors = labSwitchColors,
                         )
@@ -347,43 +350,44 @@ internal fun PlaybackLabDialogV2(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("预解析深度", modifier = Modifier.weight(1f))
                         Text(
-                            if (!settings.prewarmEnabled || settings.resourcePrewarmDepth == 0) "关闭"
-                            else "${settings.resourcePrewarmDepth} 部",
+                            if (!draft.prewarmEnabled || draft.resourcePrewarmDepth == 0) "关闭"
+                            else "${draft.resourcePrewarmDepth} 部",
                             color = LabGoldV2,
                         )
                     }
                     Slider(
-                        value = settings.resourcePrewarmDepth.coerceIn(0, 3).toFloat(),
+                        value = draft.resourcePrewarmDepth.coerceIn(0, 3).toFloat(),
                         onValueChange = { value ->
                             val depth = kotlin.math.round(value).toInt().coerceIn(0, 3)
-                            onUpdateSettings(settings.copy(
-                                resourcePrewarmDepth = depth,
-                                prewarmEnabled = depth > 0,
-                            ))
+                            editProfile {
+                                it.copy(
+                                    resourcePrewarmDepth = depth,
+                                    prewarmEnabled = depth > 0,
+                                    warmupFirstFrameEnabled = if (depth > 0) it.warmupFirstFrameEnabled else false,
+                                )
+                            }
                         },
                         valueRange = 0f..3f,
                         steps = 2,
-                        enabled = settings.prewarmEnabled,
+                        enabled = draft.prewarmEnabled,
                         colors = labSliderColors,
                     )
                     Text("0 = 关闭；1–3 = 预解析当前作品后最多 1–3 部。提前解析会增加瞬时 Core 请求和保留的流注册数量。", color = LabMutedV2, fontSize = 11.sp)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("预热延迟", modifier = Modifier.weight(1f))
                         Text(
-                            if (!settings.prewarmEnabled) "未启用"
-                            else if (settings.resourcePrewarmDelaySeconds == 0) "立即"
-                            else "${settings.resourcePrewarmDelaySeconds} 秒",
+                            if (!draft.prewarmEnabled) "未启用"
+                            else if (draft.resourcePrewarmDelaySeconds == 0) "立即"
+                            else "${draft.resourcePrewarmDelaySeconds} 秒",
                             color = LabGoldV2,
                         )
                     }
                     Slider(
-                        value = settings.resourcePrewarmDelaySeconds.coerceIn(0, 60).toFloat(),
-                        onValueChange = { value ->
-                            onUpdateSettings(settings.copy(resourcePrewarmDelaySeconds = kotlin.math.round(value).toInt().coerceIn(0, 60)))
-                        },
+                        value = draft.resourcePrewarmDelaySeconds.coerceIn(0, 60).toFloat(),
+                        onValueChange = { value -> editProfile { it.copy(resourcePrewarmDelaySeconds = kotlin.math.round(value).toInt().coerceIn(0, 60)) } },
                         valueRange = 0f..60f,
                         steps = 59,
-                        enabled = settings.prewarmEnabled,
+                        enabled = draft.prewarmEnabled,
                         colors = labSliderColors,
                     )
                     Text("延迟只影响 Feed 后续作品资源解析的启动时间，不延迟当前作品起播。0 秒保持 V2 原有的立即预热行为。", color = LabMutedV2, fontSize = 11.sp)
@@ -393,18 +397,20 @@ internal fun PlaybackLabDialogV2(
                             Text("自动连播")
                             Text("播放到结尾后自动衔接下一集", fontSize = 11.sp, color = LabMutedV2)
                         }
-                        Switch(checked = settings.autoplay, onCheckedChange = { value -> onUpdateSettings(settings.copy(autoplay = value)) }, colors = labSwitchColors)
+                        Switch(checked = draft.autoplay, onCheckedChange = { value ->
+                            editProfile { it.copy(autoplay = value, seamlessQueueEnabled = if (value) it.seamlessQueueEnabled else false) }
+                        }, colors = labSwitchColors)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.weight(1f)) {
                             Text("自动连播时隐藏控制栏")
                             Text("下一集开始时减少界面打扰", fontSize = 11.sp, color = LabMutedV2)
                         }
-                        Switch(checked = settings.suppressControlsOnAutoNext, onCheckedChange = { value -> onUpdateSettings(settings.copy(suppressControlsOnAutoNext = value)) }, colors = labSwitchColors)
+                        Switch(checked = draft.suppressControlsOnAutoNext, onCheckedChange = { value -> editProfile { it.copy(suppressControlsOnAutoNext = value) } }, colors = labSwitchColors)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("弹幕", modifier = Modifier.weight(1f))
-                        Switch(checked = settings.danmakuEnabled, onCheckedChange = { value -> onUpdateSettings(settings.copy(danmakuEnabled = value)) }, colors = labSwitchColors)
+                        Switch(checked = draft.danmakuEnabled, onCheckedChange = { value -> editProfile { it.copy(danmakuEnabled = value) } }, colors = labSwitchColors)
                     }
                     HorizontalDivider(color = LabDividerV2)
                     Text("双槽播放与 Core V2 状态（只读）", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
