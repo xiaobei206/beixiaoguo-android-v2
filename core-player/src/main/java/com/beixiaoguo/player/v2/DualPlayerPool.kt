@@ -109,6 +109,7 @@ class DualPlayerPool(
     private val httpClient: OkHttpClient = LoopbackOkHttpFactory.client,
 ) : AutoCloseable {
     private val appContext = context.applicationContext
+    val applicationContext: Context get() = appContext
     private val mutableSnapshot = MutableStateFlow(PlayerPoolSnapshot())
     val snapshot: StateFlow<PlayerPoolSnapshot> = mutableSnapshot.asStateFlow()
     private val texturesByKey = HashMap<String, TextureView>()
@@ -170,6 +171,19 @@ class DualPlayerPool(
     fun clearMediaDiskCache() = mediaCache.clear()
 
     fun clearMediaRamCache() = mediaCache.clearRam()
+
+    fun exportClearMediaStarter(media: PreparedMediaStream, maxBytes: Long, destination: java.io.File): Long {
+        if (media.isProtected) {
+            runCatching { destination.delete() }
+            return 0L
+        }
+        return mediaCache.writeCachedPlainHttpsPrefix(media.playbackUrl, media.episodeId, maxBytes, destination)
+    }
+
+    fun seedClearMediaStarter(media: PreparedMediaStream, sourceFile: java.io.File, maxBytes: Long): Long {
+        if (media.isProtected) return 0L
+        return mediaCache.seedPlainHttpsPrefixFromFile(media.playbackUrl, media.episodeId, sourceFile, maxBytes)
+    }
 
     fun setPlaybackLabNetworkIsWifi(isWifi: Boolean) {
         playbackLabStore.setNetworkMode(isWifi)

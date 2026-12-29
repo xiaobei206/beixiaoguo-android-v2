@@ -1006,6 +1006,11 @@ fun FullscreenPlayerScreenV2(
                         .getOrElse { "读取 Core V2 状态失败：" + it.javaClass.simpleName }
                 }
             },
+            legacyLabStore = viewModel.playbackLabStore,
+            onReadPlaybackLabStats = { viewModel.playbackLabStats() },
+            onClearMediaRamCache = { viewModel.clearMediaRamCache() },
+            onClearMediaDiskCache = { viewModel.clearMediaDiskCache() },
+            onClearHomeColdStartCache = { viewModel.clearHomeFeedCache() },
             onDismiss = { playbackLabVisible = false },
         )
         if (searchDialogVisible) SearchInPlayerDialogV2(

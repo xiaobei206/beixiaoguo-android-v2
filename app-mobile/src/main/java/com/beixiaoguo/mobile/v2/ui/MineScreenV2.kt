@@ -437,6 +437,11 @@ fun MineScreenV2(
                     .onFailure { message = "重置网络池失败：" + it.javaClass.simpleName }
             }
         },
+        legacyLabStore = viewModel.playbackLabStore,
+        onReadPlaybackLabStats = { viewModel.playbackLabStats() },
+        onClearMediaRamCache = { viewModel.clearMediaRamCache() },
+        onClearMediaDiskCache = { viewModel.clearMediaDiskCache() },
+        onClearHomeColdStartCache = { viewModel.clearHomeFeedCache() },
         onDismiss = { settingsDialog = false },
     )
     if (backupDialog) AlertDialog(

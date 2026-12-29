@@ -38,11 +38,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -52,6 +55,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beixiaoguo.domain.v2.LibraryPlaybackSettingsV2
 import com.beixiaoguo.domain.v2.PlaybackLabProfileV2
+import com.beixiaoguo.player.v2.PlaybackLabConfig
+import com.beixiaoguo.player.v2.PlaybackLabStats
+import com.beixiaoguo.player.v2.PlaybackLabStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -82,9 +88,25 @@ internal fun PlaybackLabDialogV2(
     onResetNetworkPool: (() -> Unit)? = null,
     onClearPreparedResources: (() -> Unit)? = null,
     onApplyNetworkProfile: ((forWifi: Boolean, profile: PlaybackLabProfileV2) -> Unit)? = null,
+    legacyLabStore: PlaybackLabStore,
+    onReadPlaybackLabStats: () -> PlaybackLabStats,
+    onClearMediaRamCache: () -> Unit,
+    onClearMediaDiskCache: () -> Unit,
+    onClearHomeColdStartCache: () -> Unit,
 ) {
     val context = LocalContext.current
+    val legacyLabState by legacyLabStore.state.collectAsState()
+    var labStats by remember { mutableStateOf(onReadPlaybackLabStats()) }
     var editingWifi by remember { mutableStateOf(settings.activeNetworkIsWifi) }
+    LaunchedEffect(settings.activeNetworkIsWifi, legacyLabStore) {
+        legacyLabStore.setNetworkMode(settings.activeNetworkIsWifi)
+    }
+    LaunchedEffect(onReadPlaybackLabStats) {
+        while (true) {
+            labStats = runCatching { onReadPlaybackLabStats() }.getOrElse { labStats }
+            delay(1_500L)
+        }
+    }
     val savedProfile = settings.profileFor(editingWifi)
     var draft by remember(editingWifi, savedProfile) { mutableStateOf(savedProfile) }
     val dirty = draft.normalized() != savedProfile
@@ -101,6 +123,15 @@ internal fun PlaybackLabDialogV2(
         } else {
             onUpdateSettings(settings.withProfileFor(editingWifi, safe))
         }
+        legacyLabStore.update(
+            legacyLabState.configFor(editingWifi).copy(
+                prewarmEnabled = safe.prewarmEnabled,
+                delaySeconds = safe.resourcePrewarmDelaySeconds,
+                resourceDepth = safe.resourcePrewarmDepth.coerceAtLeast(1),
+                suppressControlsOnAutoNext = safe.suppressControlsOnAutoNext,
+            ).normalized(),
+            forWifi = editingWifi,
+        )
         draft = safe
         actionNote = "参数已应用并保存到${if (editingWifi) "Wi-Fi" else "移动数据"}配置"
     }
@@ -498,6 +529,27 @@ internal fun PlaybackLabDialogV2(
                             }
                         }
                     }
+                    HorizontalDivider(color = LabDividerV2)
+                    PlaybackLabAdvancedControlsV2(
+                        config = legacyLabState.configFor(editingWifi),
+                        stats = labStats,
+                        onApply = { next ->
+                            val safe = next.normalized()
+                            legacyLabStore.update(
+                                safe.copy(
+                                    prewarmEnabled = savedProfile.prewarmEnabled,
+                                    delaySeconds = savedProfile.resourcePrewarmDelaySeconds,
+                                    resourceDepth = savedProfile.resourcePrewarmDepth.coerceAtLeast(1),
+                                    suppressControlsOnAutoNext = savedProfile.suppressControlsOnAutoNext,
+                                ).normalized(),
+                                forWifi = editingWifi,
+                            )
+                            actionNote = "高级缓存参数已应用到${if (editingWifi) "Wi-Fi" else "移动数据"}配置"
+                        },
+                        onClearRam = onClearMediaRamCache,
+                        onClearDisk = onClearMediaDiskCache,
+                        onClearHomeSnapshot = onClearHomeColdStartCache,
+                    )
                     if (actionNote.isNotBlank()) Text(actionNote, color = LabGoldV2, fontSize = 11.sp)
                 }
                 HorizontalDivider(color = LabDividerV2)
