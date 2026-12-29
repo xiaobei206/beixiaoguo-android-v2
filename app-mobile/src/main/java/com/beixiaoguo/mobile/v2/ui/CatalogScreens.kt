@@ -311,6 +311,9 @@ fun SearchScreenV2(
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
     var hotBoards by remember { mutableStateOf(emptyList<HotBoardV2>()) }
     var fallbackHotTerms by remember { mutableStateOf(emptyList<String>()) }
+    var hotLoading by remember { mutableStateOf(false) }
+    var hotError by remember { mutableStateOf("") }
+    var hotReloadKey by remember { mutableIntStateOf(0) }
     var selectedHotBoard by rememberSaveable { mutableIntStateOf(0) }
     var results by remember { mutableStateOf(CatalogPageV2(emptyList())) }
     var cursor by remember { mutableStateOf("") }
@@ -320,11 +323,24 @@ fun SearchScreenV2(
     var searchRequestId by remember { mutableIntStateOf(0) }
     val gridState = rememberLazyGridState()
 
-    LaunchedEffect(Unit) {
-        val hotRaw = runCatching { catalog.hotSearchJson() }.getOrDefault("")
-        hotBoards = CatalogPayloadParserV2.parseHotBoards(hotRaw)
-        fallbackHotTerms = parseHotSearchTermsV2(hotRaw)
-        suggestions = runCatching { parseSuggestionTermsV2(catalog.searchSuggestionsJson("")) }.getOrDefault(emptyList())
+    LaunchedEffect(hotReloadKey) {
+        hotLoading = true
+        hotError = ""
+        try {
+            val hotRaw = catalog.hotSearchJson()
+            hotBoards = CatalogPayloadParserV2.parseHotBoards(hotRaw)
+            fallbackHotTerms = CatalogPayloadParserV2.parseHotTerms(hotRaw)
+            if (hotBoards.isEmpty() && fallbackHotTerms.isEmpty()) {
+                hotError = "热搜榜暂未返回可展示数据"
+            }
+        } catch (failure: Exception) {
+            hotError = "热搜榜加载失败（${failure.javaClass.simpleName}）"
+        } finally {
+            hotLoading = false
+        }
+        suggestions = runCatching {
+            CatalogPayloadParserV2.parseHotTerms(catalog.searchSuggestionsJson(""), "suggestions")
+        }.getOrDefault(emptyList())
     }
     LaunchedEffect(query) {
         if (query.isBlank()) {
@@ -460,16 +476,39 @@ fun SearchScreenV2(
                             onToggleFavorite = { viewModel.toggleFavorite(ranked.card) },
                         )
                     }
-                } else if (hotBoards.isEmpty()) {
+                } else if (hotLoading && fallbackHotTerms.isEmpty()) {
+                    fullLine("hot-board-loading") {
+                        Text("正在加载热搜榜…", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp))
+                    }
+                } else if (fallbackHotTerms.isNotEmpty()) {
                     fullLine("hot-board-fallback") {
-                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                            Text("热门搜索", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(fallbackHotTerms, key = { it }) { term ->
-                                    FilterChipPill(term, false) { submitSearch(term) }
+                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("大家在搜", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(bottom = 6.dp))
+                            fallbackHotTerms.take(20).forEachIndexed { index, term ->
+                                Row(
+                                    Modifier.fillMaxWidth().clickable { submitSearch(term) }.padding(vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text((index + 1).toString().padStart(2, '0'), color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold, modifier = Modifier.width(30.dp))
+                                    Text(term, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
+                    }
+                } else if (hotError.isNotBlank()) {
+                    fullLine("hot-board-error") {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(hotError, color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = { hotReloadKey++ }) { Text("重试加载热搜") }
+                        }
+                    }
+                } else {
+                    fullLine("hot-board-empty") {
+                        EmptyView(Icons.Outlined.StarOutline, "暂时没有热搜数据", "仍可直接输入剧名搜索")
                     }
                 }
             }
@@ -562,21 +601,8 @@ private fun parseRankContentGroupsV2(raw: String): List<RankContentGroupV2> {
     return output.values.toList()
 }
 
-private fun parseHotSearchTermsV2(raw: String): List<String> {
-    val root = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
-    val values = linkedSetOf<String>()
-    val guesses = root.optJSONArray("guesses") ?: JSONArray()
-    for (i in 0 until guesses.length()) guesses.optJSONObject(i)?.optString("title")?.trim()?.takeIf { it.isNotBlank() }?.let(values::add)
-    return values.take(16)
-}
-private fun parseSuggestionTermsV2(raw: String): List<String> {
-    val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
-    return buildList { for (i in 0 until minOf(array.length(), 30)) {
-        val item = array.optJSONObject(i) ?: continue
-        val term = item.optString("text").ifBlank { item.optString("keyword") }.trim()
-        if (term.isNotBlank() && term !in this) add(term.take(80))
-    } }
-}
+private fun parseHotSearchTermsV2(raw: String): List<String> = CatalogPayloadParserV2.parseHotTerms(raw)
+private fun parseSuggestionTermsV2(raw: String): List<String> = CatalogPayloadParserV2.parseHotTerms(raw, "suggestions")
 private fun shiftDateV2(raw: String, amount: Int): String {
     val calendar = Calendar.getInstance()
     calendar.time = SimpleDateFormat("yyyyMMdd", Locale.ROOT).parse(raw) ?: Date()
