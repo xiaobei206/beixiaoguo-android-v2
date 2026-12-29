@@ -4,8 +4,9 @@ package com.beixiaoguo.mobile.v2
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -300,8 +301,8 @@ fun MobileShellV2(
     AnimatedVisibility(
         visible = fullscreenSession != null,
         modifier = Modifier.fillMaxSize(),
-        enter = slideInVertically { it },
-        exit = slideOutVertically { it },
+        enter = fadeIn(tween(150)),
+        exit = fadeOut(tween(130)),
     ) {
         val activeSession = fullscreenSession
         if (activeSession != null) {
@@ -329,6 +330,9 @@ fun MobileShellV2(
                 },
                 onCheckUpdate = onCheckUpdate,
                 onUpdatePlaybackSettings = { updated -> uiScope.launch { libraryStore.updatePlaybackSettings(updated) } },
+                onApplyNetworkProfile = { forWifi, profile ->
+                    uiScope.launch { libraryStore.updateNetworkProfile(forWifi, profile) }
+                },
                 watchedEpisodeIndices = records[activeSession.card.hardKey]?.watchedEpisodeIndices.orEmpty(),
             )
         }
