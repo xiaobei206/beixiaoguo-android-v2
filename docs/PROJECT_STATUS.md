@@ -1,6 +1,6 @@
 # 项目状态与完成度
 
-检查日期：2026-12-30。当前 `main` 正在收口 Core v1.0.2 集成，手机与 TV 默认开发版本同步升至 `2.0.0-alpha.16` / versionCode `16`。Core AAR 获取脚本已改为默认解析最新稳定正式 Release，通过 GitHub API asset SHA-256、Release `SHA256SUMS.txt`、AAR 必需 JNI 条目和精确 Core commit 进行校验，并输出 provenance。播放实验室新增 Core 原生每路媒体 Range 缓存上限（0–8 MiB），该设置按 Wi-Fi/移动数据分别持久化，切换生效配置时调用 v1.0.2 的真实 ABI，并在诊断里显示配置/运行状态。近期源码还补回详情简介展开/空分集/全部不可播提示、榜单/新剧/搜索续页失败重试并保留 cursor、最近设备接力结果持久化、播放器 Stats for nerds 的 RAM/预取/闪存指标；这些改动仍需最新 HEAD CI 和设备验收分别确认。签名 Release workflow 已调整为读取与 Android 源码 SHA 精确匹配的成功 CI artifact 中的 Core provenance，再固定同一 Core tag/source SHA 构建，避免 `latest` 漂移。当前 CI 必须以与最新 main HEAD 完全一致的 Actions run 为准；本文件不把旧 SHA 的 CI 当成当前通过证明。手机/TV 画面、真实播放、遥控器、接力、安装升级仍需目标设备记录。
+检查日期：2026-12-30。当前 `main` 正在收口 Core v1.0.2 集成，手机与 TV 默认开发版本同步升至 `2.0.0-alpha.17` / versionCode `17`。Core AAR 获取脚本已改为默认解析最新稳定正式 Release，通过 GitHub API asset SHA-256、Release `SHA256SUMS.txt`、AAR 必需 JNI 条目和精确 Core commit 进行校验，并输出 provenance。播放实验室新增 Core 原生每路媒体 Range 缓存上限（0–8 MiB），该设置按 Wi-Fi/移动数据分别持久化，切换生效配置时调用 v1.0.2 的真实 ABI，并在诊断里显示配置/运行状态。近期源码还补回详情简介展开/空分集分段/当前分段不可播提示、榜单/新剧/搜索续页失败重试并保留 cursor 和隔离过期回包、最近设备接力结果持久化、播放器 Stats for nerds 的 RAM/预取/闪存指标；这些改动仍需最新 HEAD CI 和设备验收分别确认。签名 Release workflow 已调整为读取与 Android 源码 SHA 精确匹配的成功 CI artifact 中的 Core provenance，再固定同一 Core tag/source SHA 构建，避免 `latest` 漂移。当前 CI 必须以与最新 main HEAD 完全一致的 Actions run 为准；本文件不把旧 SHA 的 CI 当成当前通过证明。手机/TV 画面、真实播放、遥控器、接力、安装升级仍需目标设备记录。
 
 ## 历史审计快照（2026-12-29；以下 alpha.9/alpha.7 记录不代表当前 HEAD）
 
@@ -41,7 +41,7 @@ V2 的工程结构、Core V2 接入、单测和 APK 自动构建已有可用基�
 
 ## 历史自动化证据（不代替当前 HEAD CI）
 
-[Android V2 CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996) 的 `head_sha` 精确匹配历史 alpha.7 源码 `291dbc8cc5b548ee5670b45602775715d2852edb`。它只证明该历史提交的自动化结果，不得作为 alpha.16 / Core v1.0.2 当前构建的 CI 证据：
+[Android V2 CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996) 的 `head_sha` 精确匹配历史 alpha.7 源码 `291dbc8cc5b548ee5670b45602775715d2852edb`。它只证明该历史提交的自动化结果，不得作为 alpha.17 / Core v1.0.2 当前构建的 CI 证据：
 
 - 获取并校验当时固定的 Core V2 AAR 与 provenance；
 - 执行单元测试；
