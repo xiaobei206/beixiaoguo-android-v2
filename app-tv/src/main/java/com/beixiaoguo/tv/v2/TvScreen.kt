@@ -89,7 +89,10 @@ fun TvScreen(viewModel: TvViewModel, handoffNetwork: LanHandoffNetworkV2? = null
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val discoveredDevices = handoffNetwork?.devices?.collectAsState()?.value.orEmpty()
+    val emptyDiscoveredDevicesFlow = remember {
+        kotlinx.coroutines.flow.MutableStateFlow<List<HandoffDeviceV2>>(emptyList())
+    }
+    val discoveredDevices by (handoffNetwork?.devices ?: emptyDiscoveredDevicesFlow).collectAsState()
     val diagnosticTargets = discoveredDevices.filter {
         it.serviceType.trim().equals(LanHandoffNetworkV2.DIAGNOSTIC_SERVICE_TYPE, ignoreCase = true)
     }
@@ -595,7 +598,10 @@ private fun TvImmersivePlayerOverlay(
 ) {
     val state by viewModel.state.collectAsState()
     val snapshot by viewModel.playerSnapshot.collectAsState()
-    val devices = handoffNetwork?.devices?.collectAsState()?.value.orEmpty()
+    val emptyDevicesFlow = remember {
+        kotlinx.coroutines.flow.MutableStateFlow<List<HandoffDeviceV2>>(emptyList())
+    }
+    val devices by (handoffNetwork?.devices ?: emptyDevicesFlow).collectAsState()
     val activity = LocalContext.current as? Activity
     val scope = rememberCoroutineScope()
     var handoffStatus by remember { mutableStateOf("") }
