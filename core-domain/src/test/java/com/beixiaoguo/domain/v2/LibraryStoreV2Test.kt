@@ -69,6 +69,55 @@ class LibraryStoreV2Test {
     }
 
     @Test
+    fun playbackLabProfilesPersistIndependentlyForWifiAndMobileData() = runBlocking {
+        val file = File(temporaryFolder.root, "playback-lab-profiles.json")
+        val store = LibraryStoreV2(file, debounceMs = 60_000L, ioDispatcher = Dispatchers.IO)
+
+        store.updatePlaybackSettings(
+            LibraryPlaybackSettingsV2(
+                speed = 1.5f,
+                preferredVariantLabel = "720p",
+                prewarmEnabled = true,
+                resourcePrewarmDepth = 1,
+                activeNetworkIsWifi = false,
+            ),
+        )
+        store.updatePlaybackSettings(
+            store.playbackSettings.value.withActiveProfile(true).copy(
+                speed = 2.75f,
+                preferredVariantLabel = "1080p",
+                prewarmEnabled = true,
+                resourcePrewarmDepth = 3,
+            ),
+        )
+        assertTrue(store.playbackSettings.value.activeNetworkIsWifi)
+        assertEquals(2.75f, store.playbackSettings.value.speed)
+        assertEquals(3, store.playbackSettings.value.resourcePrewarmDepth)
+
+        val mobile = store.playbackSettings.value.withActiveProfile(false)
+        assertFalse(mobile.activeNetworkIsWifi)
+        assertEquals(1.5f, mobile.speed)
+        assertEquals("720p", mobile.preferredVariantLabel)
+        assertEquals(1, mobile.resourcePrewarmDepth)
+        store.updatePlaybackSettings(mobile)
+        store.flushNow()
+
+        val restored = LibraryStoreV2(file, debounceMs = 60_000L, ioDispatcher = Dispatchers.IO)
+        restored.restore()
+        assertFalse(restored.playbackSettings.value.activeNetworkIsWifi)
+        assertEquals(1.5f, restored.playbackSettings.value.speed)
+        val restoredWifi = restored.playbackSettings.value.withActiveProfile(true)
+        assertTrue(restoredWifi.activeNetworkIsWifi)
+        assertEquals(2.75f, restoredWifi.speed)
+        assertEquals("1080p", restoredWifi.preferredVariantLabel)
+        assertEquals(3, restoredWifi.resourcePrewarmDepth)
+        assertTrue(restoredWifi.prewarmEnabled)
+
+        store.closeAndFlush()
+        restored.closeAndFlush()
+    }
+
+    @Test
     fun playbackProgressUpdatePreservesExistingLibraryMetadata() {
         val original = LibraryRecord(
             workId = "source:work-1",
