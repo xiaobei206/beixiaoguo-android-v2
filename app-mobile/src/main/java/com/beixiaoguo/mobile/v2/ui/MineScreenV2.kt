@@ -186,6 +186,8 @@ fun MineScreenV2(
     onDiagnosticsEnabledChange: (Boolean) -> Unit,
     diagnosticInboxRevision: Int,
     onCreateHandoffDiscovery: () -> LanHandoffNetworkV2? = { null },
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    onThemeModeChange: (AppThemeMode) -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -221,8 +223,13 @@ fun MineScreenV2(
         val active = diagnosticDiscoveryNetwork
         onDispose { active?.close() }
     }
-    val diagnosticPeers = diagnosticDiscoveryNetwork?.devices?.collectAsState()?.value.orEmpty()
-        .filter { it.serviceType.trim().equals(LanHandoffNetworkV2.DIAGNOSTIC_SERVICE_TYPE, ignoreCase = true) }
+    val emptyDiagnosticPeersFlow = remember {
+        kotlinx.coroutines.flow.MutableStateFlow<List<com.beixiaoguo.player.v2.HandoffDeviceV2>>(emptyList())
+    }
+    val discoveredDiagnosticDevices by (diagnosticDiscoveryNetwork?.devices ?: emptyDiagnosticPeersFlow).collectAsState()
+    val diagnosticPeers = discoveredDiagnosticDevices.filter {
+        it.serviceType.trim().equals(LanHandoffNetworkV2.DIAGNOSTIC_SERVICE_TYPE, ignoreCase = true)
+    }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) scope.launch {
             val raw = runCatching { libraryStore.exportBackupJson() }.getOrElse { message = "导出失败：" + it.javaClass.simpleName; return@launch }
@@ -286,7 +293,19 @@ fun MineScreenV2(
                     Icon(Icons.Filled.MoreVert, contentDescription = "更多")
                 }
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                    DropdownMenuItem(text = { Text("播放引擎设置") }, onClick = { menuExpanded = false; settingsDialog = true })
+                    DropdownMenuItem(text = { Text("播放实验室") }, onClick = { menuExpanded = false; settingsDialog = true })
+                    DropdownMenuItem(
+                        text = { Text("主题外观：${themeMode.label}") },
+                        onClick = {
+                            val next = when (themeMode) {
+                                AppThemeMode.SYSTEM -> AppThemeMode.DARK
+                                AppThemeMode.DARK -> AppThemeMode.LIGHT
+                                AppThemeMode.LIGHT -> AppThemeMode.SYSTEM
+                            }
+                            onThemeModeChange(next)
+                            menuExpanded = false
+                        },
+                    )
                     DropdownMenuItem(text = { Text("检查更新") }, onClick = { menuExpanded = false; onCheckUpdate() })
                     MineMenuSwitchRow(
                         label = "局域网接力",
@@ -402,6 +421,13 @@ fun MineScreenV2(
                     .getOrElse { "读取 Core V2 状态失败：" + it.javaClass.simpleName }
             }
         },
+        onClearCatalogCache = { catalog.clearMemoryCaches() },
+        onResetNetworkPool = {
+            scope.launch {
+                runCatching { viewModel.resetNetworkPool() }
+                    .onFailure { message = "重置网络池失败：" + it.javaClass.simpleName }
+            }
+        },
         onDismiss = { settingsDialog = false },
     )
     if (backupDialog) AlertDialog(
@@ -465,6 +491,7 @@ fun MineScreenV2(
         },
         targets = diagnosticPeers,
         sendStatus = diagnosticSendStatus,
+        onRunSelfCheck = { progress -> viewModel.runDiagnosticsSelfCheck(progress) },
         onSendToPhone = { target ->
             val network = diagnosticDiscoveryNetwork
             if (network == null) {
