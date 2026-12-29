@@ -95,7 +95,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -185,6 +184,7 @@ fun MineScreenV2(
     diagnosticsEnabled: Boolean,
     onDiagnosticsEnabledChange: (Boolean) -> Unit,
     diagnosticInboxRevision: Int,
+    onCreateHandoffDiscovery: () -> LanHandoffNetworkV2? = { null },
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -197,6 +197,8 @@ fun MineScreenV2(
     var resetConfirm by remember { mutableStateOf(false) }
     var diagnosticsVisible by remember { mutableStateOf(false) }
     var diagnosticReport by remember { mutableStateOf("") }
+    var diagnosticSendStatus by remember { mutableStateOf("") }
+    var diagnosticDiscoveryNetwork by remember { mutableStateOf<LanHandoffNetworkV2?>(null) }
     var inboxVisible by remember { mutableStateOf(false) }
     var localInboxRevision by remember { mutableIntStateOf(0) }
     var confirmClearInbox by remember { mutableStateOf(false) }
@@ -204,6 +206,19 @@ fun MineScreenV2(
     var decoderDetails by remember { mutableStateOf("") }
     var licenseVisible by remember { mutableStateOf(false) }
     var licenseText by remember { mutableStateOf("") }
+    LaunchedEffect(diagnosticsVisible) {
+        if (diagnosticsVisible) {
+            if (diagnosticDiscoveryNetwork == null) {
+                diagnosticDiscoveryNetwork = runCatching { onCreateHandoffDiscovery() }.getOrNull()
+            }
+        } else {
+            diagnosticDiscoveryNetwork?.close()
+            diagnosticDiscoveryNetwork = null
+            diagnosticSendStatus = ""
+        }
+    }
+    val diagnosticPeers = diagnosticDiscoveryNetwork?.devices?.collectAsState()?.value.orEmpty()
+        .filter { it.serviceType.trim().equals(LanHandoffNetworkV2.DIAGNOSTIC_SERVICE_TYPE, ignoreCase = true) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) scope.launch {
             val raw = runCatching { libraryStore.exportBackupJson() }.getOrElse { message = "导出失败：" + it.javaClass.simpleName; return@launch }
@@ -443,6 +458,23 @@ fun MineScreenV2(
                 }.take(16000)
             }.getOrElse { "读取解码器列表失败：" + it.javaClass.simpleName }
             decoderDialogVisible = true
+        },
+        targets = diagnosticPeers,
+        sendStatus = diagnosticSendStatus,
+        onSendToPhone = { target ->
+            val network = diagnosticDiscoveryNetwork
+            if (network == null) {
+                diagnosticSendStatus = "局域网发现尚未启动"
+            } else {
+                diagnosticSendStatus = "正在发送到 ${target.displayName}…"
+                scope.launch {
+                    val result = runCatching { network.sendDiagnostic(target, diagnosticReport) }
+                    diagnosticSendStatus = result.fold(
+                        { reply -> if (reply.accepted) "已发送到 ${target.displayName}" else "发送失败：${reply.message}" },
+                        { error -> "发送失败：${error.javaClass.simpleName}" },
+                    )
+                }
+            }
         },
         onDismiss = { diagnosticsVisible = false },
     )

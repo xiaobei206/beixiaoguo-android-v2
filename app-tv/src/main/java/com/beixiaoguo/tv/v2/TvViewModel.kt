@@ -55,6 +55,7 @@ data class TvUiState(
     val query: String = "",
     val searchResults: List<WorkCardV2> = emptyList(),
     val searchLoading: Boolean = false,
+    val searchHasMore: Boolean = false,
     val searchError: String = "",
     val searchSubmittedQuery: String = "",
     val searchSuggestions: List<String> = emptyList(),
@@ -297,13 +298,16 @@ class TvViewModel(
             mutableState.value = mutableState.value.copy(
                 searchResults = emptyList(),
                 searchLoading = false,
+                searchHasMore = false,
                 searchError = "",
                 searchSubmittedQuery = "",
             )
+            searchCursor = ""
             return
         }
+        searchCursor = ""
         viewModelScope.launch {
-            mutableState.value = mutableState.value.copy(searchLoading = true, searchError = "")
+            mutableState.value = mutableState.value.copy(searchLoading = true, searchHasMore = false, searchResults = emptyList(), searchError = "")
             try {
                 awaitLibraryReady()
                 libraryStore.addSearchHistory(query)
@@ -312,6 +316,7 @@ class TvViewModel(
                 mutableState.value = mutableState.value.copy(
                     searchResults = page.items.filterNot { it.hardKey in libraryStore.notInterestedWorkIds.value },
                     searchLoading = false,
+                    searchHasMore = page.hasMore && page.cursor.isNotBlank(),
                     searchError = "",
                     searchSubmittedQuery = query,
                     searchSuggestions = emptyList(),
@@ -319,7 +324,38 @@ class TvViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.value = mutableState.value.copy(searchLoading = false, searchError = "搜索失败（" + error.javaClass.simpleName + "）")
+                searchCursor = ""
+                mutableState.value = mutableState.value.copy(searchLoading = false, searchHasMore = false, searchError = "搜索失败（" + error.javaClass.simpleName + "）")
+            }
+        }
+    }
+
+    fun loadMoreSearch() {
+        val snapshot = mutableState.value
+        val query = snapshot.searchSubmittedQuery
+        val cursor = searchCursor
+        if (snapshot.searchLoading || !snapshot.searchHasMore || query.isBlank() || cursor.isBlank()) return
+        viewModelScope.launch {
+            mutableState.value = mutableState.value.copy(searchLoading = true, searchError = "")
+            try {
+                val page = catalog.searchPage(query, cursor)
+                if (mutableState.value.searchSubmittedQuery != query) return@launch
+                val current = mutableState.value
+                val ignored = libraryStore.notInterestedWorkIds.value
+                val known = current.searchResults.map { it.hardKey }.toMutableSet()
+                val appended = page.items.filterNot { it.hardKey in ignored }.filter { known.add(it.hardKey) }
+                val nextCursor = page.cursor.takeIf { it.isNotBlank() && it != cursor }.orEmpty()
+                searchCursor = nextCursor
+                mutableState.value = current.copy(
+                    searchResults = current.searchResults + appended,
+                    searchLoading = false,
+                    searchHasMore = page.hasMore && nextCursor.isNotBlank(),
+                    searchError = "",
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.value = mutableState.value.copy(searchLoading = false, searchError = "继续加载失败（" + error.javaClass.simpleName + "）")
             }
         }
     }

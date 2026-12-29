@@ -89,6 +89,10 @@ fun TvScreen(viewModel: TvViewModel, handoffNetwork: LanHandoffNetworkV2? = null
     val state by viewModel.state.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val discoveredDevices = handoffNetwork?.devices?.collectAsState()?.value.orEmpty()
+    val diagnosticTargets = discoveredDevices.filter {
+        it.serviceType.trim().equals(LanHandoffNetworkV2.DIAGNOSTIC_SERVICE_TYPE, ignoreCase = true)
+    }
     var immersive by remember { mutableStateOf(false) }
     var diagnostics by remember { mutableStateOf("") }
     var diagnosticsVisible by remember { mutableStateOf(false) }
@@ -180,6 +184,20 @@ fun TvScreen(viewModel: TvViewModel, handoffNetwork: LanHandoffNetworkV2? = null
             if (diagnosticsVisible) {
                 TvDiagnosticsOverlay(
                     text = diagnostics,
+                    targets = diagnosticTargets,
+                    onSendToPhone = { target ->
+                        scope.launch {
+                            val current = handoffNetwork
+                            val result = runCatching {
+                                current?.sendDiagnostic(target, diagnostics)
+                                    ?: throw IllegalStateException("TV 局域网服务不可用")
+                            }
+                            handoffMessage = result.fold(
+                                { reply -> if (reply.accepted) "诊断报告已发送到 ${target.displayName}" else "发送诊断失败：${reply.message}" },
+                                { error -> "发送诊断失败：${error.javaClass.simpleName}" },
+                            )
+                        }
+                    },
                     onDismiss = { diagnosticsVisible = false },
                     onCopy = {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -274,6 +292,11 @@ private fun TvSearchPage(
                     onToggleFavorite = { viewModel.toggleFavorite(card) },
                     onToggleFollowing = { viewModel.toggleFollowing(card) },
                 )
+            }
+        }
+        if (state.searchHasMore) {
+            Button(onClick = viewModel::loadMoreSearch, enabled = !state.searchLoading) {
+                Text(if (state.searchLoading) "加载中…" else "加载更多搜索结果")
             }
         }
     }
@@ -849,14 +872,30 @@ private fun TvImmersivePlayerOverlay(
 }
 
 @Composable
-private fun TvDiagnosticsOverlay(text: String, onDismiss: () -> Unit, onCopy: () -> Unit) {
+private fun TvDiagnosticsOverlay(
+    text: String,
+    targets: List<HandoffDeviceV2>,
+    onSendToPhone: (HandoffDeviceV2) -> Unit,
+    onDismiss: () -> Unit,
+    onCopy: () -> Unit,
+) {
     Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
         Column(
             Modifier.fillMaxWidth(0.82f).background(Color(0xFF1D2026), RoundedCornerShape(12.dp)).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text("TV 诊断报告（按需生成）", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text(text, color = Color.LightGray, fontSize = 11.sp, modifier = Modifier.fillMaxWidth().height(300.dp).verticalScroll(rememberScrollState()))
+            Text(text, color = Color.LightGray, fontSize = 11.sp, modifier = Modifier.fillMaxWidth().height(270.dp).verticalScroll(rememberScrollState()))
+            if (targets.isNotEmpty()) {
+                Text("发送到手机诊断收件箱", color = Color(0xFF9BD66E), fontSize = 12.sp)
+                targets.forEach { target ->
+                    Button(onClick = { onSendToPhone(target) }, modifier = Modifier.fillMaxWidth()) {
+                        Text("发送到 ${target.displayName}", maxLines = 1)
+                    }
+                }
+            } else {
+                Text("未发现已开启诊断接收的手机。", color = Color.LightGray, fontSize = 11.sp)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onCopy) { Text("复制报告") }
                 OutlinedButton(onClick = onDismiss) { Text("关闭") }

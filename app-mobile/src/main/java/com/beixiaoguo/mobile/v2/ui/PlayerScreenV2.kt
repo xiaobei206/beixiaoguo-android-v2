@@ -113,7 +113,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.draw.graphicsLayer
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
@@ -234,6 +234,7 @@ fun FullscreenPlayerScreenV2(
     var searchSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     var playbackLabVisible by remember { mutableStateOf(false) }
     var playbackLabRuntimeStatus by remember { mutableStateOf("打开播放实验室后读取 Core V2 状态。") }
+    var compactSpeedMenuVisible by remember { mutableStateOf(false) }
     val playHandoffDevices = handoffDevices.filterNot { it.serviceType.trim().lowercase().startsWith("_kaixinguo-diagnostic._tcp") }
     LaunchedEffect(handoffDialogVisible, handoffNetwork) {
         when {
@@ -333,15 +334,15 @@ fun FullscreenPlayerScreenV2(
     LaunchedEffect(session.episodeIndex) { episodeSegment = session.episodeIndex / 100 }
     LaunchedEffect(
         session.media.streamId, controlsVisible, playerState.isPlaying,
-        moreMenuExpanded, isSeeking, temporarilyFast, handoffDialogVisible,
+        moreMenuExpanded, compactSpeedMenuVisible, isSeeking, temporarilyFast, handoffDialogVisible,
         searchDialogVisible, episodesVisible, playbackLabVisible,
     ) {
-        if (controlsVisible && playerState.isPlaying && !moreMenuExpanded && !isSeeking &&
+        if (controlsVisible && playerState.isPlaying && !moreMenuExpanded && !compactSpeedMenuVisible && !isSeeking &&
             !temporarilyFast && !handoffDialogVisible && !searchDialogVisible &&
             !episodesVisible && !playbackLabVisible
         ) {
             delay(5_000L)
-            if (!moreMenuExpanded && !isSeeking && !temporarilyFast && !handoffDialogVisible &&
+            if (!moreMenuExpanded && !compactSpeedMenuVisible && !isSeeking && !temporarilyFast && !handoffDialogVisible &&
                 !searchDialogVisible && !episodesVisible && !playbackLabVisible
             ) controlsVisible = false
         }
@@ -644,6 +645,27 @@ fun FullscreenPlayerScreenV2(
                         activity?.requestedOrientation = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                     }) {
                         Icon(Icons.Filled.ScreenRotation, contentDescription = "切换横竖屏", tint = Color.White)
+                    }
+                    Box {
+                        TextButton(
+                            onClick = { compactSpeedMenuVisible = true; controlsVisible = true },
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 3.dp, vertical = 4.dp),
+                        ) { Text("%.1f×".format(Locale.ROOT, playbackSettings.speed), color = Color.White, fontSize = 11.sp, maxLines = 1) }
+                        DropdownMenu(
+                            expanded = compactSpeedMenuVisible,
+                            onDismissRequest = { compactSpeedMenuVisible = false },
+                        ) {
+                            listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f).forEach { speed ->
+                                DropdownMenuItem(
+                                    text = { Text("%.2g×".format(Locale.ROOT, speed)) },
+                                    onClick = {
+                                        compactSpeedMenuVisible = false
+                                        viewModel.setFullscreenSpeed(speed)
+                                        controlsVisible = true
+                                    },
+                                )
+                            }
+                        }
                     }
                     androidx.compose.material3.IconButton(onClick = { searchDialogVisible = true }) {
                         Icon(Icons.Filled.Search, contentDescription = "播中搜索", tint = Color.White)

@@ -251,6 +251,7 @@ fun MobileShellV2(
                         diagnosticsEnabled = diagnosticsEnabled,
                         onDiagnosticsEnabledChange = onDiagnosticsEnabledChange,
                         diagnosticInboxRevision = diagnosticInboxRevision,
+                        onCreateHandoffDiscovery = onCreateHandoffDiscovery,
                     )
                     }
                 }

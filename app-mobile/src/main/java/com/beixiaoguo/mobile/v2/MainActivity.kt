@@ -255,6 +255,7 @@ class MainActivity : ComponentActivity() {
                 discoveredServiceTypes = setOf(
                     LanHandoffNetworkV2.TV_SERVICE_TYPE,
                     LanHandoffNetworkV2.PHONE_SERVICE_TYPE,
+                    LanHandoffNetworkV2.DIAGNOSTIC_SERVICE_TYPE,
                 ),
                 displayName = com.beixiaoguo.mobile.v2.cast.RelayDeviceNames.currentPhoneModel(),
                 deviceType = if (tablet) "tablet" else "phone",
