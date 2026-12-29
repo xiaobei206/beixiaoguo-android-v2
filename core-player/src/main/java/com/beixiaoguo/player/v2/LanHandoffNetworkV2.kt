@@ -324,20 +324,29 @@ class LanHandoffNetworkV2(
             override fun onDiscoveryStopped(type: String) = Unit
             override fun onStartDiscoveryFailed(type: String, errorCode: Int) {
                 runCatching { nsd.stopServiceDiscovery(this) }
-                discoveryListeners.remove(type, this)
+                discoveryListeners.remove(serviceType, this)
+                if (type.isNotBlank()) discoveryListeners.remove(type, this)
             }
             override fun onStopDiscoveryFailed(type: String, errorCode: Int) {
                 runCatching { nsd.stopServiceDiscovery(this) }
             }
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                if (!started.get() || normalizeType(serviceInfo.serviceType) != normalizeType(serviceType)) return
-                enqueueResolve(serviceInfo, serviceType)
+                runCatching {
+                    val foundType = serviceInfo.serviceType.orEmpty()
+                    if (started.get() && foundType.isNotBlank() &&
+                        normalizeType(foundType) == normalizeType(serviceType)
+                    ) enqueueResolve(serviceInfo, serviceType)
+                }
             }
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                val lostType = normalizeType(serviceInfo.serviceType)
-                val lostName = serviceInfo.serviceName
-                mutableDevices.value = mutableDevices.value.filterNot {
-                    normalizeType(it.serviceType) == lostType && it.serviceName == lostName
+                runCatching {
+                    val lostType = normalizeType(serviceInfo.serviceType.orEmpty())
+                    val lostName = serviceInfo.serviceName.orEmpty()
+                    if (lostName.isNotBlank()) {
+                        mutableDevices.value = mutableDevices.value.filterNot {
+                            normalizeType(it.serviceType) == lostType && it.serviceName == lostName
+                        }
+                    }
                 }
             }
         }
@@ -346,8 +355,10 @@ class LanHandoffNetworkV2(
             .onFailure { discoveryListeners.remove(serviceType, listener) }
     }
 
-    private fun resolveKey(serviceInfo: NsdServiceInfo, fallbackType: String): String =
-        normalizeType(serviceInfo.serviceType.ifBlank { fallbackType }) + "|" + serviceInfo.serviceName
+    private fun resolveKey(serviceInfo: NsdServiceInfo, fallbackType: String): String {
+        val safeType = serviceInfo.serviceType.orEmpty().ifBlank { fallbackType }
+        return normalizeType(safeType) + "|" + serviceInfo.serviceName.orEmpty()
+    }
 
     private fun enqueueResolve(serviceInfo: NsdServiceInfo, fallbackType: String) {
         val key = resolveKey(serviceInfo, fallbackType)
@@ -383,10 +394,12 @@ class LanHandoffNetworkV2(
                         if (!started.get()) return
                         val host = info.host ?: return
                         if (host.isLoopbackAddress || host.isAnyLocalAddress || info.port !in 1..65535) return
-                        val resolvedType = info.serviceType.ifBlank { fallbackType }
-                        val attributes = info.attributes
+                        val resolvedType = info.serviceType.orEmpty().ifBlank { fallbackType }
+                        val safeServiceName = info.serviceName.orEmpty()
+                        val attributes = info.attributes.orEmpty()
                         fun attr(name: String): String = attributes[name]?.toString(Charsets.UTF_8).orEmpty().take(120)
-                        val foundId = attr("deviceid").ifBlank { info.serviceName.take(120) }
+                        val foundId = attr("deviceid").ifBlank { safeServiceName.take(120) }
+                            .ifBlank { "${host.hostAddress}:${info.port}" }
                         if (foundId == deviceId) return
                         val inferred = when (normalizeType(resolvedType)) {
                             normalizeType(TV_SERVICE_TYPE) -> "tv"
@@ -395,13 +408,13 @@ class LanHandoffNetworkV2(
                         }
                         val baseDevice = HandoffDeviceV2(
                             deviceId = foundId,
-                            displayName = attr("label").ifBlank { attr("model") }.ifBlank { info.serviceName }.take(120),
+                            displayName = attr("label").ifBlank { attr("model") }.ifBlank { safeServiceName }.take(120),
                             shortCode = attr("code").ifBlank { foundId.takeLast(6) }.take(12),
                             host = host,
                             port = info.port,
                             serviceType = resolvedType,
                             deviceType = inferred,
-                            serviceName = info.serviceName,
+                            serviceName = safeServiceName,
                             manufacturer = attr("manufacturer"),
                             model = attr("model"),
                         )
@@ -413,6 +426,8 @@ class LanHandoffNetworkV2(
                                 if (enriched != null && enriched.deviceId != deviceId) updateDevice(enriched)
                             }
                         }
+                    } catch (_: Throwable) {
+                        // Malformed NSD metadata must not escape the system callback thread.
                     } finally {
                         finishResolveAndPump(key)
                     }
