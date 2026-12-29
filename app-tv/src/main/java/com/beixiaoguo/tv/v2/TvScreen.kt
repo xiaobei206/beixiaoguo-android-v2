@@ -123,6 +123,7 @@ fun TvScreen(viewModel: TvViewModel, handoffNetwork: LanHandoffNetworkV2? = null
                 TvImmersivePlayerOverlay(
                     viewModel = viewModel,
                     handoffNetwork = handoffNetwork,
+                    diagnosticsVisible = diagnosticsVisible,
                     onExitFullscreen = {
                         viewModel.pauseForBackground()
                         immersive = false
@@ -185,6 +186,10 @@ fun TvScreen(viewModel: TvViewModel, handoffNetwork: LanHandoffNetworkV2? = null
                 )
             }
             if (diagnosticsVisible) {
+                BackHandler {
+                    diagnosticsVisible = false
+                    diagnosticSendStatus = ""
+                }
                 TvDiagnosticsOverlay(
                     text = diagnostics,
                     targets = diagnosticTargets,
@@ -581,6 +586,7 @@ private fun TvShelfCardV2(
 private fun TvImmersivePlayerOverlay(
     viewModel: TvViewModel,
     handoffNetwork: LanHandoffNetworkV2?,
+    diagnosticsVisible: Boolean,
     onExitFullscreen: () -> Unit,
     onBuildDiagnostics: () -> Unit,
     onHandoffMessage: (String) -> Unit,
@@ -606,19 +612,21 @@ private fun TvImmersivePlayerOverlay(
         lastInteractionMs = SystemClock.elapsedRealtime()
     }
 
-    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
-    LaunchedEffect(controlsVisible) {
-        if (!controlsVisible) runCatching { focusRequester.requestFocus() }
+    LaunchedEffect(Unit) {
+        if (!diagnosticsVisible) runCatching { focusRequester.requestFocus() }
+    }
+    LaunchedEffect(controlsVisible, diagnosticsVisible) {
+        if (!controlsVisible && !diagnosticsVisible) runCatching { focusRequester.requestFocus() }
     }
     LaunchedEffect(
         controlsVisible, lastInteractionMs, state.playing, episodesVisible,
-        episodePickerVisible, qualityPickerVisible, speedPickerVisible, sliderDragging,
+        episodePickerVisible, qualityPickerVisible, speedPickerVisible, sliderDragging, diagnosticsVisible,
     ) {
         if (controlsVisible && state.playing && !episodePickerVisible && !qualityPickerVisible &&
-            !speedPickerVisible && !sliderDragging
+            !speedPickerVisible && !sliderDragging && !diagnosticsVisible
         ) {
             delay(5_000L)
-            if (!episodePickerVisible && !qualityPickerVisible && !speedPickerVisible && !sliderDragging) {
+            if (!episodePickerVisible && !qualityPickerVisible && !speedPickerVisible && !sliderDragging && !diagnosticsVisible) {
                 controlsVisible = false
                 episodesVisible = false
             }
