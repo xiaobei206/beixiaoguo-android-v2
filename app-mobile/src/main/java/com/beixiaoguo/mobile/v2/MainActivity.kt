@@ -315,7 +315,19 @@ class MainActivity : ComponentActivity() {
             appVersion = version,
         )
         handoffNetwork = network
-        network.start { request -> feed.acceptHandoff(request) }
+        network.start { request ->
+            val reply = feed.acceptHandoff(request)
+            com.beixiaoguo.mobile.v2.cast.PhoneHandoffResultRecordV2.record(
+                context = this@MainActivity,
+                deviceName = request.senderName,
+                episode = request.episode,
+                seriesId = request.seriesId,
+                success = reply.accepted,
+                outcomeUnknown = false,
+                message = reply.message.ifBlank { if (reply.accepted) "本机已开始播放" else "本机未能开始播放" },
+            )
+            reply
+        }
     }
 
     private fun createHandoffDiscoveryNetwork(): LanHandoffNetworkV2? {
