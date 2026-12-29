@@ -172,11 +172,22 @@ class FeedViewModel(
             libraryStore.playbackSettings.collect { settings ->
                 player.setSpeed(settings.speed)
                 mutableState.value = mutableState.value.copy(playbackSettings = settings)
-                if (!settings.prewarmEnabled || settings.resourcePrewarmDepth == 0) {
+                if (!settings.prewarmEnabled || !settings.warmupFirstFrameEnabled || settings.resourcePrewarmDepth == 0) {
                     player.snapshot.value.warmupKey.takeIf { it.isNotBlank() }?.let(player::discardIfBound)
                 }
                 resourcePrewarmTargetKey = ""
                 ensureWindow()
+                val session = mutableFullscreenPlayback.value
+                if (session != null) {
+                    if (!settings.autoplay || !settings.seamlessQueueEnabled) {
+                        if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
+                    } else {
+                        mobileQueue.startTracking(
+                            session.card, session.detail, session.episodeIndex, session.logicalKey, session.media,
+                            enabled = true,
+                        )
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -744,7 +755,11 @@ class FeedViewModel(
             if (!updated.autoplay) {
                 if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
             } else if (session != null) {
-                mobileQueue.startTracking(session.card, session.detail, session.episodeIndex, session.logicalKey, session.media, enabled = true)
+                mobileQueue.startTracking(
+                    session.card, session.detail, session.episodeIndex, session.logicalKey, session.media,
+                    enabled = libraryStore.playbackSettings.value.autoplay &&
+                        libraryStore.playbackSettings.value.seamlessQueueEnabled,
+                )
             }
         }
     }
@@ -956,7 +971,11 @@ class FeedViewModel(
             val updated = session.copy(media = replacement)
             mutableFullscreenPlayback.value = updated
             if (libraryStore.playbackSettings.value.autoplay) {
-                mobileQueue.startTracking(updated.card, updated.detail, updated.episodeIndex, key, replacement, enabled = true)
+                mobileQueue.startTracking(
+                    updated.card, updated.detail, updated.episodeIndex, key, replacement,
+                    enabled = libraryStore.playbackSettings.value.autoplay &&
+                        libraryStore.playbackSettings.value.seamlessQueueEnabled,
+                )
             }
         } else {
             val existing = preparedByKey[key]
@@ -1010,7 +1029,11 @@ class FeedViewModel(
         }
         loadDanmakuForMedia(card, media)
         if (libraryStore.playbackSettings.value.autoplay) {
-            mobileQueue.startTracking(card, detail, index, logicalKey, media, enabled = true)
+            mobileQueue.startTracking(
+                card, detail, index, logicalKey, media,
+                enabled = libraryStore.playbackSettings.value.autoplay &&
+                    libraryStore.playbackSettings.value.seamlessQueueEnabled,
+            )
         }
     }
 
