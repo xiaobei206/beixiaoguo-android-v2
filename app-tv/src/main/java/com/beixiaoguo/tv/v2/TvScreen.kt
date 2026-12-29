@@ -185,6 +185,7 @@ fun TvScreen(viewModel: TvViewModel, handoffNetwork: LanHandoffNetworkV2? = null
                 TvDiagnosticsOverlay(
                     text = diagnostics,
                     targets = diagnosticTargets,
+                    sendStatus = handoffMessage,
                     onSendToPhone = { target ->
                         scope.launch {
                             val current = handoffNetwork
@@ -875,6 +876,7 @@ private fun TvImmersivePlayerOverlay(
 private fun TvDiagnosticsOverlay(
     text: String,
     targets: List<HandoffDeviceV2>,
+    sendStatus: String,
     onSendToPhone: (HandoffDeviceV2) -> Unit,
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
@@ -895,6 +897,9 @@ private fun TvDiagnosticsOverlay(
                 }
             } else {
                 Text("未发现已开启诊断接收的手机。", color = Color.LightGray, fontSize = 11.sp)
+            }
+            if (sendStatus.isNotBlank()) {
+                Text(sendStatus, color = if (sendStatus.startsWith("发送诊断失败")) Color(0xFFFF9B9B) else Color(0xFF9BD66E), fontSize = 11.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onCopy) { Text("复制报告") }
@@ -954,8 +959,4 @@ private fun TvPlaybackClockText(
     }
 }
 
-private fun nextTvSpeedV2(current: Float): Float {
-    val values = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f)
-    val nearest = values.indices.minByOrNull { kotlin.math.abs(values[it] - current) } ?: 2
-    return values[(nearest + 1) % values.size]
-}
+
