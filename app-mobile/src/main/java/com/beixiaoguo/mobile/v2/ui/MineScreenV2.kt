@@ -441,7 +441,6 @@ fun MineScreenV2(
         onReadPlaybackLabStats = { viewModel.playbackLabStats() },
         onClearMediaRamCache = { viewModel.clearMediaRamCache() },
         onClearMediaDiskCache = { viewModel.clearMediaDiskCache() },
-        onClearPreparedResources = { viewModel.clearPrewarmedResources() },
         onClearHomeColdStartCache = { viewModel.clearHomeFeedCache() },
         onDismiss = { settingsDialog = false },
     )
