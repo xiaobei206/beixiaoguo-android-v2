@@ -64,6 +64,8 @@ private data class LabPresetV2(
     val autoplay: Boolean,
     val hideControlsOnAutoNext: Boolean,
     val speed: Float,
+    val prewarmEnabled: Boolean,
+    val resourcePrewarmDepth: Int,
 )
 private val LabMutedV2 = Color(0xFFB7B7B7)
 
@@ -76,13 +78,14 @@ internal fun PlaybackLabDialogV2(
     onDismiss: () -> Unit,
     onClearCatalogCache: (() -> Unit)? = null,
     onResetNetworkPool: (() -> Unit)? = null,
+    onClearPreparedResources: (() -> Unit)? = null,
 ) {
     var actionNote by remember { mutableStateOf("") }
     val presets = remember {
         listOf(
-            LabPresetV2("默认方案", "自动清晰度，兼容优先。", "", true, true, 1.0f),
-            LabPresetV2("高清流畅", "偏好 1080P，继续自动连播。", "1080p", true, true, 1.0f),
-            LabPresetV2("省流稳定", "偏好 720P，弱网场景更稳妥。", "720p", true, false, 1.0f),
+            LabPresetV2("默认方案", "自动清晰度、适度资源预热，兼容优先。", "", true, true, 1.0f, true, 1),
+            LabPresetV2("高清流畅", "偏好 1080P，最多提前解析 3 部后续资源。", "1080p", true, true, 1.0f, true, 3),
+            LabPresetV2("省流稳定", "偏好 720P，关闭主动资源预热以减少请求。", "720p", true, false, 1.0f, false, 0),
         )
     }
     val qualityOptions = listOf(
@@ -142,7 +145,9 @@ internal fun PlaybackLabDialogV2(
                     presets.forEach { preset ->
                         val selected = settings.preferredVariantLabel.equals(preset.preferredQuality, ignoreCase = true) &&
                             settings.autoplay == preset.autoplay &&
-                            settings.suppressControlsOnAutoNext == preset.hideControlsOnAutoNext
+                            settings.suppressControlsOnAutoNext == preset.hideControlsOnAutoNext &&
+                            settings.prewarmEnabled == preset.prewarmEnabled &&
+                            settings.resourcePrewarmDepth == preset.resourcePrewarmDepth
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable {
                                 onUpdateSettings(
@@ -151,6 +156,8 @@ internal fun PlaybackLabDialogV2(
                                         autoplay = preset.autoplay,
                                         suppressControlsOnAutoNext = preset.hideControlsOnAutoNext,
                                         speed = preset.speed,
+                                        prewarmEnabled = preset.prewarmEnabled,
+                                        resourcePrewarmDepth = preset.resourcePrewarmDepth,
                                     )
                                 )
                                 actionNote = "已套用「${preset.title}」"
@@ -183,7 +190,33 @@ internal fun PlaybackLabDialogV2(
                         }
                     }
                     HorizontalDivider(color = LabDividerV2)
-                    Text("清晰度偏好", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
+                    Text("网络配置", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
+                    Text("Wi-Fi 与移动数据分别保存播放参数；切换只改变当前实验室配置，不会修改系统网络。", color = LabMutedV2, fontSize = 11.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = settings.activeNetworkIsWifi,
+                            onClick = { if (!settings.activeNetworkIsWifi) onUpdateSettings(settings.withActiveProfile(true)) },
+                            label = { Text("Wi-Fi") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = LabPanelV2,
+                                labelColor = LabTextV2,
+                                selectedContainerColor = Color(0xFF292315),
+                                selectedLabelColor = LabGoldV2,
+                            ),
+                        )
+                        FilterChip(
+                            selected = !settings.activeNetworkIsWifi,
+                            onClick = { if (settings.activeNetworkIsWifi) onUpdateSettings(settings.withActiveProfile(false)) },
+                            label = { Text("移动数据") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = LabPanelV2,
+                                labelColor = LabTextV2,
+                                selectedContainerColor = Color(0xFF292315),
+                                selectedLabelColor = LabGoldV2,
+                            ),
+                        )
+                    }
+                    HorizontalDivider(color = LabDividerV2)
                     Text("清晰度偏好", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(qualityOptions, key = { it.first }) { (value, label) ->
@@ -236,6 +269,52 @@ internal fun PlaybackLabDialogV2(
                         steps = 44,
                         colors = labSliderColors,
                     )
+                    HorizontalDivider(color = LabDividerV2)
+                    Text("资源预热", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("主动预解析后续作品")
+                            Text(
+                                "只提前向 Core 解析后续作品的可播放资源，不下载整集视频；双槽首帧预热仍只作用于紧邻的下一部。",
+                                fontSize = 11.sp,
+                                color = LabMutedV2,
+                            )
+                        }
+                        Switch(
+                            checked = settings.prewarmEnabled,
+                            onCheckedChange = { enabled ->
+                                onUpdateSettings(settings.copy(
+                                    prewarmEnabled = enabled,
+                                    resourcePrewarmDepth = if (enabled && settings.resourcePrewarmDepth == 0) 1 else settings.resourcePrewarmDepth,
+                                ))
+                            },
+                            colors = labSwitchColors,
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("预解析深度", modifier = Modifier.weight(1f))
+                        Text(
+                            if (!settings.prewarmEnabled || settings.resourcePrewarmDepth == 0) "关闭"
+                            else "${settings.resourcePrewarmDepth} 部",
+                            color = LabGoldV2,
+                        )
+                    }
+                    Slider(
+                        value = settings.resourcePrewarmDepth.coerceIn(0, 3).toFloat(),
+                        onValueChange = { value ->
+                            val depth = kotlin.math.round(value).toInt().coerceIn(0, 3)
+                            onUpdateSettings(settings.copy(
+                                resourcePrewarmDepth = depth,
+                                prewarmEnabled = depth > 0,
+                            ))
+                        },
+                        valueRange = 0f..3f,
+                        steps = 2,
+                        enabled = settings.prewarmEnabled,
+                        colors = labSliderColors,
+                    )
+                    Text("0 = 关闭；1–3 = 预解析当前作品后最多 1–3 部。提前解析会增加瞬时 Core 请求和保留的流注册数量。", color = LabMutedV2, fontSize = 11.sp)
+                    HorizontalDivider(color = LabDividerV2)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.weight(1f)) {
                             Text("自动连播")
@@ -265,6 +344,12 @@ internal fun PlaybackLabDialogV2(
                             border = BorderStroke(1.dp, LabDividerV2),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = LabGoldV2),
                         ) { Text("刷新实时状态") }
+                        if (onClearPreparedResources != null) OutlinedButton(
+                            onClick = { onClearPreparedResources(); actionNote = "已清理当前未播放的预热资源" },
+                            modifier = Modifier.fillMaxWidth(),
+                            border = BorderStroke(1.dp, LabDividerV2),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = LabGoldV2),
+                        ) { Text("清理预热资源") }
                         if (onClearCatalogCache != null) OutlinedButton(
                             onClick = { onClearCatalogCache(); actionNote = "已清理内存目录缓存" },
                             modifier = Modifier.fillMaxWidth(),
