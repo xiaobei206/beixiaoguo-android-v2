@@ -1,6 +1,6 @@
 # 项目状态与完成度
 
-检查日期：2026-12-29。当前代码基线：`a713c0c0e62960e8e028076766525d5e96496378`，版本默认值为 `2.0.0-alpha.3` / versionCode `3`。该精确 SHA 对应 [Android V2 CI Run #113](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52450292415)，结果成功：固定 Core V2 AAR 校验、单元测试、手机 Debug/Release、TV Debug APK 构建、证据暂存与产物上传均通过。该 CI 结果适用于所列代码 SHA；本次文档更新仍会触发新的 CI。
+检查日期：2026-12-29。当前源码修复基线：`42f0022d18f66973e954bb0458bd081a1c456bc9`，默认版本为 `2.0.0-alpha.4` / versionCode `4`。该精确 SHA 对应 [Android V2 CI Run #123](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52460775998)，结果成功：固定 Core V2 AAR 校验、单元测试、手机 Debug/Release、TV Debug APK 构建、证据暂存与 APK 产物上传均通过。该结果针对所列源码 SHA；本文件本轮文档提交仍会触发自己的 CI。
 
 ## 当前结论
 
@@ -30,7 +30,7 @@ V2 的工程结构、Core V2 接入、单测和 APK 自动构建已有可用基�
 
 ## 自动化证据
 
-当前有效的自动化证据是 [Android V2 CI Run #113](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52450292415)，其 `head_sha` 精确匹配 `a713c0c0e62960e8e028076766525d5e96496378`。该 run 已通过：
+当前有效的源码自动化证据是 [Android V2 CI Run #123](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52460775998)，其 `head_sha` 精确匹配 `42f0022d18f66973e954bb0458bd081a1c456bc9`。该 run 已通过：
 
 - 获取并校验固定 Core V2 AAR 与 provenance；
 - 执行单元测试；
@@ -42,11 +42,11 @@ V2 的工程结构、Core V2 接入、单测和 APK 自动构建已有可用基�
 ## 本轮审计修复摘要（源码已提交；不等于实机 PASS）
 
 - **Feed/全屏播放器所有权（P0）**：全屏打开或 Feed 不可见时，Feed 的纹理更新、分页切集、预制媒体应用和 `ensureWindow()` 不再抢回活跃播放器；关闭全屏只在 Feed 仍可见时恢复推荐流准备。快速连点详情会取消旧加载任务；Feed 分页过滤“不感兴趣”条目。
-- **seek 预览资源与手势（P0）**：Feed 和全屏进度预览不再同步回收已交给 Compose 绘制的 Bitmap；预览引用仅置空并交给 GC，渲染前检查位图状态。全屏缩略图按竖屏/横屏比例生成及显示，拖动时暂停播放、保护控制栏并在结束/取消后按原状态恢复；水平 seek 不再叠加中心浮层，普通松手也不会抹掉切集提示。
+- **seek 预览资源与手势（P0）**：Feed 和全屏进度预览不再同步回收已交给 Compose 绘制的 Bitmap；预览引用仅置空并交给 GC，渲染前检查位图状态。第二轮再修正 `pointerInput` 陈旧闭包：纹理、进度、抓帧尺寸和回调均通过最新状态读取；竖屏/横屏分别按 144×256 / 192×108 抓帧；Feed 只在拖动时抓帧，并在退场时复位 scrub 状态。全屏 seek 与接力失败恢复使用显式 resume，避免用 toggle 反转播放状态。
 - **接力与诊断生命周期（P0/P1）**：播放器和“我的”页的临时 NSD 发现服务由 `DisposableEffect` 负责兜底关闭；诊断接收端使用稳定 deviceId 作为列表 key，局域网诊断服务跳过无意义的 `device_info` TCP 探测，并在服务 label 中加入手机型号。
 - **诊断状态和播放实验室（P1）**：播放实验室打开时自动读取诊断；诊断报告中增加双播放器池状态字段；TV 诊断发送回执与播放接力消息分离。
-- **TV 播放与交互（P1）**：选集/清晰度/倍速弹窗和 seek 拖动期间避免 5 秒自动隐藏；自动连播、上一集/下一集跳过不可播分集；详情加载失败在自动播放路径显示播放错误；无缝切集状态使用真实 `variantLabel`。
-- **版本和验证**：手机与 TV 默认版本同步到 `2.0.0-alpha.3` / versionCode `3`。上述代码精确 SHA `a713c0c0...` 的 Run #113 已全绿。
+- **TV 播放与交互（P1）**：选集/清晰度/倍速弹窗和 seek 拖动期间避免 5 秒自动隐藏；自动连播、上一集/下一集跳过不可播分集；详情加载失败在自动播放路径显示播放错误；无缝切集状态使用真实 `variantLabel`。第二轮还保护诊断弹窗期间的焦点和自动隐藏，并确保遥控器返回键能关闭诊断弹窗。
+- **版本和验证**：手机与 TV 默认版本同步到 `2.0.0-alpha.4` / versionCode `4`。源码 SHA `42f0022d18f66973e954bb0458bd081a1c456bc9` 对应 Run #123 已全绿；真实手机/TV 设备验收仍未执行。
 
 自动化通过后仍须按 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) 在真实手机和 TV 上验证正片所有权、长时间拖动 seek、快速切集、局域网发现/发送和遥控器焦点；不得把 CI PASS 写成设备 PASS。
 
