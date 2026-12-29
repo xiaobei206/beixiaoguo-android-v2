@@ -9,7 +9,7 @@ import java.io.File
 enum class DiskCacheMode(val id: String, val title: String, val summary: String) {
     OFF("off", "关闭", "不使用视频闪存缓存。"),
     ON_DEMAND("on_demand", "按需介入", "网络读取反复失败时才临时启用闪存缓存。"),
-    ACTIVE("active", "主动缓存", "允许符合条件的非受保护 HTTPS 视频使用磁盘缓存。");
+    ACTIVE("active", "主动缓存", "允许符合条件的非受保护明文媒体写入有界磁盘缓存；CENC 始终不写盘。");
 
     companion object {
         fun fromId(id: String): DiskCacheMode = values().firstOrNull { it.id == id } ?: ON_DEMAND
@@ -18,7 +18,7 @@ enum class DiskCacheMode(val id: String, val title: String, val summary: String)
 
 enum class EpisodeTransitionMode(val id: String, val title: String, val summary: String) {
     CLASSIC("classic", "经典切集", "按原有播放结束事件切换下一集。"),
-    QUEUE("queue", "队列预排 · 方案 A", "对非受保护 HTTPS 直连流使用单播放器队列；CENC 走单代理安全回退。"),
+    QUEUE("queue", "队列预排 · 方案 A", "按 Core V2 的分集顺序预排队列；包括 CENC 在内的媒体仍走 Core 代理与受保护流隔离。"),
     DUAL_RELAY("dual_relay", "双核接力 · 方案 B", "当前候选先采用安全预热回退，不宣称已启用第二播放器双核渲染。");
 
     companion object {

@@ -65,6 +65,7 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     companion object {
         private const val MIB = 1024L * 1024L
         private const val DISK_FRAGMENT_BYTES = 4L * MIB
+        private const val MAX_FEED_WORK_IDS = 256
         private const val ON_DEMAND_WINDOW_MS = 5 * 60 * 1000L
         private val transientQueryParameters = setOf(
             "token", "access_token", "refresh_token", "signature", "sign", "sig",
@@ -140,10 +141,15 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     fun setActiveEpisode(workId:String,episodeIndex:Int,backCacheEpisodes:Int,forwardCacheEpisodes:Int=effectiveForwardCacheEpisodes()){
         activeScopeWorkId=workId;activeScopeIndex=episodeIndex;ramCache.setActiveEpisode(workId,episodeIndex,backCacheEpisodes,forwardCacheEpisodes)
     }
-    fun setFeedWindow(keepWorkIds:Set<String>,unlimitedBack:Boolean){
-        val valid=keepWorkIds.filterTo(LinkedHashSet()){it.isNotBlank()}
-        feedWindowWorkIds=if(unlimitedBack)(feedWindowWorkIds+valid)else valid
-        refreshRamBudget();ramCache.setFeedWindow(keepWorkIds,unlimitedBack)
+    fun setFeedWindow(keepWorkIds: Set<String>, unlimitedBack: Boolean) {
+        val valid = keepWorkIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
+        feedWindowWorkIds = if (unlimitedBack) {
+            (feedWindowWorkIds + valid).toList().takeLast(MAX_FEED_WORK_IDS).toCollection(LinkedHashSet())
+        } else {
+            valid.toList().takeLast(MAX_FEED_WORK_IDS).toCollection(LinkedHashSet())
+        }
+        refreshRamBudget()
+        ramCache.setFeedWindow(feedWindowWorkIds, unlimitedBack)
     }
     fun clearFeedWindow(){
         feedWindowWorkIds=emptySet()
@@ -434,7 +440,7 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
             diskError.isNotBlank() -> "缓存异常：已回退直读 HTTPS"
             config.diskLimitMiB <= 0 -> "容量为 0：磁盘缓存已停用"
             config.diskMode == DiskCacheMode.OFF -> "已关闭：不读写视频闪存"
-            config.diskMode == DiskCacheMode.ACTIVE -> "主动缓存：仅非受保护 HTTPS 媒体"
+            config.diskMode == DiskCacheMode.ACTIVE -> "主动缓存：仅非受保护明文媒体；CENC 始终不写盘"
             SystemClock.elapsedRealtime() < diskWriteUntilElapsedMs -> "按需介入：网络异常恢复窗口已开启"
             else -> "按需待命：网络异常后才启用；受保护 CENC 仅可能使用 RAM"
         }

@@ -165,7 +165,7 @@ class DualPlayerPool(
     fun playbackLabStats(): PlaybackLabStats {
         val resourceEntries = listOf(activeSlot.boundStreamId, warmupSlot?.boundStreamId.orEmpty())
             .count { it.isNotBlank() }
-        return mediaCache.snapshot(resourceEntries, 0L)
+        return mediaCache.snapshot(resourceEntries, -1L)
     }
 
     fun clearMediaDiskCache() = mediaCache.clear()

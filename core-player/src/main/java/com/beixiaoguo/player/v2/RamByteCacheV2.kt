@@ -45,7 +45,7 @@ internal class RamByteCache(private val chunkBytes:Int=DEFAULT_CHUNK_BYTES) {
             while(feedWorkIds.size>MAX_FEED_WORK_IDS) feedWorkIds.remove(feedWorkIds.first())
         } else {
             feedWorkIds.clear()
-            feedWorkIds.addAll(valid.takeLast(MAX_FEED_WORK_IDS))
+            feedWorkIds.addAll(valid.toList().takeLast(MAX_FEED_WORK_IDS))
         }
         if(!unlimitedBack&&valid.isEmpty())prune{false}else pruneFeedWindow()
     }

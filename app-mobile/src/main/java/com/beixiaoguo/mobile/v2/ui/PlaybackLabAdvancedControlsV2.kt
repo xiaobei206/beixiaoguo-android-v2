@@ -327,7 +327,7 @@ internal fun PlaybackLabAdvancedControlsV2(
             HorizontalDivider(color = AdvancedLabDivider)
             Text("缓存与设备实时统计", color = AdvancedLabGold, fontWeight = FontWeight.SemiBold)
             listOf(
-                "资源解析缓存" to "${stats.resourceCacheEntries} 项 · 估算 ${bytes(stats.resourceCacheBytesEstimate)}",
+                "活动/预热媒体流" to "${stats.resourceCacheEntries} 项 · 解析元数据大小未统计",
                 "RAM 目标 / 有效预算" to "${bytes(stats.memoryTargetBytes)} / ${bytes(stats.memoryEffectiveBudgetBytes)}",
                 "RAM 已分配 / 有效数据" to "${bytes(stats.memoryAllocatedBytes)} / ${bytes(stats.memoryCachedBytes)}",
                 "RAM 命中" to bytes(stats.memoryHitBytes),
