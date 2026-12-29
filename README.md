@@ -2,15 +2,18 @@
 
 独立重构版本：Android UI/播放层以 `xiaobei206/beixiaoguo-core-rust-v2` 的真实 ABI v2 Kotlin 绑定为唯一 Rust Core 入口；V1 仅作为外围功能与可复用 UI 参考，不复用 V1 的单槽代理/全局播放锁实现。
 
+## 文档入口
+
+新接手者请从 [docs/README.md](docs/README.md) 开始，依次查看交接说明、项目状态、V1→V2 UI 移植对照、手机/TV 真机验收清单及下一阶段计划。
+
 ## 当前阶段
 
-- [x] Milestone 1（审计基线 100%）：Core V2 ABI v2 接入、目录与本地库持久化、播放协调器、CI 基础构建
-- [ ] Milestone 2（最新审计估算 94%）：手机端 Active/Warmup 双播放器池、分层 Compose 状态、全屏正片、连续播放与观看进度保存
-- [ ] Milestone 3（最新审计估算 90%）：TV 播放、诊断、排行榜/选集界面、局域网双向接力
-- [ ] 发布闭环：手机/TV 真机验收、首个签名 Release、应用内更新验证
+- [x] M1 基础建设：Core V2 ABI v2 接入、目录/本地库、播放协调与 CI 基础构建已落地。
+- [ ] M2 手机体验：页面与播放功能代码已有较广覆盖；V1 UI/菜单逐项对照、播放稳定性和真机验收仍未整体通过。
+- [ ] M3 TV/接力：TV 页面、播放控制、诊断和接力实现已存在；遥控器焦点、真实播放、双向接力等设备验收尚未形成完整记录。
+- [ ] 发布闭环：确认正式签名 secrets，构建并验证手机/TV 签名 Release，执行安装升级和应用内更新实测。
 
-94% / 90% 为本轮收口前的最新审计估算。当前批次落地后仍需结合全仓复审和真机验收重新核定，因此不把 M2/M3 标记为完成。
-CI 覆盖 Core AAR 校验、单元测试、手机 Debug/Release 构建及 TV Debug 构建；CI 通过不等于真实上游播放或实体设备验收通过。
+当前不使用未逐项复核的百分比代表完成率。源码存在、CI 成功、真实设备通过和正式发布是不同状态，必须分别记录。当前状态与验收证据见 [docs/README.md](docs/README.md)、[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)、[docs/V1_TO_V2_UI_MIGRATION.md](docs/V1_TO_V2_UI_MIGRATION.md) 和 [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md)。
 
 ## Core V2 契约
 

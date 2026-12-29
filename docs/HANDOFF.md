@@ -1,0 +1,83 @@
+# Android V2 开发交接说明
+
+更新基线：2026-12-29。此次文档是基于主分支源码快照整理，不改变应用运行逻辑。
+
+## 1. 项目目标与边界
+
+- 仓库：xiaobei206/beixiaoguo-android-v2。
+- 目标：独立的 Android 手机与 TV 客户端；Android 播放/业务 Core 的唯一 Rust 入口是 beixiaoguo-core-rust-v2 的真实 ABI v2 Kotlin 绑定。
+- V1 是外围功能和 UI 行为的参考；不能把 V1 的单代理槽、全局播放锁或旧 HTTP callback 架构搬回 V2。
+- 当前主分支源码检查基线：`fa0b5027e1c121d60e44da44ded13a671bc0b130`（2026-12-28，UI helper/theme 清理）。
+- 该代码基线最后一次已核验的匹配 CI 是 Android V2 CI Run #100；结果成功。此次文档提交后，应再确认新文档提交 SHA 对应的 CI，不要把 Run #100 误说成文档提交的 CI。
+- 仓库检查时没有已发布的 GitHub Release。正式签名发布 workflow 已存在，但签名密钥是否已正确配置、签名发布是否成功，必须以实际 workflow 结果确认。
+
+## 2. 新接手者的第一步
+
+1. 阅读 [项目现状](PROJECT_STATUS.md)、[V1→V2 UI 对照表](V1_TO_V2_UI_MIGRATION.md) 和 [下一阶段计划](NEXT_STEPS.md)。
+2. 检查当前 main HEAD 与 Actions：必须选择 head SHA 完全一致的成功 run。
+3. 若准备修 UI，先逐项确认 V1 页面布局、菜单、交互和状态变化，再改 V2；不要凭描述另画一套“类似版”。
+4. 若涉及 Core 调用，先看 [CORE_V2_GAPS.md](../CORE_V2_GAPS.md)，并核对固定 Core v1.0.0 的真实 Kotlin ABI；不要猜测 JNI 方法。
+5. 修改后运行本文构建命令，检查单测、APK 输出及完整 SHA；涉及播放、焦点、画面或接力时，补真实设备记录。
+
+## 3. 目录与关键入口
+
+| 模块 | 主要位置 | 职责/接手提示 |
+|---|---|---|
+| 手机应用入口 | app-mobile/.../v2/MainActivity.kt、BeixiaoguoMobileApp.kt | Activity 生命周期、根 UI 和导航入口；不要把 250 ms 播放进度流放到根节点订阅 |
+| 手机页面壳与路由 | app-mobile/.../v2/MobileShellV2.kt、ui/RouterV2.kt | 页面容器、底部导航和路由状态 |
+| 推荐流 | app-mobile/.../v2/FeedScreen.kt、FeedViewModel.kt | 竖向 Feed、视频/纹理显示、进度交互和 Feed 状态 |
+| 播放器状态 | app-mobile/.../v2/PlayerViewModel.kt | 播放状态、协调器与 UI 间的状态桥接 |
+| 播放器 UI | app-mobile/.../v2/ui/PlayerScreenV2.kt、PlayerVisualComponentsV2.kt | 全屏控件、选集、速度、seek 预览、播放统计与图表 |
+| 目录/搜索/榜单 | app-mobile/.../v2/ui/CatalogScreens.kt | 排行榜、新剧、搜索、历史卡片等界面 |
+| 详情 | app-mobile/.../v2/ui/SeriesScreenV2.kt | 作品详情与选集展示；需要对照 V1 清单逐项验收 |
+| 诊断/接力弹窗 | app-mobile/.../v2/ui/Diagnostics*V2.kt、CastHandoffDialogV2.kt、PlaybackLabDialogV2.kt | 诊断中心、收件箱、局域网接力和播放实验工具 |
+| TV 应用 | app-tv/.../v2/TvActivity.kt、TvScreen.kt、TvViewModel.kt | 遥控器交互、页面、播放控制、焦点及 TV 状态 |
+| Core FFI | core-ffi/.../CoreV2Gateway.kt、CoreV2ClientProvider.kt | ABI v2 入口和真实方法封装 |
+| 播放协调 | core-player/.../PlaybackOrchestrator.kt、DualPlayerPool.kt、SeamlessEpisodeQueueController.kt | 播放协调、双播放器池和连续播放 |
+| 局域网接力 | core-player/.../HandoffProtocolV2.kt、LanHandoffNetworkV2.kt | 接力协议和网络层 |
+| 数据与本地库 | core-domain/.../LibraryStoreV2.kt、CoreCatalogV2.kt | 本地状态持久化、目录模型与解析 |
+
+以上路径中的 `...` 是省略的 Java/Kotlin 包目录，检索时请使用仓库内实际完整路径。
+
+## 4. 固定 Core 与安全红线
+
+- Core AAR 由 `bash scripts/fetch-core-v2-aar.sh` 下载；必须核验 Release sums、SHA-256 和构建 provenance。
+- 使用 Core V2 v1.0.0，不把浮动分支构建物当作正式固定依赖。Core 的限制见 [CORE_V2_GAPS.md](../CORE_V2_GAPS.md)。
+- 不引入 `proxyMutex`、阻塞式 `Thread.sleep` 轮询、JVM HTTP 回调或围绕 Core proxy stream 的第二层 Kotlin 字节缓存。
+- 不把 CENC 媒体、DRM key、代理能力 URL、Cookie、签名参数或敏感 Header 持久化、打印到日志。
+- HTTP 明文只允许本地 loopback 代理；上游媒体和封面应使用 HTTPS，封面可先尝试 HTTPS 升级。
+- 250 ms 进度流与低频 UI 状态分离；缓存/IO 有界、异步、可取消；不要删弱测试来换 CI 通过。
+- Release 开启 R8/resource shrinking，并遵守 Core V2 GPL-3.0-only 依赖义务；组合 APK 不得声称“仅 MIT”。
+
+## 5. 构建和验证命令
+
+环境要求：JDK 17、Android SDK API 35、Gradle 8.9（由 workflow 或 Gradle wrapper/设置步骤提供）。
+
+```bash
+bash scripts/fetch-core-v2-aar.sh
+./gradlew --no-daemon testDebugUnitTest
+./gradlew --no-daemon :app-mobile:assembleDebug :app-mobile:assembleRelease :app-tv:assembleDebug
+```
+
+CI 构建的 Release APK 是 unsigned；TV Release 需要通过正式签名发布 workflow 验证，不要把 TV Debug APK 当正式包。手动构建后应确认产物路径、版本号、Core provenance 和依赖许可证文件。
+
+## 6. 分支、提交与发布注意事项
+
+- 主线工作默认以 main 为基准，先检查并比较其他分支，不要因为名字像“P0/P1 closeout”就假设该分支已合并或优于 main。
+- 仅文档变化不应人为伪造应用功能已完成；源码版本/版本号变更应与实际应用源代码变更保持一致。
+- 正式发布 workflow 需要 Release signing secrets，并要求 release tag 对应的源 SHA 存在成功的精确 SHA CI。
+- 发布前检查许可证、签名验证、SHA256SUMS、Core provenance、应用内更新 manifest 和真实安装升级流程。
+- 开发完成结论必须同时写明：commit SHA、匹配 CI URL/结论、设备型号与 Android API、测试项、日志/证据位置和未通过项。
+
+## 7. 尚未解决的关键交接点
+
+请勿宣称以下项目已验收，除非补上实际证据：
+
+1. V1→V2 每个独立 UI/菜单的完整视觉与行为对照。
+2. 手机播放核心路径、快速滑动/切集/切清晰度、双播放器池、连续播放和进度恢复的真实设备测试。
+3. TV 遥控器焦点、控制栏自动隐藏、选集/清晰度/速度弹窗、连续播放和真实 HDMI/Surface 输出验收。
+4. 手机与 TV 局域网双向接力的网络/生命周期失败路径。
+5. 真实设备性能与内存、快速滑动、20 集连播等目标测试。
+6. 签名 Release、安装/升级和应用内更新的端到端闭环。
+
+逐项验收模板见 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md)。
