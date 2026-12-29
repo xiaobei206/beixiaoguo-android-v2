@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,10 +69,12 @@ fun MobileShellV2(
     diagnosticsEnabled: Boolean = false,
     onDiagnosticsEnabledChange: (Boolean) -> Unit = {},
     diagnosticInboxRevision: Int = 0,
+    onCreateHandoffDiscovery: () -> LanHandoffNetworkV2? = { null },
 ) {
     val feedState by viewModel.state.collectAsState()
     val records by libraryStore.records.collectAsState()
     val playbackSettings by libraryStore.playbackSettings.collectAsState()
+    val uiScope = rememberCoroutineScope()
     val fullscreenSession by viewModel.fullscreenPlayback.collectAsState()
     val router = remember { UiAppRouter() }
     fun routerTab(target: MobileTabV2): UiAppTab = when (target) {
@@ -133,7 +136,7 @@ fun MobileShellV2(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
         bottomBar = {
-            if (fullscreenSession == null && selectedCard == null) {
+            if (selectedCard == null) {
                 NavigationBar(
                     containerColor = if (tab == MobileTabV2.FEED) Color(0xFF0B0B0D) else MaterialTheme.colorScheme.surface,
                     contentColor = if (tab == MobileTabV2.FEED) Color.White else MaterialTheme.colorScheme.onSurface,
@@ -162,7 +165,6 @@ fun MobileShellV2(
     ) { innerPadding ->
         Box(Modifier.fillMaxSize().padding(bottom = innerPadding.calculateBottomPadding()).background(MaterialTheme.colorScheme.background)) {
             when {
-                fullscreenSession != null -> Unit
                 selectedCard != null -> {
                     val card = selectedCard!!
                     when {
@@ -172,7 +174,7 @@ fun MobileShellV2(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Text(detailError.ifBlank { "详情暂不可用" }, color = Color.White)
+                            Text(detailError.ifBlank { "详情暂不可用" }, color = MaterialTheme.colorScheme.onBackground)
                             Button(onClick = { router.back() }) { Text("返回") }
                         }
                         else -> SeriesScreenV2(
@@ -283,6 +285,16 @@ fun MobileShellV2(
                 onPlayEpisode = viewModel::playEpisodeFromFullscreen,
                 onBuildDiagnostics = viewModel::buildDiagnosticsReport,
                 onReadMediaProxyStatus = { gateway.mediaProxyStatusJson() },
+                onCreateHandoffDiscovery = onCreateHandoffDiscovery,
+                isFavorite = activeSession.card.hardKey in feedState.favoriteKeys,
+                onToggleFavorite = { viewModel.toggleFavorite(activeSession.card) },
+                onOpenSeries = {
+                    router.openSeries(activeSession.card)
+                    viewModel.closeFullscreenPlayback()
+                },
+                onCheckUpdate = onCheckUpdate,
+                onUpdatePlaybackSettings = { updated -> uiScope.launch { libraryStore.updatePlaybackSettings(updated) } },
+                watchedEpisodeIndices = records[activeSession.card.hardKey]?.watchedEpisodeIndices.orEmpty(),
             )
         }
     }

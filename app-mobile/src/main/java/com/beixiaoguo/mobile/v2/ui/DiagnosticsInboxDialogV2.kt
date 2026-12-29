@@ -55,8 +55,8 @@ internal fun DiagnosticsInboxDialogV2(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onRequestClearAll) { Text("清空全部") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+        dismissButton = { if (reports.isNotEmpty()) TextButton(onClick = onRequestClearAll) { Text("清空全部") } },
     )
     val selected = selectedReport
     if (selected != null) AlertDialog(

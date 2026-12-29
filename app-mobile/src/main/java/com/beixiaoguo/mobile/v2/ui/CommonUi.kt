@@ -47,6 +47,8 @@ import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -200,6 +202,10 @@ fun DramaGridCard(
     isFavorite: Boolean = false,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
+    isFollowing: Boolean = false,
+    isIgnored: Boolean = false,
+    onToggleFollowing: (() -> Unit)? = null,
+    onRemoveIgnored: (() -> Unit)? = null,
 ) {
     val haptic = LocalHapticFeedback.current
     var menuOpen by remember { mutableStateOf(false) }
@@ -256,6 +262,16 @@ fun DramaGridCard(
                     menuOpen = false
                     onToggleFavorite()
                 },
+            )
+            if (isFollowing && onToggleFollowing != null) DropdownMenuItem(
+                text = { Text("取消追更") },
+                leadingIcon = { Icon(Icons.Outlined.NotificationsNone, contentDescription = null) },
+                onClick = { menuOpen = false; onToggleFollowing() },
+            )
+            if (isIgnored && onRemoveIgnored != null) DropdownMenuItem(
+                text = { Text("移出不感兴趣") },
+                leadingIcon = { Icon(Icons.Outlined.RemoveCircleOutline, contentDescription = null) },
+                onClick = { menuOpen = false; onRemoveIgnored() },
             )
         }
     }

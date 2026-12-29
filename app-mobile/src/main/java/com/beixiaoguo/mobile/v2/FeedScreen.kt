@@ -1,6 +1,8 @@
 package com.beixiaoguo.mobile.v2
 
 import com.beixiaoguo.mobile.v2.ui.FilterChipPill
+import com.beixiaoguo.mobile.v2.ui.PlayerTheme
+import android.os.SystemClock
 
 import android.graphics.Bitmap
 import android.net.Uri
@@ -196,6 +198,7 @@ fun FeedScreen(
                         onRetry = viewModel::retrySelected,
                     )
                 }
+                PlayerTheme {
                 Row(
                     modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(top = 4.dp, start = 10.dp, end = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -215,6 +218,7 @@ fun FeedScreen(
                         onClick = viewModel::loadDifferentBatch,
                         colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = Color.White),
                     ) { Text("换一批") }
+                }
                 }
             }
         }
@@ -453,6 +457,8 @@ private fun FeedSeekBarOverlay(
     val scope = rememberCoroutineScope()
     var dragging by remember { mutableStateOf(false) }
     var previewPositionMs by remember(position.durationMs) { mutableStateOf(position.positionMs) }
+    var dragStartMs by remember(position.durationMs) { mutableStateOf(position.positionMs) }
+    var lastSeekElapsedMs by remember { mutableStateOf(0L) }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var previewJob by remember { mutableStateOf<Job?>(null) }
     DisposableEffect(previewBitmap) { onDispose { previewBitmap?.recycle() } }
@@ -460,12 +466,16 @@ private fun FeedSeekBarOverlay(
     val previewWidthPx = if (portrait) 144 else 192
     val previewHeightPx = if (portrait) 256 else 108
 
-    fun seekAt(x: Float, width: Float) {
+    fun seekAt(x: Float, width: Float, force: Boolean = false) {
         if (width <= 0f) return
         val target = (position.durationMs.toDouble() * (x / width).coerceIn(0f, 1f)).roundToLong()
             .coerceIn(0L, position.durationMs)
         previewPositionMs = target
-        onSeek(target)
+        val now = SystemClock.elapsedRealtime()
+        if (force || now - lastSeekElapsedMs >= 140L) {
+            lastSeekElapsedMs = now
+            onSeek(target)
+        }
         previewJob?.cancel()
         val activeTexture = textureView
         if (activeTexture != null && activeTexture.isAvailable) {
@@ -482,22 +492,28 @@ private fun FeedSeekBarOverlay(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(20.dp)
                 .padding(start = 12.dp, end = 12.dp, bottom = 6.dp)
                 .pointerInput(position.durationMs) {
-                    detectTapGestures { offset -> seekAt(offset.x, size.width.toFloat()) }
+                    detectTapGestures { offset -> seekAt(offset.x, size.width.toFloat(), force = true) }
                 }
                 .pointerInput(position.durationMs) {
                     detectDragGestures(
                         onDragStart = { offset ->
                             dragging = true
+                            dragStartMs = position.positionMs
+                            lastSeekElapsedMs = 0L
+                            previewPositionMs = dragStartMs
                             onScrubbing(true)
-                            seekAt(offset.x, size.width.toFloat())
+                            seekAt(offset.x, size.width.toFloat(), force = true)
                         },
                         onDragEnd = {
+                            onSeek(previewPositionMs)
                             dragging = false
                             onScrubbing(false)
                             previewJob?.cancel()
                             previewBitmap = null
                         },
                         onDragCancel = {
+                            onSeek(dragStartMs)
+                            previewPositionMs = dragStartMs
                             dragging = false
                             onScrubbing(false)
                             previewJob?.cancel()
@@ -545,7 +561,7 @@ private fun FeedSeekBarOverlay(
                             CircularProgressIndicator(Modifier.size(22.dp), color = Color.White, strokeWidth = 2.dp)
                         }
                     }
-                    val delta = previewPositionMs - position.positionMs
+                    val delta = previewPositionMs - dragStartMs
                     val deltaText = if (delta >= 0L) "+${formatFeedPosition(delta)}" else "-${formatFeedPosition(-delta)}"
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(formatFeedPosition(previewPositionMs), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)

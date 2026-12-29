@@ -117,6 +117,7 @@ class MainActivity : ComponentActivity() {
                         handoffEnabled = handoffEnabled,
                         onHandoffEnabledChange = ::updateHandoffEnabled,
                         handoffNetwork = handoffNetwork,
+                        onCreateHandoffDiscovery = ::createHandoffDiscoveryNetwork,
                         diagnosticsEnabled = diagnosticsEnabled,
                         onDiagnosticsEnabledChange = ::updateDiagnosticsEnabled,
                         diagnosticInboxRevision = diagnosticInboxRevision,
@@ -242,6 +243,24 @@ class MainActivity : ComponentActivity() {
         )
         handoffNetwork = network
         network.start { request -> feed.acceptHandoff(request) }
+    }
+
+    private fun createHandoffDiscoveryNetwork(): LanHandoffNetworkV2? {
+        val tablet = resources.configuration.smallestScreenWidthDp >= 600
+        val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "unknown"
+        return runCatching {
+            LanHandoffNetworkV2(
+                context = this,
+                advertisedServiceType = LanHandoffNetworkV2.PHONE_SERVICE_TYPE,
+                discoveredServiceTypes = setOf(
+                    LanHandoffNetworkV2.TV_SERVICE_TYPE,
+                    LanHandoffNetworkV2.PHONE_SERVICE_TYPE,
+                ),
+                displayName = com.beixiaoguo.mobile.v2.cast.RelayDeviceNames.currentPhoneModel(),
+                deviceType = if (tablet) "tablet" else "phone",
+                appVersion = version,
+            ).also { it.startDiscoveryOnly() }
+        }.getOrNull()
     }
 
     private fun stopHandoffNetwork() {

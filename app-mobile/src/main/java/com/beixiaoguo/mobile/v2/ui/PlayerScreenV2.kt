@@ -156,6 +156,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.automirrored.filled.ArrowBackIos
 import com.beixiaoguo.mobile.v2.*
 import com.beixiaoguo.mobile.v2.secureArtworkUrl
 
@@ -178,6 +180,13 @@ fun FullscreenPlayerScreenV2(
     onPlayEpisode: (Int) -> Unit,
     onBuildDiagnostics: suspend () -> String,
     onReadMediaProxyStatus: suspend () -> String,
+    onCreateHandoffDiscovery: () -> LanHandoffNetworkV2? = { null },
+    isFavorite: Boolean = false,
+    onToggleFavorite: () -> Unit = {},
+    onOpenSeries: () -> Unit = {},
+    onCheckUpdate: () -> Unit = {},
+    onUpdatePlaybackSettings: (LibraryPlaybackSettingsV2) -> Unit = {},
+    watchedEpisodeIndices: Set<Int> = emptySet(),
 ) {
     val context = LocalContext.current
     val screenConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
@@ -187,7 +196,9 @@ fun FullscreenPlayerScreenV2(
     val playerState by viewModel.playbackUiState.collectAsState()
     val feedState by viewModel.state.collectAsState()
     val savedSpeed by androidx.compose.runtime.rememberUpdatedState(playbackSettings.speed)
-    val handoffDevices = handoffNetwork?.devices?.collectAsState()?.value.orEmpty()
+    var discoveryNetwork by remember { mutableStateOf<LanHandoffNetworkV2?>(null) }
+    val activeHandoffNetwork = handoffNetwork ?: discoveryNetwork
+    val handoffDevices = activeHandoffNetwork?.devices?.collectAsState()?.value.orEmpty()
     var handoffMessage by remember { mutableStateOf("") }
     var handoffSending by remember { mutableStateOf(false) }
     var handoffDialogVisible by remember { mutableStateOf(false) }
@@ -212,9 +223,28 @@ fun FullscreenPlayerScreenV2(
     var searchResults by remember { mutableStateOf<List<WorkCardV2>>(emptyList()) }
     var searchLoading by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf("") }
+    var playbackLabVisible by remember { mutableStateOf(false) }
+    var playbackLabRuntimeStatus by remember { mutableStateOf("打开播放实验室后读取 Core V2 状态。") }
     val playHandoffDevices = handoffDevices.filterNot { it.serviceType.trim().lowercase().startsWith("_kaixinguo-diagnostic._tcp") }
+    LaunchedEffect(handoffDialogVisible, handoffNetwork) {
+        when {
+            handoffNetwork != null -> {
+                discoveryNetwork?.close()
+                discoveryNetwork = null
+            }
+            handoffDialogVisible && discoveryNetwork == null -> {
+                discoveryNetwork = runCatching { onCreateHandoffDiscovery() }.getOrNull()
+            }
+            !handoffDialogVisible -> {
+                discoveryNetwork?.close()
+                discoveryNetwork = null
+            }
+        }
+    }
+    BackHandler(enabled = episodesVisible && isTablet) { episodesVisible = false }
+
     val sendHandoff: (HandoffDeviceV2) -> Unit = { target ->
-        val network = handoffNetwork
+        val network = activeHandoffNetwork
         if (network == null) {
             handoffMessage = "接力服务未启动"
         } else if (!handoffSending) {
@@ -290,10 +320,19 @@ fun FullscreenPlayerScreenV2(
         }
     }
     LaunchedEffect(session.episodeIndex) { episodeSegment = session.episodeIndex / 100 }
-    LaunchedEffect(session.media.streamId, controlsVisible, playerState.isPlaying) {
-        if (controlsVisible && playerState.isPlaying) {
+    LaunchedEffect(
+        session.media.streamId, controlsVisible, playerState.isPlaying,
+        moreMenuExpanded, isSeeking, temporarilyFast, handoffDialogVisible,
+        searchDialogVisible, episodesVisible, playbackLabVisible,
+    ) {
+        if (controlsVisible && playerState.isPlaying && !moreMenuExpanded && !isSeeking &&
+            !temporarilyFast && !handoffDialogVisible && !searchDialogVisible &&
+            !episodesVisible && !playbackLabVisible
+        ) {
             delay(5_000L)
-            controlsVisible = false
+            if (!moreMenuExpanded && !isSeeking && !temporarilyFast && !handoffDialogVisible &&
+                !searchDialogVisible && !episodesVisible && !playbackLabVisible
+            ) controlsVisible = false
         }
     }
     LaunchedEffect(session.media.streamId, sleepMinutes) {
@@ -322,6 +361,8 @@ fun FullscreenPlayerScreenV2(
 
     PlayerTheme {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
         val vw = feedState.playerSnapshot.activeVideoWidth.takeIf { it > 0 }
             ?: playerState.videoWidth.takeIf { it > 0 } ?: session.media.width
         val vh = feedState.playerSnapshot.activeVideoHeight.takeIf { it > 0 }
@@ -461,6 +502,7 @@ fun FullscreenPlayerScreenV2(
                                     temporarilyFast = false
                                     viewModel.setTemporaryFullscreenSpeed(savedSpeed)
                                 }
+                                gestureLabel = ""
                             }
                         },
                     )
@@ -509,26 +551,29 @@ fun FullscreenPlayerScreenV2(
                 Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().background(Color.Black.copy(alpha = 0.58f)).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onClose) { Text("返回") }
-                    Column(Modifier.weight(1f)) {
-                        Text(session.card.title, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(session.episode.title, color = Color.LightGray, fontSize = 12.sp)
+                val showClock = isLandscape || (isTablet && !episodesVisible)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                    androidx.compose.material3.IconButton(onClick = onClose) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBackIos, contentDescription = "返回", tint = Color.White)
                     }
-                    Surface(shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = 0.12f), contentColor = Color.White) {
+                    Column(Modifier.weight(1f)) {
+                        Text("第 ${session.episodeIndex + 1} 集", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1)
+                        Text(session.card.title, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (showClock) Surface(shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = 0.12f), contentColor = Color.White) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(currentClock, fontSize = 11.sp)
+                            Text(currentClock, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             if (batteryPercent >= 0) {
                                 BatteryGlyphV2(batteryPercent, batteryCharging)
                                 Text("$batteryPercent%", fontSize = 10.sp)
                             }
                         }
                     }
-                    TextButton(onClick = {
+                    if (isLandscape || touchLocked) androidx.compose.material3.IconButton(onClick = {
                         val lock = !touchLocked
                         touchLocked = lock
                         orientationLocked = lock
@@ -536,7 +581,7 @@ fun FullscreenPlayerScreenV2(
                             if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                         } else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                     }) {
-                        androidx.compose.material3.Icon(
+                        Icon(
                             imageVector = if (touchLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
                             contentDescription = if (touchLocked) "解锁触摸与旋转" else "锁定触摸与旋转",
                             tint = if (touchLocked) Color(0xFFE2C27A) else Color.White,
@@ -546,13 +591,21 @@ fun FullscreenPlayerScreenV2(
                         orientationLocked = true
                         activity?.requestedOrientation = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
                     }) {
-                        androidx.compose.material3.Icon(Icons.Filled.ScreenRotation, contentDescription = "切换横竖屏", tint = Color.White)
+                        Icon(Icons.Filled.ScreenRotation, contentDescription = "切换横竖屏", tint = Color.White)
                     }
-                    if (isTablet) TextButton(onClick = { episodesVisible = !episodesVisible }) {
-                        Text(if (episodesVisible) "关闭选集" else "选集")
+                    androidx.compose.material3.IconButton(onClick = { searchDialogVisible = true }) {
+                        Icon(Icons.Filled.Search, contentDescription = "播中搜索", tint = Color.White)
+                    }
+                    androidx.compose.material3.IconButton(onClick = { handoffDialogVisible = true }) {
+                        Icon(Icons.Filled.Cast, contentDescription = "投屏与接力", tint = Color.White)
+                    }
+                    if (isTablet) androidx.compose.material3.IconButton(onClick = { episodesVisible = !episodesVisible }) {
+                        Text(if (episodesVisible) "×" else "集", color = Color.White)
                     }
                     Box {
-                        TextButton(onClick = { morePage = PlayerMorePageV2.MAIN; moreMenuExpanded = true }) { Text("更多 ⋮") }
+                        androidx.compose.material3.IconButton(onClick = { morePage = PlayerMorePageV2.MAIN; moreMenuExpanded = true }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Color.White)
+                        }
                         DropdownMenu(
                             expanded = moreMenuExpanded,
                             onDismissRequest = { moreMenuExpanded = false; morePage = PlayerMorePageV2.MAIN },
@@ -583,24 +636,20 @@ fun FullscreenPlayerScreenV2(
                                         onClick = { moreMenuExpanded = false; handoffDialogVisible = true },
                                     )
                                     DropdownMenuItem(
-                                        text = { Text(if (playbackSettings.autoplay) "自动连播：开" else "自动连播：关") },
+                                        text = { Text("自动连播") },
+                                        trailingIcon = { androidx.compose.material3.Switch(checked = playbackSettings.autoplay, onCheckedChange = { onToggleAutoplay() }) },
                                         onClick = onToggleAutoplay,
                                     )
                                     DropdownMenuItem(
-                                        text = { Text(if (danmakuEnabled) "弹幕：开" else "弹幕：关") },
+                                        text = { Text("弹幕") },
+                                        trailingIcon = { androidx.compose.material3.Switch(checked = danmakuEnabled, onCheckedChange = { onToggleDanmaku() }) },
                                         onClick = onToggleDanmaku,
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text(if (feedState.stopAtEndOfEpisode) "取消播完本集停止" else "播完本集后停止") },
-                                        onClick = {
-                                            viewModel.setStopAtEndOfEpisode(!feedState.stopAtEndOfEpisode)
-                                            Toast.makeText(
-                                                context,
-                                                if (!feedState.stopAtEndOfEpisode) "本集结束后停止连播" else "已取消本集结束停止",
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                        },
-                                    )
+                                    DropdownMenuItem(text = { Text(if (isFavorite) "取消收藏" else "收藏") }, onClick = { moreMenuExpanded = false; onToggleFavorite() })
+                                    DropdownMenuItem(text = { Text("剧集详情") }, onClick = { moreMenuExpanded = false; onOpenSeries() })
+                                    DropdownMenuItem(text = { Text("播放实验室") }, onClick = { moreMenuExpanded = false; playbackLabVisible = true })
+                                    DropdownMenuItem(text = { Text("检查更新") }, onClick = { moreMenuExpanded = false; onCheckUpdate() })
+                                    androidx.compose.material3.HorizontalDivider()
                                     DropdownMenuItem(
                                         text = { Text(if (statsVisible) "关闭 Stats for nerds" else "Stats for nerds") },
                                         onClick = { statsVisible = !statsVisible },
@@ -679,6 +728,11 @@ fun FullscreenPlayerScreenV2(
                                             onClick = { sleepMinutes = minutes; moreMenuExpanded = false; morePage = PlayerMorePageV2.MAIN },
                                         )
                                     }
+                                    androidx.compose.material3.HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = { Text(if (feedState.stopAtEndOfEpisode) "播完本集后停止：开" else "播完本集后停止：关") },
+                                        onClick = { viewModel.setStopAtEndOfEpisode(!feedState.stopAtEndOfEpisode) },
+                                    )
                                 }
                             }
                         }
@@ -687,7 +741,6 @@ fun FullscreenPlayerScreenV2(
             }
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
-                    .padding(bottom = if (isLandscape) 0.dp else 52.dp)
                     .background(Color.Black.copy(alpha = 0.62f)).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -715,9 +768,11 @@ fun FullscreenPlayerScreenV2(
                 }
             }
         }
+        }
         if (!isLandscape && !isTablet) {
             BottomEpisodeBarV2(total = session.detail.episodes.size, onOpen = { episodesVisible = true },
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 4.dp))
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp))
+        }
         }
         if (handoffDialogVisible) CastHandoffDialogV2(
             devices = playHandoffDevices,
@@ -725,6 +780,18 @@ fun FullscreenPlayerScreenV2(
             status = handoffMessage,
             onSend = sendHandoff,
             onDismiss = { handoffDialogVisible = false },
+        )
+        if (playbackLabVisible) PlaybackLabDialogV2(
+            settings = playbackSettings,
+            runtimeStatus = playbackLabRuntimeStatus,
+            onUpdateSettings = onUpdatePlaybackSettings,
+            onRefreshRuntimeStatus = {
+                scope.launch {
+                    playbackLabRuntimeStatus = runCatching { onBuildDiagnostics() }
+                        .getOrElse { "读取 Core V2 状态失败：" + it.javaClass.simpleName }
+                }
+            },
+            onDismiss = { playbackLabVisible = false },
         )
         if (searchDialogVisible) SearchInPlayerDialogV2(
             query = searchQuery,
@@ -750,6 +817,7 @@ fun FullscreenPlayerScreenV2(
                 EpisodePickerContentsV2(
                     episodes = session.detail.episodes,
                     currentEpisodeIndex = session.episodeIndex,
+                    watchedEpisodeIndices = watchedEpisodeIndices,
                     selectedSegment = episodeSegment,
                     onSegmentChange = { episodeSegment = it },
                     onPlayEpisode = { index -> episodesVisible = false; onPlayEpisode(index) },
@@ -768,6 +836,7 @@ fun FullscreenPlayerScreenV2(
                 EpisodePickerContentsV2(
                     episodes = session.detail.episodes,
                     currentEpisodeIndex = session.episodeIndex,
+                    watchedEpisodeIndices = watchedEpisodeIndices,
                     selectedSegment = episodeSegment,
                     onSegmentChange = { episodeSegment = it },
                     onPlayEpisode = { index -> episodesVisible = false; onPlayEpisode(index) },
@@ -785,6 +854,7 @@ fun FullscreenPlayerScreenV2(
 private fun EpisodePickerContentsV2(
     episodes: List<EpisodeV2>,
     currentEpisodeIndex: Int,
+    watchedEpisodeIndices: Set<Int>,
     selectedSegment: Int,
     onSegmentChange: (Int) -> Unit,
     onPlayEpisode: (Int) -> Unit,
@@ -833,6 +903,7 @@ private fun EpisodePickerContentsV2(
         ) {
             gridItemsIndexed(visibleEpisodes, key = { _, episode -> episode.id }) { localIndex, episode ->
                 val index = segmentStart + localIndex
+                val watched = index in watchedEpisodeIndices
                 Column(
                     Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(6.dp))
                         .background(if (index == currentEpisodeIndex) Color(0xFF30452C) else Color(0xFF24242A))
@@ -841,8 +912,8 @@ private fun EpisodePickerContentsV2(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        if (index == currentEpisodeIndex) "✓" else (index + 1).toString(),
-                        color = if (index == currentEpisodeIndex) Color(0xFFB8E5C5) else if (episode.playable) Color.White else Color(0xFFECA6A6),
+                        if (index == currentEpisodeIndex) "▶ " + (index + 1) else (if (watched) "✓ " else "") + (index + 1),
+                        color = if (index == currentEpisodeIndex) Color(0xFFB8E5C5) else if (watched) Color(0xFF9BD66E) else if (episode.playable) Color.White else Color(0xFFECA6A6),
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                     )

@@ -95,6 +95,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -197,6 +198,7 @@ fun MineScreenV2(
     var diagnosticsVisible by remember { mutableStateOf(false) }
     var diagnosticReport by remember { mutableStateOf("") }
     var inboxVisible by remember { mutableStateOf(false) }
+    var localInboxRevision by remember { mutableIntStateOf(0) }
     var confirmClearInbox by remember { mutableStateOf(false) }
     var decoderDialogVisible by remember { mutableStateOf(false) }
     var decoderDetails by remember { mutableStateOf("") }
@@ -292,7 +294,7 @@ fun MineScreenV2(
         com.beixiaoguo.mobile.v2.ui.PosterGrid {
             if (recentPreview.isNotEmpty()) {
                 fullLine("mine-recent-heading") {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("最近观看", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                         Spacer(Modifier.weight(1f))
                         Text("长按操作", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
@@ -300,7 +302,7 @@ fun MineScreenV2(
                 }
                 fullLine("mine-recent-row") {
                     androidx.compose.foundation.lazy.LazyRow(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(recentPreview, key = { it.workId }) { record ->
@@ -320,21 +322,22 @@ fun MineScreenV2(
             if (following.isNotEmpty()) {
                 fullLine("mine-following-heading") {
                     Text("追更预约", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
                 }
                 gridItems(following, key = { "following:${it.workId}" }) { record ->
                     val card = cardFromRecord(record)
                     com.beixiaoguo.mobile.v2.ui.DramaGridCard(
                         card = card, subtitle = "追更中" + if (record.episodeCount > 0) " · 全${record.episodeCount}集" else "",
-                        isFavorite = record.isFavorite, onClick = { onOpenSeries(card) },
+                        isFavorite = record.isFavorite, isFollowing = true, onClick = { onOpenSeries(card) },
                         onToggleFavorite = { scope.launch { libraryStore.upsert(record.copy(isFavorite = !record.isFavorite)) } },
+                        onToggleFollowing = { scope.launch { libraryStore.upsert(record.copy(isFollowing = false)); message = "已取消追更" } },
                     )
                 }
             }
             if (favorites.isNotEmpty()) {
                 fullLine("mine-favorites-heading") {
                     Text("我的收藏", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
                 }
                 gridItems(favorites, key = { "favorite:${it.workId}" }) { record ->
                     val card = cardFromRecord(record)
@@ -348,14 +351,15 @@ fun MineScreenV2(
             if (ignored.isNotEmpty()) {
                 fullLine("mine-ignored-heading") {
                     Text("不感兴趣", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
                 }
                 gridItems(ignored, key = { "ignored:${it.workId}" }) { record ->
                     val card = cardFromRecord(record)
                     com.beixiaoguo.mobile.v2.ui.DramaGridCard(
-                        card = card, subtitle = "不感兴趣", isFavorite = record.isFavorite,
+                        card = card, subtitle = "不感兴趣", isFavorite = record.isFavorite, isIgnored = true,
                         onClick = { onOpenSeries(card) },
                         onToggleFavorite = { scope.launch { libraryStore.upsert(record.copy(isFavorite = !record.isFavorite)) } },
+                        onRemoveIgnored = { scope.launch { libraryStore.setNotInterested(record.workId, false); message = "已移出不感兴趣" } },
                     )
                 }
             }
@@ -443,7 +447,7 @@ fun MineScreenV2(
         onDismiss = { diagnosticsVisible = false },
     )
     if (inboxVisible) {
-        val inbox = remember(inboxVisible, diagnosticInboxRevision) {
+        val inbox = remember(inboxVisible, diagnosticInboxRevision, localInboxRevision) {
             com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReceiverV2.readInbox(context)
         }
         DiagnosticsInboxDialogV2(
@@ -453,7 +457,7 @@ fun MineScreenV2(
             onDeleteReport = { reportId ->
                 val deleted = com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReceiverV2.deleteInboxReport(context, reportId)
                 message = if (deleted) "诊断报告已删除" else "删除诊断报告失败"
-                inboxVisible = false
+                if (deleted) localInboxRevision++
             },
             onDismiss = { inboxVisible = false },
         )

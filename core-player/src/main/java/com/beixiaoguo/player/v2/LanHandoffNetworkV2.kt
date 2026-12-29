@@ -46,6 +46,8 @@ data class HandoffDeviceV2(
     val serviceType: String,
     val deviceType: String,
     val serviceName: String = "",
+    val manufacturer: String = "",
+    val model: String = "",
 )
 
 data class HandoffPlayRequestV2(
@@ -126,6 +128,14 @@ class LanHandoffNetworkV2(
         require(advertisedServiceType in setOf(TV_SERVICE_TYPE, PHONE_SERVICE_TYPE)) { "Unsupported advertised service type." }
         require(discoveredServiceTypes.isNotEmpty()) { "At least one handoff service type must be discovered." }
         require(deviceType in setOf("phone", "tablet", "tv")) { "Unsupported device type." }
+    }
+
+    /** Discover peers and permit outbound handoff without enabling this app as a receiver. */
+    fun startDiscoveryOnly() {
+        if (!started.compareAndSet(false, true)) return
+        onPlay = null
+        acquireMulticastLock()
+        discoveredServiceTypes.forEach(::startDiscovery)
     }
 
     fun start(handler: suspend (HandoffPlayRequestV2) -> HandoffPlayReplyV2) {
@@ -392,6 +402,8 @@ class LanHandoffNetworkV2(
                             serviceType = resolvedType,
                             deviceType = inferred,
                             serviceName = info.serviceName,
+                            manufacturer = attr("manufacturer"),
+                            model = attr("model"),
                         )
                         // Keep legacy devices visible when they do not implement device_info.
                         updateDevice(baseDevice)
@@ -545,6 +557,8 @@ class LanHandoffNetworkV2(
             displayName = reply.optString("displayName").ifBlank { reply.optString("display_name") }.ifBlank { target.displayName }.take(120),
             shortCode = reply.optString("shortCode").ifBlank { reply.optString("short_code") }.ifBlank { target.shortCode }.take(12),
             deviceType = reply.optString("deviceType").ifBlank { reply.optString("device_type") }.ifBlank { target.deviceType }.take(20),
+            manufacturer = reply.optString("manufacturer").ifBlank { target.manufacturer }.take(60),
+            model = reply.optString("model").ifBlank { target.model }.take(60),
         )
     }
 

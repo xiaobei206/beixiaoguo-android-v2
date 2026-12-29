@@ -626,7 +626,7 @@ private fun TvImmersivePlayerOverlay(
                     } else { lastInteractionMs = SystemClock.elapsedRealtime(); false }
                     Key.MediaPlayPause -> { viewModel.togglePlayback(); touch(); true }
                     Key.DirectionUp, Key.DirectionDown -> {
-                        if (!episodesVisible) {
+                        if (!controlsVisible && !episodesVisible) {
                             touch()
                             episodesVisible = true
                             true
