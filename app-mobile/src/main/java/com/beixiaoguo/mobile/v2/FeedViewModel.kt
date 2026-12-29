@@ -22,6 +22,7 @@ import com.beixiaoguo.player.v2.PlayerPoolSnapshot
 import com.beixiaoguo.player.v2.PreparedMediaStream
 import com.beixiaoguo.player.v2.PlaybackLabStats
 import com.beixiaoguo.player.v2.PlaybackLabStore
+import com.beixiaoguo.player.v2.EpisodeTransitionMode
 import com.beixiaoguo.player.v2.PlaybackStatus
 import com.beixiaoguo.player.v2.SeamlessEpisodeQueueController
 import kotlinx.coroutines.CancellationException
@@ -116,7 +117,18 @@ class FeedViewModel(
             keyPrefix = "mobile:",
             preferredQualityProvider = { libraryStore.playbackSettings.value.preferredVariantLabel },
             onAutoAdvanced = ::onMobileQueueAdvanced,
-            leadBeforeEndMsProvider = { libraryStore.playbackSettings.value.queueLeadSeconds.coerceIn(5, 45) * 1_000L },
+            leadBeforeEndMsProvider = {
+                val lab = player.playbackLabStore.activeConfig
+                if (lab.transitionModeId == EpisodeTransitionMode.DUAL_RELAY.id) {
+                    (lab.relayLeadSeconds.coerceIn(3, 60) * 1_000L + lab.relayHandoffLeadMs.coerceIn(0, 300).toLong())
+                        .coerceIn(5_000L, 45_000L)
+                } else {
+                    val lead = if (lab.transitionModeId == EpisodeTransitionMode.QUEUE.id) {
+                        lab.queueLeadSeconds
+                    } else libraryStore.playbackSettings.value.queueLeadSeconds
+                    lead.coerceIn(5, 45) * 1_000L
+                }
+            },
         )
     }
     private val mobileQueue by mobileQueueLazy
@@ -1367,7 +1379,9 @@ class FeedViewModel(
         if (!settings.prewarmEnabled || !lab.homeFeedPrewarmEnabled) return 0
         val base = settings.resourcePrewarmDepth.coerceIn(0, 3)
         val mediaExtra = if (lab.mediaPrefetchEnabled) lab.mediaPrefetchDepth else 0
-        val bodyExtra = if (lab.homeFeedPrewarmEnabled) lab.homeFeedBodyDepth else 0
+        val bodyExtra = if (lab.homeFeedPrewarmEnabled) {
+            maxOf(lab.homeFeedBodyDepth, lab.homeFeedBufferCount - 1)
+        } else 0
         return minOf(3, base + maxOf(mediaExtra, bodyExtra).coerceAtMost(2))
     }
 
@@ -1406,7 +1420,8 @@ class FeedViewModel(
         if (feedIndex < 0) return
         val distance = (feedIndex - snapshot.currentIndex).coerceAtLeast(0)
         val mediaPrefetch = lab.mediaPrefetchEnabled && distance <= lab.mediaPrefetchDepth
-        val homePrefetch = distance <= lab.homeFeedBodyDepth && lab.homeFeedBodyDepth > 0
+        val homePrefetch = lab.homeFeedTransitionModeId == "instant_ram" &&
+            distance <= lab.homeFeedBodyDepth && lab.homeFeedBodyDepth > 0
         if (!mediaPrefetch && !homePrefetch) return
         if (mediaPrefetchJobs.containsKey(prepared.media.streamId)) return
         val capOptions = buildList {

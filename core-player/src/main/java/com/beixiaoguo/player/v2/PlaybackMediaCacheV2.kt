@@ -57,7 +57,7 @@ internal fun shouldDeferProtectedProxy(
     transitionModeId: String,
 ): Boolean = hasCachedStartBytes && ramCacheEnabled && transitionModeId == "instant_ram"
 
-internal class PlaybackMediaCache(context: Context) : ComponentCallbacks2 {
+internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     private val appContext = context.applicationContext
     private val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     @Volatile private var deviceTotalMemoryBytes = 0L
@@ -149,7 +149,12 @@ internal class PlaybackMediaCache(context: Context) : ComponentCallbacks2 {
         feedWindowWorkIds=emptySet()
         ramCache.clearFeedWindow()
     }
-    private fun effectiveForwardCacheEpisodes()=(config.resourceDepth+if(config.mediaPrefetchEnabled)config.mediaPrefetchDepth else 0).coerceIn(0,70)
+    private fun effectiveForwardCacheEpisodes() = maxOf(
+        config.resourceDepth,
+        if (config.mediaPrefetchEnabled) config.resourceDepth + config.mediaPrefetchDepth else 0,
+        if (config.homeFeedPrewarmEnabled) config.resourceDepth + config.homeFeedBodyDepth else 0,
+        config.homeFeedBufferCount,
+    ).coerceIn(0, 70)
     private fun refreshRamBudget(forceApply:Boolean=false){
         val info=ActivityManager.MemoryInfo();activityManager.getMemoryInfo(info)
         deviceTotalMemoryBytes=info.totalMem.coerceAtLeast(0L);deviceAvailableMemoryBytes=info.availMem.coerceAtLeast(0L)

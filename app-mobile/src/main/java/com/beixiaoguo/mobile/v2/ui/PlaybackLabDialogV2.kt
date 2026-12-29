@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beixiaoguo.domain.v2.LibraryPlaybackSettingsV2
 import com.beixiaoguo.domain.v2.PlaybackLabProfileV2
+import com.beixiaoguo.player.v2.EpisodeTransitionMode
 import com.beixiaoguo.player.v2.PlaybackLabConfig
 import com.beixiaoguo.player.v2.PlaybackLabStats
 import com.beixiaoguo.player.v2.PlaybackLabStore
@@ -100,6 +101,20 @@ internal fun PlaybackLabDialogV2(
     var editingWifi by remember { mutableStateOf(settings.activeNetworkIsWifi) }
     LaunchedEffect(settings.activeNetworkIsWifi, legacyLabStore) {
         legacyLabStore.setNetworkMode(settings.activeNetworkIsWifi)
+        val saved = settings.profileFor(settings.activeNetworkIsWifi)
+        val persistedLab = legacyLabStore.state.value.configFor(settings.activeNetworkIsWifi)
+        if (persistedLab.profileId == "default") {
+            legacyLabStore.update(
+                persistedLab.copy(
+                    profileId = "custom",
+                    transitionModeId = if (saved.seamlessQueueEnabled) EpisodeTransitionMode.QUEUE.id else EpisodeTransitionMode.CLASSIC.id,
+                    queueLeadSeconds = saved.queueLeadSeconds,
+                    relayPrerenderFirstFrame = saved.warmupFirstFrameEnabled,
+                    suppressControlsOnAutoNext = saved.suppressControlsOnAutoNext,
+                ).normalized(),
+                forWifi = settings.activeNetworkIsWifi,
+            )
+        }
     }
     LaunchedEffect(onReadPlaybackLabStats) {
         while (true) {
@@ -128,6 +143,9 @@ internal fun PlaybackLabDialogV2(
                 prewarmEnabled = safe.prewarmEnabled,
                 delaySeconds = safe.resourcePrewarmDelaySeconds,
                 resourceDepth = safe.resourcePrewarmDepth.coerceAtLeast(1),
+                transitionModeId = if (safe.seamlessQueueEnabled) EpisodeTransitionMode.QUEUE.id else EpisodeTransitionMode.CLASSIC.id,
+                queueLeadSeconds = safe.queueLeadSeconds,
+                relayPrerenderFirstFrame = safe.warmupFirstFrameEnabled,
                 suppressControlsOnAutoNext = safe.suppressControlsOnAutoNext,
             ).normalized(),
             forWifi = editingWifi,
@@ -544,7 +562,18 @@ internal fun PlaybackLabDialogV2(
                                 ).normalized(),
                                 forWifi = editingWifi,
                             )
-                            actionNote = "高级缓存参数已应用到${if (editingWifi) "Wi-Fi" else "移动数据"}配置"
+                            val nextProfile = savedProfile.copy(
+                                seamlessQueueEnabled = safe.transitionModeId != EpisodeTransitionMode.CLASSIC.id,
+                                warmupFirstFrameEnabled = safe.transitionModeId == EpisodeTransitionMode.DUAL_RELAY.id &&
+                                    safe.relayPrerenderFirstFrame,
+                                queueLeadSeconds = if (safe.transitionModeId == EpisodeTransitionMode.DUAL_RELAY.id) {
+                                    safe.relayLeadSeconds.coerceIn(5, 45)
+                                } else safe.queueLeadSeconds.coerceIn(5, 45),
+                            ).normalized()
+                            if (onApplyNetworkProfile != null) onApplyNetworkProfile(editingWifi, nextProfile)
+                            else onUpdateSettings(settings.withProfileFor(editingWifi, nextProfile))
+                            draft = nextProfile
+                            actionNote = "高级缓存与连播参数已应用到${if (editingWifi) "Wi-Fi" else "移动数据"}配置"
                         },
                         onClearRam = onClearMediaRamCache,
                         onClearDisk = onClearMediaDiskCache,

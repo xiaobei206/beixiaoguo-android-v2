@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beixiaoguo.player.v2.DiskCacheMode
+import com.beixiaoguo.player.v2.EpisodeTransitionMode
 import com.beixiaoguo.player.v2.PlaybackLabConfig
 import com.beixiaoguo.player.v2.PlaybackLabStats
 import kotlin.math.roundToInt
@@ -190,6 +191,15 @@ internal fun PlaybackLabAdvancedControlsV2(
                 )
             }
             SliderLineV2(
+                title = "首页预热缓冲数量",
+                valueText = "${draft.homeFeedBufferCount} 部",
+                value = draft.homeFeedBufferCount.toFloat(),
+                range = 0f..8f,
+                steps = 7,
+                enabled = draft.homeFeedPrewarmEnabled,
+                onValueChange = { raw -> change { it.copy(homeFeedBufferCount = raw.roundToInt().coerceIn(0, 8)) } },
+            )
+            SliderLineV2(
                 title = "首页元数据深度",
                 valueText = "${draft.homeFeedMetaDepth} 部",
                 value = draft.homeFeedMetaDepth.toFloat(),
@@ -251,6 +261,67 @@ internal fun PlaybackLabAdvancedControlsV2(
             Text(
                 "“清流片头”仅允许 isProtected=false 的媒体；CENC 永远跳过磁盘片头缓存。首页元数据不包含播放 URL、能力 token 或媒体密钥。",
                 color = AdvancedLabMuted, fontSize = 11.sp,
+            )
+
+            HorizontalDivider(color = AdvancedLabDivider)
+            Text("连播模式与接力", color = AdvancedLabText, fontWeight = FontWeight.Medium)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                EpisodeTransitionMode.values().forEach { mode ->
+                    FilterChip(
+                        selected = draft.transitionModeId == mode.id,
+                        onClick = { change { it.copy(transitionModeId = mode.id) } },
+                        label = {
+                            Text(
+                                when (mode) {
+                                    EpisodeTransitionMode.CLASSIC -> "经典"
+                                    EpisodeTransitionMode.QUEUE -> "队列"
+                                    EpisodeTransitionMode.DUAL_RELAY -> "双槽接力"
+                                },
+                                fontSize = 10.sp,
+                            )
+                        },
+                    )
+                }
+            }
+            Text(EpisodeTransitionMode.fromId(draft.transitionModeId).summary, color = AdvancedLabMuted, fontSize = 11.sp)
+            SliderLineV2(
+                title = "队列提前入队时间",
+                valueText = "${draft.queueLeadSeconds} 秒",
+                value = draft.queueLeadSeconds.toFloat(),
+                range = 5f..45f,
+                steps = 39,
+                enabled = draft.transitionModeId == EpisodeTransitionMode.QUEUE.id,
+                onValueChange = { raw -> change { it.copy(queueLeadSeconds = raw.roundToInt().coerceIn(5, 45)) } },
+            )
+            SettingSwitchV2(
+                title = "接力预渲染首帧",
+                description = "同步到 V2 双槽首帧预热；不会改变受保护媒体的 Core 代理路径。",
+                checked = draft.relayPrerenderFirstFrame,
+                onCheckedChange = { enabled -> change { it.copy(relayPrerenderFirstFrame = enabled) } },
+            )
+            SliderLineV2(
+                title = "接力提前准备",
+                valueText = "${draft.relayLeadSeconds} 秒",
+                value = draft.relayLeadSeconds.toFloat(),
+                range = 3f..60f,
+                steps = 56,
+                enabled = draft.transitionModeId == EpisodeTransitionMode.DUAL_RELAY.id,
+                onValueChange = { raw -> change { it.copy(relayLeadSeconds = raw.roundToInt().coerceIn(3, 60)) } },
+            )
+            SliderLineV2(
+                title = "切集交接微调",
+                valueText = "${draft.relayHandoffLeadMs} ms",
+                value = draft.relayHandoffLeadMs.toFloat(),
+                range = 0f..300f,
+                steps = 29,
+                enabled = draft.transitionModeId == EpisodeTransitionMode.DUAL_RELAY.id,
+                onValueChange = { raw -> change { it.copy(relayHandoffLeadMs = (raw.roundToInt() / 10 * 10).coerceIn(0, 300)) } },
+            )
+            SettingSwitchV2(
+                title = "跨季续播偏好",
+                description = "V2 Core 目前返回单一有序分集列表，没有独立 seasonId；本值会保存，实际边界按 Core 返回的分集列表处理。",
+                checked = draft.queueCrossSeason,
+                onCheckedChange = { enabled -> change { it.copy(queueCrossSeason = enabled) } },
             )
 
             HorizontalDivider(color = AdvancedLabDivider)
