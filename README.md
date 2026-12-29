@@ -13,13 +13,13 @@
 - [ ] M3 TV/接力：TV 页面、播放控制、诊断和接力实现已存在；遥控器焦点、真实播放、双向接力等设备验收尚未形成完整记录。
 - [ ] 发布闭环：确认正式签名 secrets，构建并验证手机/TV 签名 Release，执行安装升级和应用内更新实测。
 
-当前不使用未逐项复核的百分比代表完成率。源码存在、CI 成功、真实设备通过和正式发布是不同状态，必须分别记录。最新源码修复提交 `291dbc8cc5b548ee5670b45602775715d2852edb`（默认版本 `2.0.0-alpha.7` / code `7`）对应 [Android V2 CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996) 已全绿；本轮收口推荐流切页旧播放器继续发声/旧进度、Media3 实际播放态同步、无缝连播画质偏好、TV 诊断焦点隔离、榜单/新剧重试异常，以及暂停/播完/失败时释放屏幕常亮。手机/TV 真机验收与签名 Release 仍待完成。当前状态与验收证据见 [docs/README.md](docs/README.md)、[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)、[docs/V1_TO_V2_UI_MIGRATION.md](docs/V1_TO_V2_UI_MIGRATION.md) 和 [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md)。
+当前不使用未逐项复核的百分比代表完成率。源码存在、CI 成功、真实设备通过和正式发布是不同状态，必须分别记录。2026-12-30 已将 Core v1.0.2 原生 Range 缓存控制接入播放实验室与 Wi-Fi/移动网络独立配置；手机/TV 开发版本同步升至 `2.0.0-alpha.15` / code `15`。最新源码及其 CI 结论以与 main HEAD SHA 完全一致的 [Android V2 CI](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/workflows/android-ci.yml) 运行为准。Core 默认动态解析最新稳定正式 Release，验证 GitHub SHA-256 并保留精确 tag/source SHA provenance；正式签名发布从成功 CI artifact 取用精确 Core tag/source SHA，防止构建期间 `latest` 漂移。手机/TV 真机视觉、播放/遥控器/接力验收与签名发布闭环仍需独立确认。当前状态与验收证据见 [docs/README.md](docs/README.md)、[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)、[docs/V1_TO_V2_UI_MIGRATION.md](docs/V1_TO_V2_UI_MIGRATION.md) 和 [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md)。
 
 ## Core V2 契约
 
 Core V2 当前绑定的 ABI 是 `BeixiaoguoClient.ABI_VERSION = 2L`。Android 调用使用 `newClient`、`resolvePlayback`、`registerMediaProxyStream`、`unregisterMediaProxyStream`、`mediaProxyStatus`、`cancelPlayback` 和 `resetNetworkPool` 等已存在方法；不猜测或伪造 JNI 方法名。Rust 原生 HTTP 默认负责 API 与媒体网络访问，无需 V1 的 JVM HTTP 回调。
 
-Core AAR 不提交到 Git。运行 `bash scripts/fetch-core-v2-aar.sh` 会下载 Core V2 `v1.0.0` 的不可变 Release AAR，校验 Release sums 清单和 SHA-256，并生成构建 provenance；不从浮动分支或未经核验的产物取依赖。需要 JDK 17、Android SDK API 35 和 Gradle 8.9。
+Core AAR 不提交到 Git。运行 `bash scripts/fetch-core-v2-aar.sh` 默认解析 Core V2 最新稳定正式 Release（GitHub Releases API `releases/latest`），验证 GitHub API 公布的 AAR/许可证/校验清单 SHA-256，交叉核验 `SHA256SUMS.txt`，并把解析出的 tag、Core source SHA 与 digest 写入 `.build/CORE_V2_PROVENANCE.txt`。需复现历史构建时可显式设置 `CORE_RELEASE=v1.0.2`（或其他正式版本 tag）；不要直接从浮动分支下载未经校验的产物。需要 JDK 17、Android SDK API 35 和 Gradle 8.9。
 
 ## 架构红线
 
@@ -38,7 +38,7 @@ bash scripts/fetch-core-v2-aar.sh
 ./gradlew --no-daemon testDebugUnitTest :app-mobile:assembleDebug :app-mobile:assembleRelease :app-tv:assembleDebug
 ```
 
-CI 会下载并核验 Core V2 `v1.0.0` Release AAR 与 sums 清单，再打入 Android APK。
+CI 会动态解析最新稳定 Core Release、核验 AAR digest 与 manifest 后再打入 APK，并上传 provenance。正式签名发布从当前精确 Android SHA 的成功 CI artifact 读取 Core tag/source SHA，再下载同一 Core tag 并复核其 SHA，以避免 `latest` 在两次构建之间变化。
 
 ## 许可证说明
 
