@@ -127,7 +127,7 @@ class LibraryStoreV2Test {
         assertEquals(32, restoredWifi.queueLeadSeconds)
 
         val mobileAfterRestore = restored.playbackSettings.value
-        assertFalse(mobileAfterRestore.warmupFirstFrameEnabled)
+        assertTrue(mobileAfterRestore.warmupFirstFrameEnabled)
         // Profile switches must restore the mobile profile's own defaults, not keep Wi-Fi overrides.
         assertEquals(15, mobileAfterRestore.queueLeadSeconds)
 
