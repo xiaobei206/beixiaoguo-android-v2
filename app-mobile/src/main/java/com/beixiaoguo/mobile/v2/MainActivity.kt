@@ -222,14 +222,18 @@ class MainActivity : ComponentActivity() {
 
         fun publishActiveNetwork() {
             val network = manager.activeNetwork
-            val caps = network?.let(manager::getNetworkCapabilities)
-            publish(caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true)
+            if (network == null) {
+                publish(false)
+                return
+            }
+            val caps = manager.getNetworkCapabilities(network) ?: return
+            publish(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
         }
 
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                val caps = manager.getNetworkCapabilities(network)
-                publish(caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true)
+                val caps = manager.getNetworkCapabilities(network) ?: return
+                publish(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
