@@ -70,6 +70,8 @@ data class MobileEpisodeSessionV2(
     val logicalKey: String,
     val media: PreparedMediaStream,
     val resumePositionMs: Long = 0L,
+    val seamlessFromFeed: Boolean = false,
+    val feedCardKey: String = "",
 ) {
     val episode: EpisodeV2 get() = detail.episodes[episodeIndex]
 }
@@ -110,6 +112,7 @@ class FeedViewModel(
             keyPrefix = "mobile:",
             preferredQualityProvider = { libraryStore.playbackSettings.value.preferredVariantLabel },
             onAutoAdvanced = ::onMobileQueueAdvanced,
+            leadBeforeEndMsProvider = { libraryStore.playbackSettings.value.queueLeadSeconds.coerceIn(5, 45) * 1_000L },
         )
     }
     private val mobileQueue by mobileQueueLazy
@@ -337,6 +340,7 @@ class FeedViewModel(
         } else if (
             isNext && player.supportsWarmup &&
             libraryStore.playbackSettings.value.prewarmEnabled &&
+            libraryStore.playbackSettings.value.warmupFirstFrameEnabled &&
             libraryStore.playbackSettings.value.resourcePrewarmDepth > 0
         ) {
             preparedByKey[card.hardKey]?.let { prepared -> player.prepareWarmup(card.hardKey, prepared.media, prepared.resumePositionMs) }
@@ -578,7 +582,8 @@ class FeedViewModel(
                 loadDanmakuForMedia(card, media)
                 mobileQueue.startTracking(
                     card, detail, episodeIndex, logicalKey, media,
-                    enabled = libraryStore.playbackSettings.value.autoplay,
+                    enabled = libraryStore.playbackSettings.value.autoplay &&
+                        libraryStore.playbackSettings.value.seamlessQueueEnabled,
                 )
             } catch (cancelled: CancellationException) {
                 resolved?.let { runCatching { player.releaseMediaStream(it.streamId) } }
@@ -721,7 +726,7 @@ class FeedViewModel(
         } else {
             val session = mutableFullscreenPlayback.value
             if (session != null && libraryStore.playbackSettings.value.autoplay) {
-                mobileQueue.startTracking(session.card, session.detail, session.episodeIndex, session.logicalKey, session.media, enabled = true)
+                mobileQueue.startTracking(session.card, session.detail, session.episodeIndex, session.logicalKey, session.media, enabled = libraryStore.playbackSettings.value.autoplay && libraryStore.playbackSettings.value.seamlessQueueEnabled)
             }
         }
     }
@@ -827,7 +832,8 @@ class FeedViewModel(
                             loadDanmakuForMedia(card, livePrepared.media)
                             mobileQueue.startTracking(
                                 card, detail, playingIndex, logicalKey, livePrepared.media,
-                                enabled = libraryStore.playbackSettings.value.autoplay,
+                                enabled = libraryStore.playbackSettings.value.autoplay &&
+                        libraryStore.playbackSettings.value.seamlessQueueEnabled,
                             )
                             return@launch
                         }
@@ -1190,6 +1196,7 @@ class FeedViewModel(
         } else if (
             key == nextKey && player.supportsWarmup && texture != null &&
             libraryStore.playbackSettings.value.prewarmEnabled &&
+            libraryStore.playbackSettings.value.warmupFirstFrameEnabled &&
             libraryStore.playbackSettings.value.resourcePrewarmDepth > 0
         ) {
             player.bindTextureForKey(key, texture)
