@@ -86,6 +86,6 @@ CI 构建的 Release APK 是 unsigned；TV Release 需要通过正式签名发�
 5. 真实设备性能与内存、快速滑动、20 集连播等目标测试。
 6. 签名 Release、安装/升级和应用内更新的端到端闭环。
 
-当前源码修复与自动化基线为 `291dbc8cc5b548ee5670b45602775715d2852edb` / Run #133。下一步安装与该 SHA 精确对应的 alpha.7 CI APK，并将真机结果追加到 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md)；不得以 CI 通过代替目标设备验收。
+旧的源码修复与自动化基线 `291dbc8cc5b548ee5670b45602775715d2852edb` / Run #133 只作为历史记录。当前安装包必须从与 main HEAD SHA 完全匹配的 [Android V2 CI](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/workflows/android-ci.yml) run 获取；最新源码含 alpha.15 默认版本和 Core v1.0.2 的原生 Range 缓存设置。随后将真机结果追加到 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md)；不得以 CI 通过代替目标设备验收。
 
 逐项验收模板见 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md)。
