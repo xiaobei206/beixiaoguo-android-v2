@@ -342,10 +342,11 @@ fun SearchScreenV2(
                 hotBoards = emptyList()
                 fallbackHotTerms = emptyList()
             }
-            if (hotBoards.isEmpty() && fallbackHotTerms.isEmpty()) {
-                // Do not call SearchSuggestions with an empty prefix here. In V1 that path
-                // intentionally returns local history; it isn't a hot-search fallback.
-                val rankFallback = runCatching { catalog.shortRankPage("all", "").items }.getOrDefault(emptyList())
+            if (hotBoards.isEmpty()) {
+                // Search suggestions (even when they contain terms) are not a ranked hot board.
+                // Do not call SearchSuggestions with an empty prefix: that can return local history.
+                val rankFallback = runCatching { catalog.shortRankPage("all", "").items }
+                    .getOrDefault(emptyList())
                 if (rankFallback.isNotEmpty()) {
                     hotBoards = listOf(
                         HotBoardV2(
@@ -357,7 +358,11 @@ fun SearchScreenV2(
                     )
                     hotUsingRankFallback = true
                 }
-                hotError = primaryFailure.ifBlank { "热搜榜暂未返回可展示数据" }
+                if (hotBoards.isNotEmpty() || fallbackHotTerms.isNotEmpty()) {
+                    hotError = primaryFailure.ifBlank { "热搜榜暂未返回可展示数据" }
+                } else {
+                    hotError = primaryFailure.ifBlank { "热搜榜与降级榜单暂未返回可展示数据" }
+                }
             }
         } finally {
             hotLoading = false
