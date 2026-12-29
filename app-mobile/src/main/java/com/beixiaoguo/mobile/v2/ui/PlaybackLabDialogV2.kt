@@ -84,7 +84,7 @@ internal fun PlaybackLabDialogV2(
     onApplyNetworkProfile: ((forWifi: Boolean, profile: PlaybackLabProfileV2) -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    var editingWifi by remember(settings.activeNetworkIsWifi) { mutableStateOf(settings.activeNetworkIsWifi) }
+    var editingWifi by remember { mutableStateOf(settings.activeNetworkIsWifi) }
     val savedProfile = settings.profileFor(editingWifi)
     var draft by remember(editingWifi, savedProfile) { mutableStateOf(savedProfile) }
     val dirty = draft.normalized() != savedProfile
