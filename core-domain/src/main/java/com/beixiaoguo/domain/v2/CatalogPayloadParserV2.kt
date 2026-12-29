@@ -162,7 +162,7 @@ object CatalogPayloadParserV2 {
 
         fun addTerm(rawTerm: String) {
             val term = rawTerm.trim()
-            if (term.isNotEmpty() && term.length <= 128 && !term.contains('\\n') && !term.contains('\\r') &&
+            if (term.isNotEmpty() && term.length <= 128 && term.none { it.code == 10 || it.code == 13 } &&
                 result.none { it.equals(term, ignoreCase = true) }
             ) result += term
         }
