@@ -463,6 +463,15 @@ class TvViewModel(
                     playbackError = "",
                     danmaku = emptyList(),
                 )
+                val intendedPositionMs = resumePositionMs.coerceAtLeast(0L)
+                playback.publishPosition(
+                    PlaybackPosition(
+                        episodeId = episode.id,
+                        positionMs = intendedPositionMs,
+                        bufferedPositionMs = intendedPositionMs,
+                        durationMs = episode.durationMs.coerceAtLeast(0L),
+                    )
+                )
                 val media = playback.prepareEpisode(
                     episode.id,
                     Media3CodecCapabilitiesV2.playbackOptionsJson(),
@@ -490,6 +499,15 @@ class TvViewModel(
                 activeTextureView?.let { pool.bindTextureForKey(key, it) }
                 pool.startActive(key, media, mutableState.value.speed, resumePositionMs)
                 activeTextureView?.let { pool.bindTextureForKey(key, it) }
+                val activePlayer = pool.activeSlot.player
+                playback.publishPosition(
+                    PlaybackPosition(
+                        episodeId = episode.id,
+                        positionMs = resumePositionMs.coerceAtLeast(0L),
+                        bufferedPositionMs = activePlayer.bufferedPosition.coerceAtLeast(0L),
+                        durationMs = activePlayer.duration.takeIf { it > 0L } ?: media.durationMs.coerceAtLeast(0L),
+                    )
+                )
                 playback.updateUiState {
                     it.copy(
                         status = PlaybackStatus.PLAYING,
@@ -765,11 +783,25 @@ class TvViewModel(
 
     fun currentPlaybackPositionMs(): Long = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
 
+    fun seekTo(positionMs: Long) {
+        val player = pool.activeSlot.player
+        val duration = player.duration.takeIf { it > 0L } ?: (currentMedia?.durationMs ?: 0L)
+        val clamped = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
+        player.seekTo(clamped)
+        playback.publishPosition(
+            PlaybackPosition(
+                episodeId = currentMedia?.episodeId.orEmpty(),
+                positionMs = clamped,
+                bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L),
+                durationMs = duration.coerceAtLeast(0L),
+            )
+        )
+    }
+
     fun seekBy(deltaMs: Long) {
         val player = pool.activeSlot.player
-        val duration = player.duration
-        val target = (player.currentPosition + deltaMs).coerceAtLeast(0L)
-        player.seekTo(if (duration > 0L) target.coerceAtMost(duration) else target)
+        val duration = player.duration.takeIf { it > 0L } ?: (currentMedia?.durationMs ?: Long.MAX_VALUE)
+        seekTo((player.currentPosition + deltaMs).coerceIn(0L, duration))
     }
 
     suspend fun buildDiagnosticsReport(): String {
@@ -784,7 +816,7 @@ class TvViewModel(
             .put("episodeId", currentMedia?.episodeId.orEmpty().take(256))
             .put("positionMs", currentPlaybackPositionMs())
             .put("speed", mutableState.value.speed.toDouble())
-            .put("mediaProxyStatus", runCatching { JSONObject(proxy) }.getOrElse { JSONObject().put("status", "unparsed") })
+            .put("mediaProxyStatus", com.beixiaoguo.player.v2.DiagnosticsSanitizerV2.sanitizeJsonObject(proxy))
             .toString()
             .take(48 * 1024)
     }
@@ -966,6 +998,15 @@ class TvViewModel(
         media: PreparedMediaStream,
     ) {
         val episode = detail.episodes.getOrNull(index) ?: return
+        val activePlayer = pool.activeSlot.player
+        playback.publishPosition(
+            PlaybackPosition(
+                episodeId = episode.id,
+                positionMs = activePlayer.currentPosition.coerceAtLeast(0L),
+                bufferedPositionMs = activePlayer.bufferedPosition.coerceAtLeast(0L),
+                durationMs = activePlayer.duration.takeIf { it > 0L } ?: media.durationMs.coerceAtLeast(0L),
+            )
+        )
         currentMedia = media
         currentMediaWorkCard = card
         currentPlayerKey = logicalKey
@@ -1002,6 +1043,17 @@ class TvViewModel(
         if (mutableState.value.autoPlayNext) {
             seamlessQueue.startTracking(card, detail, index, logicalKey, media, enabled = true)
         }
+    }
+
+    fun exitFullscreenPlayback() {
+        detailJob?.cancel()
+        detailJob = null
+        mediaChangeJob?.cancel()
+        mediaChangeJob = null
+        playGeneration += 1L
+        if (seamlessQueueHolder.isInitialized()) seamlessQueue.cancelPendingQueue()
+        pool.pauseAll()
+        mutableState.value = mutableState.value.copy(playing = false)
     }
 
     fun pauseForBackground() = pool.pauseAll()

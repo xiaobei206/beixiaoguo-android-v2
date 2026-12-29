@@ -183,6 +183,7 @@ fun MobileShellV2(
                             detail = detail!!,
                             seasons = seasons,
                             record = records[card.hardKey],
+                            playbackError = feedState.playbackError,
                             onBack = { router.back() },
                             onSelectSeason = { season ->
                                 router.openSeries(WorkCardV2(

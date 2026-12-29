@@ -57,6 +57,7 @@ fun SeriesScreenV2(
     detail: WorkDetailV2,
     seasons: List<SeriesSeasonV2>,
     record: LibraryRecord?,
+    playbackError: String = "",
     onBack: () -> Unit,
     onSelectSeason: (SeriesSeasonV2) -> Unit,
     onPlayEpisode: (Int) -> Unit,
@@ -119,6 +120,9 @@ fun SeriesScreenV2(
                     enabled = detail.episodes.any { it.playable },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                 ) { Text(if ((record?.lastEpisodeNumber ?: 0) > 0) "继续看第 ${record?.lastEpisodeNumber} 集" else "播放第 1 集") }
+                if (playbackError.isNotBlank()) {
+                    Text(playbackError, color = colors.error, fontSize = 12.sp)
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onToggleFavorite, modifier = Modifier.weight(1f)) {
                         Text(if (record?.isFavorite == true) "★ 已收藏" else "☆ 收藏")

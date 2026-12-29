@@ -111,10 +111,22 @@ class PlayerViewModel(
         resumePositionMs: Long = 0L,
         resetFallbackBudget: Boolean = true,
     ) {
-        if (resetFallbackBudget && !pool.isActiveBinding(key, media.streamId) &&
+        val alreadyBound = pool.isActiveBinding(key, media.streamId)
+        if (resetFallbackBudget && !alreadyBound &&
             !media.codec.isAvcCodec() && fallbackInProgressKey != key
         ) fallbackAttemptedKey = null
         pool.startActive(key, media, speed = currentSpeed, startPositionMs = resumePositionMs)
+        val activePlayer = pool.activeSlot.player
+        val initialPositionMs = if (alreadyBound) activePlayer.currentPosition.coerceAtLeast(0L)
+            else resumePositionMs.coerceAtLeast(0L)
+        playback.publishPosition(
+            PlaybackPosition(
+                episodeId = media.episodeId,
+                positionMs = initialPositionMs,
+                bufferedPositionMs = if (alreadyBound) activePlayer.bufferedPosition.coerceAtLeast(0L) else initialPositionMs,
+                durationMs = activePlayer.duration.takeIf { it > 0L } ?: media.durationMs.coerceAtLeast(0L),
+            )
+        )
         playback.updateUiState {
             it.copy(
                 status = PlaybackStatus.PLAYING,
@@ -137,6 +149,16 @@ class PlayerViewModel(
         val promoted = pool.promoteWarmupIfMatches(key, speed = currentSpeed)
         if (promoted) {
             val streamId = pool.activeSlot.boundStreamId
+            val activePlayer = pool.activeSlot.player
+            val prepared = preparedByStreamId[streamId]
+            playback.publishPosition(
+                PlaybackPosition(
+                    episodeId = episodeByStreamId[streamId].orEmpty(),
+                    positionMs = activePlayer.currentPosition.coerceAtLeast(0L),
+                    bufferedPositionMs = activePlayer.bufferedPosition.coerceAtLeast(0L),
+                    durationMs = activePlayer.duration.takeIf { it > 0L } ?: (prepared?.durationMs ?: 0L),
+                )
+            )
             playback.updateUiState {
                 it.copy(
                     status = PlaybackStatus.PLAYING,
@@ -278,13 +300,30 @@ class PlayerViewModel(
     fun isActuallyPlaying(): Boolean = pool.activeSlot.player.isPlaying
 
     fun seekTo(positionMs: Long) {
-        pool.activeSlot.player.seekTo(positionMs.coerceAtLeast(0L))
+        val slot = pool.activeSlot
+        val targetPlayer = slot.player
+        val streamId = slot.boundStreamId
+        val prepared = preparedByStreamId[streamId]
+        val duration = targetPlayer.duration.takeIf { it > 0L } ?: (prepared?.durationMs ?: 0L)
+        val clamped = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
+        targetPlayer.seekTo(clamped)
+        if (streamId.isNotBlank()) {
+            playback.publishPosition(
+                PlaybackPosition(
+                    episodeId = episodeByStreamId[streamId].orEmpty(),
+                    positionMs = clamped,
+                    bufferedPositionMs = targetPlayer.bufferedPosition.coerceAtLeast(0L),
+                    durationMs = duration.coerceAtLeast(0L),
+                )
+            )
+        }
     }
 
     fun seekBy(deltaMs: Long) {
         val targetPlayer = pool.activeSlot.player
-        val duration = targetPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
-        targetPlayer.seekTo((targetPlayer.currentPosition + deltaMs).coerceIn(0L, duration))
+        val duration = targetPlayer.duration.takeIf { it > 0L }
+            ?: (preparedByStreamId[pool.activeSlot.boundStreamId]?.durationMs ?: Long.MAX_VALUE)
+        seekTo((targetPlayer.currentPosition + deltaMs).coerceIn(0L, duration))
     }
 
     fun setScrubbingSeekMode(scrubbing: Boolean) = pool.setScrubbingSeekMode(scrubbing)

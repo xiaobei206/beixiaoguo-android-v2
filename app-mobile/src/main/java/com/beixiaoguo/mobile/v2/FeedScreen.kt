@@ -104,12 +104,17 @@ fun FeedScreen(
     var pagerRestored by remember { mutableStateOf(false) }
     var resumeAfterFeedScrub by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.cards.firstOrNull()?.hardKey, state.cards.size) {
+    LaunchedEffect(state.selectedChannel, state.cards.firstOrNull()?.hardKey) {
         pagerRestored = false
         if (state.cards.isNotEmpty()) {
             val target = state.currentIndex.coerceIn(0, state.cards.lastIndex)
             if (pagerState.currentPage != target) pagerState.scrollToPage(target)
             pagerRestored = true
+        }
+    }
+    LaunchedEffect(state.cards.size) {
+        if (state.cards.isNotEmpty() && pagerState.currentPage >= state.cards.size) {
+            pagerState.scrollToPage(state.cards.lastIndex)
         }
     }
     LaunchedEffect(pagerState.settledPage, state.cards.size, pagerRestored) {

@@ -322,6 +322,7 @@ fun FullscreenPlayerScreenV2(
         val oldBehavior = controller?.systemBarsBehavior
         val oldLightStatus = controller?.isAppearanceLightStatusBars
         val oldLightNavigation = controller?.isAppearanceLightNavigationBars
+        val oldBrightness = window?.attributes?.screenBrightness
         controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         controller?.hide(WindowInsetsCompat.Type.systemBars())
         window?.decorView?.keepScreenOn = true
@@ -331,6 +332,13 @@ fun FullscreenPlayerScreenV2(
                 if (oldBehavior != null) activeController.systemBarsBehavior = oldBehavior
                 if (oldLightStatus != null) activeController.isAppearanceLightStatusBars = oldLightStatus
                 if (oldLightNavigation != null) activeController.isAppearanceLightNavigationBars = oldLightNavigation
+            }
+            window?.let { activeWindow ->
+                if (oldBrightness != null) {
+                    val attrs = activeWindow.attributes
+                    attrs.screenBrightness = oldBrightness
+                    activeWindow.attributes = attrs
+                }
             }
             window?.decorView?.keepScreenOn = false
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED

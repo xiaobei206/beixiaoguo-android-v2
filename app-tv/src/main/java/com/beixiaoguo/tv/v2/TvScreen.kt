@@ -125,7 +125,7 @@ fun TvScreen(viewModel: TvViewModel, handoffNetwork: LanHandoffNetworkV2? = null
                     handoffNetwork = handoffNetwork,
                     diagnosticsVisible = diagnosticsVisible,
                     onExitFullscreen = {
-                        viewModel.pauseForBackground()
+                        viewModel.exitFullscreenPlayback()
                         immersive = false
                     },
                     onBuildDiagnostics = {
@@ -837,7 +837,7 @@ private fun TvImmersivePlayerOverlay(
                         positionFlow = viewModel.position,
                         speed = state.speed,
                         onDraggingChange = { dragging -> sliderDragging = dragging; if (dragging) touch() },
-                        onSeek = { delta -> viewModel.seekBy(delta); touch() },
+                        onSeekTo = { targetMs -> viewModel.seekTo(targetMs); touch() },
                     )
                 }
             }
@@ -905,6 +905,8 @@ private fun TvDiagnosticsOverlay(
     onDismiss: () -> Unit,
     onCopy: () -> Unit,
 ) {
+    val closeFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { closeFocusRequester.requestFocus() } }
     Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
         Column(
             Modifier.fillMaxWidth(0.82f).background(Color(0xFF1D2026), RoundedCornerShape(12.dp)).padding(18.dp),
@@ -927,7 +929,7 @@ private fun TvDiagnosticsOverlay(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onCopy) { Text("复制报告") }
-                OutlinedButton(onClick = onDismiss) { Text("关闭") }
+                OutlinedButton(onClick = onDismiss, modifier = Modifier.focusRequester(closeFocusRequester)) { Text("关闭") }
             }
         }
     }
@@ -953,7 +955,7 @@ private fun TvPlaybackClockText(
     positionFlow: kotlinx.coroutines.flow.StateFlow<com.beixiaoguo.player.v2.PlaybackPosition>,
     speed: Float,
     onDraggingChange: (Boolean) -> Unit,
-    onSeek: (Long) -> Unit,
+    onSeekTo: (Long) -> Unit,
 ) {
     val position by positionFlow.collectAsState()
     var draggingFraction by remember { mutableStateOf<Float?>(null) }
@@ -980,7 +982,7 @@ private fun TvPlaybackClockText(
                 if (targetFraction != null) {
                     val targetMs = (position.durationMs.toDouble() * targetFraction.toDouble()).toLong()
                         .coerceIn(0L, position.durationMs)
-                    onSeek(targetMs - position.positionMs)
+                    onSeekTo(targetMs)
                 }
             },
             modifier = Modifier.fillMaxWidth(),
