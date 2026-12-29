@@ -51,6 +51,7 @@ import com.beixiaoguo.mobile.v2.ui.FullscreenPlayerScreenV2
 import com.beixiaoguo.mobile.v2.ui.MineScreenV2
 import com.beixiaoguo.mobile.v2.ui.SeriesScreenV2
 import com.beixiaoguo.player.v2.LanHandoffNetworkV2
+import kotlinx.coroutines.launch
 
 private enum class MobileTabV2(val label: String) {
     FEED("推荐"), RANK("排行榜"), NEW("新剧"), SEARCH("搜索"), MINE("我的"),
@@ -270,10 +271,6 @@ fun MobileShellV2(
                 session = activeSession,
                 viewModel = viewModel,
                 catalog = catalog,
-                onOpenSeriesResult = { result ->
-                    viewModel.closeFullscreenPlayback()
-                    router.openSeries(result)
-                },
                 handoffNetwork = handoffNetwork,
                 playbackSettings = playbackSettings,
                 danmakuEnabled = playbackSettings.danmakuEnabled,

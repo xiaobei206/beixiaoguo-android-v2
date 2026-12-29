@@ -5,7 +5,11 @@ package com.beixiaoguo.mobile.v2.ui
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import android.app.Activity
+import android.graphics.Bitmap
+import android.os.SystemClock
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -22,6 +26,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -91,6 +96,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -107,7 +113,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
@@ -168,7 +176,6 @@ fun FullscreenPlayerScreenV2(
     session: MobileEpisodeSessionV2,
     viewModel: FeedViewModel,
     catalog: CoreCatalogV2,
-    onOpenSeriesResult: (WorkCardV2) -> Unit,
     handoffNetwork: LanHandoffNetworkV2?,
     playbackSettings: LibraryPlaybackSettingsV2,
     danmakuEnabled: Boolean,
@@ -223,6 +230,8 @@ fun FullscreenPlayerScreenV2(
     var searchResults by remember { mutableStateOf<List<WorkCardV2>>(emptyList()) }
     var searchLoading by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf("") }
+    var hotSearchTerms by remember { mutableStateOf<List<String>>(emptyList()) }
+    var searchSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     var playbackLabVisible by remember { mutableStateOf(false) }
     var playbackLabRuntimeStatus by remember { mutableStateOf("打开播放实验室后读取 Core V2 状态。") }
     val playHandoffDevices = handoffDevices.filterNot { it.serviceType.trim().lowercase().startsWith("_kaixinguo-diagnostic._tcp") }
@@ -299,6 +308,8 @@ fun FullscreenPlayerScreenV2(
         controlsVisible = !(feedState.lastTransitionWasAuto && playbackSettings.suppressControlsOnAutoNext)
     }
     val activity = context as? Activity
+    var fullscreenTexture by remember(session.media.streamId) { mutableStateOf<TextureView?>(null) }
+    val episodeSwipeOffset = remember(session.media.streamId) { Animatable(0f) }
     androidx.compose.runtime.DisposableEffect(activity) {
         val window = activity?.window
         val controller = window?.let { WindowInsetsControllerCompat(it, it.decorView) }
@@ -359,10 +370,27 @@ fun FullscreenPlayerScreenV2(
         }
     }
 
+    LaunchedEffect(searchDialogVisible, searchQuery) {
+        if (!searchDialogVisible) {
+            searchSuggestions = emptyList()
+            return@LaunchedEffect
+        }
+        if (searchQuery.isBlank()) {
+            searchSuggestions = emptyList()
+            if (hotSearchTerms.isEmpty()) {
+                hotSearchTerms = runCatching { parseHotSearchTermsInPlayerV2(catalog.hotSearchJson()) }.getOrDefault(emptyList())
+            }
+        } else {
+            delay(220L)
+            searchSuggestions = runCatching { parseSuggestionTermsInPlayerV2(catalog.searchSuggestionsJson(searchQuery)) }
+                .getOrDefault(emptyList())
+        }
+    }
+
     PlayerTheme {
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { translationY = episodeSwipeOffset.value }) {
         val vw = feedState.playerSnapshot.activeVideoWidth.takeIf { it > 0 }
             ?: playerState.videoWidth.takeIf { it > 0 } ?: session.media.width
         val vh = feedState.playerSnapshot.activeVideoHeight.takeIf { it > 0 }
@@ -374,8 +402,15 @@ fun FullscreenPlayerScreenV2(
         AndroidView(
             factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
             modifier = videoModifier,
-            update = { it.keepScreenOn = playerState.isPlaying; viewModel.attachFullscreenTexture(session, it) },
-            onRelease = viewModel::detachFullscreenTexture,
+            update = {
+                fullscreenTexture = it
+                it.keepScreenOn = playerState.isPlaying
+                viewModel.attachFullscreenTexture(session, it)
+            },
+            onRelease = { released ->
+                if (fullscreenTexture === released) fullscreenTexture = null
+                viewModel.detachFullscreenTexture(released)
+            },
         )
         val fullscreenError = playerState.errorMessage.ifBlank { feedState.playerSnapshot.activeErrorClass }
         if (fullscreenError.isNotBlank()) {
@@ -408,10 +443,12 @@ fun FullscreenPlayerScreenV2(
                     var totalX = 0f
                     var totalY = 0f
                     var dragStartMs = 0L
+                    var lastSeekRequestMs = 0L
                     detectDragGestures(
                         onDragStart = { offset ->
                             start = offset
                             dragStartMs = viewModel.currentPlaybackPositionMs()
+                            lastSeekRequestMs = 0L
                             seekPreviewMs = dragStartMs
                             isSeeking = false
                             totalX = 0f
@@ -421,6 +458,7 @@ fun FullscreenPlayerScreenV2(
                         },
                         onDragEnd = {
                             if (mode == 2) {
+                                viewModel.seekFullscreen(seekPreviewMs)
                                 viewModel.setScrubbingSeekMode(false)
                                 isSeeking = false
                             }
@@ -433,7 +471,14 @@ fun FullscreenPlayerScreenV2(
                                         .firstOrNull { session.detail.episodes[it].playable }
                                 }
                                 if (target != null) {
-                                    onPlayEpisode(target)
+                                    scope.launch {
+                                        episodeSwipeOffset.animateTo(
+                                            targetValue = if (totalY < 0f) -size.height.toFloat() else size.height.toFloat(),
+                                            animationSpec = tween(150),
+                                        )
+                                        onPlayEpisode(target)
+                                        episodeSwipeOffset.snapTo(0f)
+                                    }
                                     controlsVisible = true
                                     gestureLabel = if (totalY < 0f) "下一集" else "上一集"
                                 } else gestureLabel = if (totalY < 0f) "已经是最后一集" else "已经是第一集"
@@ -441,7 +486,10 @@ fun FullscreenPlayerScreenV2(
                             } else gestureLabel = ""
                         },
                         onDragCancel = {
-                            if (mode == 2) viewModel.setScrubbingSeekMode(false)
+                            if (mode == 2) {
+                                viewModel.seekFullscreen(dragStartMs)
+                                viewModel.setScrubbingSeekMode(false)
+                            }
                             isSeeking = false
                             gestureLabel = ""
                         },
@@ -472,7 +520,11 @@ fun FullscreenPlayerScreenV2(
                                     isSeeking = true
                                     seekPreviewMs = (dragStartMs + totalX / size.width.coerceAtLeast(1) * duration)
                                         .toLong().coerceIn(0L, duration)
-                                    viewModel.seekFullscreen(seekPreviewMs)
+                                    val now = SystemClock.elapsedRealtime()
+                                    if (lastSeekRequestMs == 0L || now - lastSeekRequestMs >= 140L) {
+                                        lastSeekRequestMs = now
+                                        viewModel.seekFullscreen(seekPreviewMs)
+                                    }
                                     gestureLabel = "进度 " + formatTimeV2(seekPreviewMs)
                                 }
                             }
@@ -746,6 +798,7 @@ fun FullscreenPlayerScreenV2(
             ) {
                 FullscreenSeekBarOverlay(
                     positionFlow = viewModel.position,
+                    textureView = fullscreenTexture,
                     fallbackDurationMs = session.media.durationMs,
                     onSeek = viewModel::seekFullscreen,
                     onScrubbing = viewModel::setScrubbingSeekMode,
@@ -800,9 +853,12 @@ fun FullscreenPlayerScreenV2(
             error = searchError,
             onQueryChange = { searchQuery = it.take(128) },
             onSearch = { runInPlayerSearch() },
+            hotTerms = hotSearchTerms,
+            suggestions = searchSuggestions,
+            onChooseTerm = { term -> searchQuery = term; runInPlayerSearch(term) },
             onOpenResult = { result ->
                 searchDialogVisible = false
-                onOpenSeriesResult(result)
+                viewModel.loadDetailAndStartFullscreen(result)
             },
             onDismiss = { searchDialogVisible = false },
         )
@@ -924,33 +980,26 @@ private fun EpisodePickerContentsV2(
     }
 }
 
-@Composable
-private fun CatalogRowV2(
-    card: WorkCardV2,
-    subtitle: String = if (card.episodeCount > 0) "全${card.episodeCount}集" else "短剧",
-    onClick: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AsyncImage(
-            model = secureArtworkUrl(card.coverUrl),
-            contentDescription = card.title,
-            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-            modifier = Modifier.size(72.dp, 96.dp).clip(RoundedCornerShape(8.dp)),
-        )
-        Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(card.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, color = Color.Gray, fontSize = 12.sp)
-            if (card.description.isNotBlank()) Text(card.description, color = Color.LightGray, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+private fun parseHotSearchTermsInPlayerV2(raw: String): List<String> {
+    val root = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
+    val guesses = root.optJSONArray("guesses") ?: JSONArray()
+    return buildList {
+        for (i in 0 until minOf(guesses.length(), 16)) {
+            val term = guesses.optJSONObject(i)?.optString("title")?.trim().orEmpty()
+            if (term.isNotBlank() && term !in this) add(term.take(80))
         }
     }
 }
 
-private fun nextSpeed(current: Float): Float {
-    val choices = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 5f)
-    return choices[(choices.indexOfFirst { it >= current }.coerceAtLeast(0) + 1) % choices.size]
+private fun parseSuggestionTermsInPlayerV2(raw: String): List<String> {
+    val array = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+    return buildList {
+        for (i in 0 until minOf(array.length(), 30)) {
+            val item = array.optJSONObject(i) ?: continue
+            val term = item.optString("text").ifBlank { item.optString("keyword") }.trim()
+            if (term.isNotBlank() && term !in this) add(term.take(80))
+        }
+    }
 }
 
 private fun formatTimeV2(ms: Long): String {
@@ -962,6 +1011,7 @@ private fun formatTimeV2(ms: Long): String {
 @Composable
 private fun FullscreenSeekBarOverlay(
     positionFlow: StateFlow<PlaybackPosition>,
+    textureView: TextureView?,
     fallbackDurationMs: Long,
     onSeek: (Long) -> Unit,
     onScrubbing: (Boolean) -> Unit,
@@ -982,6 +1032,7 @@ private fun FullscreenSeekBarOverlay(
         if (duration > 0L) FullscreenFineSeekBarV2(
             currentPositionMs = position.positionMs,
             durationMs = duration,
+            textureView = textureView,
             onSeek = onSeek,
             onScrubbing = onScrubbing,
             modifier = Modifier.fillMaxWidth(),
@@ -1005,38 +1056,95 @@ private fun PlayerFilterPillV2(label: String, selected: Boolean, onClick: () -> 
 private fun FullscreenFineSeekBarV2(
     currentPositionMs: Long,
     durationMs: Long,
+    textureView: TextureView?,
     onSeek: (Long) -> Unit,
     onScrubbing: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (durationMs <= 0L) return
+    val scope = rememberCoroutineScope()
     var dragging by remember(durationMs) { mutableStateOf(false) }
+    var dragStartMs by remember(durationMs) { mutableStateOf(currentPositionMs.coerceIn(0L, durationMs)) }
     var previewPositionMs by remember(durationMs) { mutableStateOf(currentPositionMs.coerceIn(0L, durationMs)) }
-    fun seekAt(x: Float, width: Float) {
+    var lastSeekElapsedMs by remember { mutableStateOf(0L) }
+    var lastFrameElapsedMs by remember { mutableStateOf(0L) }
+    var previewBitmap by remember(textureView, durationMs) { mutableStateOf<Bitmap?>(null) }
+    var previewJob by remember(textureView, durationMs) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    DisposableEffect(textureView, durationMs) {
+        onDispose {
+            previewJob?.cancel()
+            previewBitmap?.recycle()
+        }
+    }
+
+    fun seekAt(x: Float, width: Float, force: Boolean = false) {
         if (width <= 0f) return
         val fraction = (x / width).coerceIn(0f, 1f)
         val target = (durationMs.toDouble() * fraction.toDouble()).toLong().coerceIn(0L, durationMs)
         previewPositionMs = target
-        onSeek(target)
+        val now = SystemClock.elapsedRealtime()
+        if (force || now - lastSeekElapsedMs >= 140L) {
+            lastSeekElapsedMs = now
+            onSeek(target)
+        }
+        val activeTexture = textureView
+        if (dragging && activeTexture != null && activeTexture.isAvailable &&
+            (force || now - lastFrameElapsedMs >= 140L)
+        ) {
+            lastFrameElapsedMs = now
+            previewJob?.cancel()
+            previewJob = scope.launch {
+                delay(75L)
+                val bitmap = runCatching { activeTexture.getBitmap(192, 108) }.getOrNull()
+                if (dragging && bitmap != null) {
+                    val previous = previewBitmap
+                    previewBitmap = bitmap
+                    if (previous !== bitmap) previous?.recycle()
+                } else bitmap?.recycle()
+            }
+        }
     }
+
     val positionForDraw = if (dragging) previewPositionMs else currentPositionMs.coerceIn(0L, durationMs)
     val fraction = (positionForDraw.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    Box(modifier.fillMaxWidth().height(if (dragging) 34.dp else 20.dp)) {
+    val showFrame = dragging && previewBitmap != null
+    Box(modifier.fillMaxWidth().height(if (showFrame) 124.dp else if (dragging) 34.dp else 20.dp)) {
         androidx.compose.foundation.Canvas(
-            Modifier.fillMaxWidth().height(20.dp).align(Alignment.Center)
+            Modifier.fillMaxWidth().height(20.dp).align(Alignment.BottomCenter)
                 .pointerInput(durationMs) {
-                    detectTapGestures { offset -> seekAt(offset.x, size.width.toFloat()) }
+                    detectTapGestures { offset -> seekAt(offset.x, size.width.toFloat(), force = true) }
                 }
                 .pointerInput(durationMs) {
                     detectDragGestures(
                         onDragStart = { offset ->
                             dragging = true
-                            previewPositionMs = currentPositionMs.coerceIn(0L, durationMs)
+                            dragStartMs = currentPositionMs.coerceIn(0L, durationMs)
+                            previewPositionMs = dragStartMs
+                            lastSeekElapsedMs = 0L
+                            lastFrameElapsedMs = 0L
                             onScrubbing(true)
-                            seekAt(offset.x, size.width.toFloat())
+                            seekAt(offset.x, size.width.toFloat(), force = true)
                         },
-                        onDragEnd = { dragging = false; onScrubbing(false) },
-                        onDragCancel = { dragging = false; onScrubbing(false) },
+                        onDragEnd = {
+                            onSeek(previewPositionMs)
+                            dragging = false
+                            onScrubbing(false)
+                            previewJob?.cancel()
+                            val old = previewBitmap
+                            previewBitmap = null
+                            old?.recycle()
+                        },
+                        onDragCancel = {
+                            onSeek(dragStartMs)
+                            previewPositionMs = dragStartMs
+                            dragging = false
+                            onScrubbing(false)
+                            previewJob?.cancel()
+                            val old = previewBitmap
+                            previewBitmap = null
+                            old?.recycle()
+                        },
                     ) { change, _ ->
                         seekAt(change.position.x, size.width.toFloat())
                         change.consume()
@@ -1061,7 +1169,24 @@ private fun FullscreenFineSeekBarV2(
                 center = Offset(progressWidth.coerceIn(0f, size.width), y),
             )
         }
-        if (dragging) {
+        if (showFrame) {
+            Surface(
+                modifier = Modifier.align(Alignment.TopCenter),
+                shape = RoundedCornerShape(8.dp),
+                color = Color.Black.copy(alpha = 0.90f),
+                contentColor = Color.White,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Image(
+                        bitmap = previewBitmap!!.asImageBitmap(),
+                        contentDescription = "视频真帧预览",
+                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        modifier = Modifier.width(144.dp).height(81.dp),
+                    )
+                    Text(formatFullscreenSeekTimeV2(previewPositionMs), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), fontSize = 10.sp)
+                }
+            }
+        } else if (dragging) {
             Surface(
                 modifier = Modifier.align(Alignment.TopCenter),
                 shape = RoundedCornerShape(8.dp),
