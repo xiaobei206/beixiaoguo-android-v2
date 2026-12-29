@@ -13,7 +13,7 @@
 - [ ] M3 TV/接力：TV 页面、播放控制、诊断和接力实现已存在；遥控器焦点、真实播放、双向接力等设备验收尚未形成完整记录。
 - [ ] 发布闭环：确认正式签名 secrets，构建并验证手机/TV 签名 Release，执行安装升级和应用内更新实测。
 
-当前不使用未逐项复核的百分比代表完成率。源码存在、CI 成功、真实设备通过和正式发布是不同状态，必须分别记录。最新代码提交 `a713c0c0e62960e8e028076766525d5e96496378`（默认版本 `2.0.0-alpha.3` / code `3`）对应 [Android V2 CI Run #113](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52450292415) 已通过；审计报告中的 P0 回归已作源码修复，但设备验收与签名 Release 仍未因此自动完成。当前状态与验收证据见 [docs/README.md](docs/README.md)、[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)、[docs/V1_TO_V2_UI_MIGRATION.md](docs/V1_TO_V2_UI_MIGRATION.md) 和 [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md)。
+当前不使用未逐项复核的百分比代表完成率。源码存在、CI 成功、真实设备通过和正式发布是不同状态，必须分别记录。最新源码修复提交 `42f0022d18f66973e954bb0458bd081a1c456bc9`（默认版本 `2.0.0-alpha.4` / code `4`）对应 [Android V2 CI Run #123](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52460775998) 已全绿；第二轮审计中的 seek 陈旧闭包/竖屏抓帧、返回 Feed 恢复、TV 诊断焦点和热搜去重已修复，手机/TV 真机验收与签名 Release 仍待完成。当前状态与验收证据见 [docs/README.md](docs/README.md)、[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)、[docs/V1_TO_V2_UI_MIGRATION.md](docs/V1_TO_V2_UI_MIGRATION.md) 和 [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md)。
 
 ## Core V2 契约
 
