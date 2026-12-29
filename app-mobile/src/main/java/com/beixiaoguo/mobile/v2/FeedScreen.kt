@@ -182,7 +182,7 @@ fun FeedScreen(
                         onSeek = viewModel::seekFeed,
                         onScrubbing = { scrubbing ->
                              if (scrubbing) {
-                                 resumeAfterFeedScrub = playbackState.isPlaying
+                                 resumeAfterFeedScrub = viewModel.playbackUiState.value.isPlaying
                                  viewModel.setFeedScrubbing(true)
                                  if (resumeAfterFeedScrub) viewModel.pauseFeedPlayback()
                              } else {
@@ -455,33 +455,48 @@ private fun FeedSeekBarOverlay(
     val position by positionFlow.collectAsState()
     if (position.durationMs <= 0L) return
     val scope = rememberCoroutineScope()
+    val latestPosition by androidx.compose.runtime.rememberUpdatedState(position)
+    val latestTextureView by androidx.compose.runtime.rememberUpdatedState(textureView)
+    val latestOnSeek by androidx.compose.runtime.rememberUpdatedState(onSeek)
+    val latestOnScrubbing by androidx.compose.runtime.rememberUpdatedState(onScrubbing)
     var dragging by remember { mutableStateOf(false) }
     var previewPositionMs by remember(position.durationMs) { mutableStateOf(position.positionMs) }
     var dragStartMs by remember(position.durationMs) { mutableStateOf(position.positionMs) }
     var lastSeekElapsedMs by remember { mutableStateOf(0L) }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var previewJob by remember { mutableStateOf<Job?>(null) }
+    val latestDragging by androidx.compose.runtime.rememberUpdatedState(dragging)
     val activePreviewBitmap = previewBitmap?.takeIf { !it.isRecycled }
     val portrait = videoAspectRatio?.let { it in 0.05f..0.99f } ?: true
     val previewWidthPx = if (portrait) 144 else 192
     val previewHeightPx = if (portrait) 256 else 108
+    val latestCaptureSize by androidx.compose.runtime.rememberUpdatedState(previewWidthPx to previewHeightPx)
+
+    DisposableEffect(Unit) {
+        onDispose {
+            previewJob?.cancel()
+            previewBitmap = null
+            if (latestDragging) latestOnScrubbing(false)
+        }
+    }
 
     fun seekAt(x: Float, width: Float, force: Boolean = false) {
         if (width <= 0f) return
-        val target = (position.durationMs.toDouble() * (x / width).coerceIn(0f, 1f)).roundToLong()
-            .coerceIn(0L, position.durationMs)
+        val target = (latestPosition.durationMs.toDouble() * (x / width).coerceIn(0f, 1f)).roundToLong()
+            .coerceIn(0L, latestPosition.durationMs)
         previewPositionMs = target
         val now = SystemClock.elapsedRealtime()
         if (force || now - lastSeekElapsedMs >= 140L) {
             lastSeekElapsedMs = now
-            onSeek(target)
+            latestOnSeek(target)
         }
         previewJob?.cancel()
-        val activeTexture = textureView
-        if (activeTexture != null && activeTexture.isAvailable) {
+        val activeTexture = latestTextureView
+        if (dragging && activeTexture != null && activeTexture.isAvailable) {
+            val (capW, capH) = latestCaptureSize
             previewJob = scope.launch {
                 delay(120L)
-                val bitmap = runCatching { activeTexture.getBitmap(previewWidthPx, previewHeightPx) }.getOrNull()
+                val bitmap = runCatching { activeTexture.getBitmap(capW, capH) }.getOrNull()
                 if (dragging && bitmap != null) previewBitmap = bitmap else bitmap?.recycle()
             }
         }
@@ -498,24 +513,24 @@ private fun FeedSeekBarOverlay(
                     detectDragGestures(
                         onDragStart = { offset ->
                             dragging = true
-                            dragStartMs = position.positionMs
+                            dragStartMs = latestPosition.positionMs
                             lastSeekElapsedMs = 0L
                             previewPositionMs = dragStartMs
-                            onScrubbing(true)
+                            latestOnScrubbing(true)
                             seekAt(offset.x, size.width.toFloat(), force = true)
                         },
                         onDragEnd = {
-                            onSeek(previewPositionMs)
+                            latestOnSeek(previewPositionMs)
                             dragging = false
-                            onScrubbing(false)
+                            latestOnScrubbing(false)
                             previewJob?.cancel()
                             previewBitmap = null
                         },
                         onDragCancel = {
-                            onSeek(dragStartMs)
+                            latestOnSeek(dragStartMs)
                             previewPositionMs = dragStartMs
                             dragging = false
-                            onScrubbing(false)
+                            latestOnScrubbing(false)
                             previewJob?.cancel()
                             previewBitmap = null
                         },
