@@ -603,6 +603,7 @@ class FeedViewModel(
                     episode.id,
                     com.beixiaoguo.player.v2.Media3CodecCapabilitiesV2.playbackOptionsJson(quality = requestedQuality),
                 )
+                media.setCacheScope(card.hardKey, episode.index)
                 resolved = media
                 if (generation != fullscreenGeneration) {
                     runCatching { player.releaseMediaStream(media.streamId) }

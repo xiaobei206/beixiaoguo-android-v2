@@ -177,12 +177,12 @@ class DualPlayerPool(
             runCatching { destination.delete() }
             return 0L
         }
-        return mediaCache.writeCachedPlainHttpsPrefix(media.playbackUrl, media.episodeId, maxBytes, destination)
+        return mediaCache.writeCachedPlainHttpsPrefix(media.playbackUrl, media.cacheScopeKey, maxBytes, destination)
     }
 
     fun seedClearMediaStarter(media: PreparedMediaStream, sourceFile: java.io.File, maxBytes: Long): Long {
         if (media.isProtected) return 0L
-        return mediaCache.seedPlainHttpsPrefixFromFile(media.playbackUrl, media.episodeId, sourceFile, maxBytes)
+        return mediaCache.seedPlainHttpsPrefixFromFile(media.playbackUrl, media.cacheScopeKey, maxBytes)
     }
 
     fun setPlaybackLabNetworkIsWifi(isWifi: Boolean) {
@@ -196,7 +196,7 @@ class DualPlayerPool(
     suspend fun prefetchMediaPrefix(media: PreparedMediaStream, maxBytes: Long): Long =
         mediaCache.prefetchRamPrefix(
             sourceUrl = media.playbackUrl,
-            scopeKey = media.episodeId,
+            scopeKey = media.cacheScopeKey,
             maxBytes = maxBytes.coerceAtLeast(0L),
             protected = media.isProtected,
             headers = emptyMap(),
@@ -461,7 +461,7 @@ class DualPlayerPool(
             sourceUrl = media.playbackUrl,
             protected = media.isProtected,
             headers = emptyMap(),
-            episodeScopeKey = media.episodeId,
+            episodeScopeKey = media.cacheScopeKey,
         )
         val source: MediaSource = DefaultMediaSourceFactory(dataSource).createMediaSource(item)
         slot.player.setMediaSource(source)
@@ -477,7 +477,7 @@ class DualPlayerPool(
             sourceUrl = media.playbackUrl,
             protected = media.isProtected,
             headers = emptyMap(),
-            episodeScopeKey = media.episodeId,
+            episodeScopeKey = media.cacheScopeKey,
         )
         val source = DefaultMediaSourceFactory(dataSource).createMediaSource(item)
         activeSlot.player.addMediaSource(source)

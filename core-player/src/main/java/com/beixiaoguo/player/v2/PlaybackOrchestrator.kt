@@ -143,6 +143,10 @@ class PreparedMediaStream internal constructor(
         cacheEpisodeIndex = episodeIndex.coerceAtLeast(0)
     }
 
+    /** Stable, non-secret cache scope shared by playback, prefetch and cold-start import/export. */
+    val cacheScopeKey: String
+        get() = "${cacheWorkId}#${cacheEpisodeIndex}|${variantLabel.take(80).ifBlank { "auto" }}"
+
     val variantLabel: String
         get() = variants.firstOrNull {
             it.definition == definition && it.codec == codec &&

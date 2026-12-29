@@ -126,6 +126,7 @@ class SeamlessEpisodeQueueController(
                 return@launch
             }
 
+            nextMedia.setCacheScope(card.hardKey, nextEpisode.index)
             val itemId = "queued-ep:$nextIndex"
             val nextLogicalKey = keyPrefix + card.hardKey + "#" + nextEpisode.id
             queued = QueuedEpisode(itemId, card, detail, nextIndex, nextLogicalKey, nextMedia)
