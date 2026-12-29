@@ -47,6 +47,7 @@ data class FeedUiState(
     val loading: Boolean = false,
     val error: String = "",
     val playbackError: String = "",
+    val coreRangeCacheWarning: String = "",
     val cursor: String = "",
     val hasMore: Boolean = false,
     val favoriteKeys: Set<String> = emptySet(),
@@ -197,8 +198,15 @@ class FeedViewModel(
             awaitLibraryReady()
             libraryStore.playbackSettings.collect { settings ->
                 player.playbackLabStore.setNetworkMode(settings.activeNetworkIsWifi)
+                val rangeCacheLimitBytes = settings.coreRangeCacheLimitMiB.coerceIn(0, 8).toLong() * 1024L * 1024L
+                val rangeCacheResult = runCatching { gateway.setMediaProxyCacheLimitBytes(rangeCacheLimitBytes) }
+                mutableState.value = mutableState.value.copy(
+                    playbackSettings = settings,
+                    coreRangeCacheWarning = rangeCacheResult.exceptionOrNull()?.let {
+                        "Core Range 缓存设置失败（${it.javaClass.simpleName}）"
+                    }.orEmpty(),
+                )
                 player.setSpeed(settings.speed)
-                mutableState.value = mutableState.value.copy(playbackSettings = settings)
                 if (!settings.prewarmEnabled || !settings.warmupFirstFrameEnabled || settings.resourcePrewarmDepth == 0) {
                     player.snapshot.value.warmupKey.takeIf { it.isNotBlank() }?.let(player::discardIfBound)
                 }
@@ -1065,6 +1073,11 @@ class FeedViewModel(
             .put("bufferedAheadMs", bufferedAheadMs)
             .put("droppedVideoFrames", metrics.droppedFrames)
             .put("rebufferCount", metrics.rebufferCount)
+            .put(
+                "coreRangeCacheLimitConfiguredBytes",
+                mutableState.value.playbackSettings.coreRangeCacheLimitMiB.coerceIn(0, 8).toLong() * 1024L * 1024L,
+            )
+            .put("coreRangeCacheWarning", mutableState.value.coreRangeCacheWarning)
             .put(
                 "playerPool",
                 org.json.JSONObject()
