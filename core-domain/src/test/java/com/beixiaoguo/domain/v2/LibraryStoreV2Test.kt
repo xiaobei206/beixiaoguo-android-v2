@@ -79,6 +79,7 @@ class LibraryStoreV2Test {
                 preferredVariantLabel = "720p",
                 prewarmEnabled = true,
                 resourcePrewarmDepth = 1,
+                resourcePrewarmDelaySeconds = 0,
                 activeNetworkIsWifi = false,
             ),
         )
@@ -88,6 +89,7 @@ class LibraryStoreV2Test {
                 preferredVariantLabel = "1080p",
                 prewarmEnabled = true,
                 resourcePrewarmDepth = 3,
+                resourcePrewarmDelaySeconds = 7,
             ),
         )
         assertTrue(store.playbackSettings.value.activeNetworkIsWifi)
@@ -99,6 +101,7 @@ class LibraryStoreV2Test {
         assertEquals(1.5f, mobile.speed)
         assertEquals("720p", mobile.preferredVariantLabel)
         assertEquals(1, mobile.resourcePrewarmDepth)
+        assertEquals(0, mobile.resourcePrewarmDelaySeconds)
         store.updatePlaybackSettings(mobile)
         store.flushNow()
 
@@ -111,6 +114,7 @@ class LibraryStoreV2Test {
         assertEquals(2.75f, restoredWifi.speed)
         assertEquals("1080p", restoredWifi.preferredVariantLabel)
         assertEquals(3, restoredWifi.resourcePrewarmDepth)
+        assertEquals(7, restoredWifi.resourcePrewarmDelaySeconds)
         assertTrue(restoredWifi.prewarmEnabled)
 
         store.closeAndFlush()
