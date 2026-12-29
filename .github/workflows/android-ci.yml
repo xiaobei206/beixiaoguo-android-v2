@@ -72,7 +72,7 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Build and verify pinned Core V2 AAR
+      - name: Resolve latest stable Core V2 release, verify SHA-256 and record provenance
         run: bash scripts/fetch-core-v2-aar.sh
 
       - name: Unit tests
