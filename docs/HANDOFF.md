@@ -1,22 +1,22 @@
 # Android V2 开发交接说明
 
-更新基线：2026-12-29。此次文档是基于主分支源码快照整理，不改变应用运行逻辑。
+更新基线：2026-12-30。当前 main 已接入 Core v1.0.2；此文档记录工程入口、已验证能力和仍需要设备证据的项目。
 
 ## 1. 项目目标与边界
 
 - 仓库：xiaobei206/beixiaoguo-android-v2。
 - 目标：独立的 Android 手机与 TV 客户端；Android 播放/业务 Core 的唯一 Rust 入口是 beixiaoguo-core-rust-v2 的真实 ABI v2 Kotlin 绑定。
 - V1 是外围功能和 UI 行为的参考；不能把 V1 的单代理槽、全局播放锁或旧 HTTP callback 架构搬回 V2。
-- 当前源码修复基线：`291dbc8cc5b548ee5670b45602775715d2852edb`（2026-12-29，推荐流切页立即停旧播放器/清空进度、Media3 实际播放态同步、连续播放画质偏好、TV 诊断 Dialog 焦点隔离、榜单/新剧重试、详情错误清理，以及仅在真实播放时保持屏幕常亮）。保留双端 432×432 启动图标。默认版本为手机/TV `2.0.0-alpha.7` / versionCode `7`。
-- 该精确源码提交对应 [Android V2 CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996)，固定 Core V2 AAR 校验、单测、手机 Debug/Release、TV Debug APK、证据暂存和产物上传均已成功。CI 通过不替代手机/TV 实机验收。
-- 仓库检查时没有已发布的 GitHub Release。正式签名发布 workflow 已存在，但签名密钥是否已正确配置、签名发布是否成功，必须以实际 workflow 结果确认。
+- 本轮当前功能基线：手机与 TV 默认开发版本同步升至 `2.0.0-alpha.15` / versionCode `15`。Core AAR 获取脚本默认解析最新稳定正式 Release，验证 GitHub SHA-256 digest 与 `SHA256SUMS.txt`，并记录精确 Core tag/source SHA/AAR digest；当前最新稳定 Core 为 `v1.0.2`，已把原生 Range 缓存容量控制接入播放实验室、Wi-Fi/移动数据配置和运行状态诊断。
+- CI 证据必须使用与 main HEAD SHA 完全匹配的 [Android V2 CI](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/workflows/android-ci.yml) run。CI 成功表示单测/编译/产物流水线通过，不替代真实手机/TV 画面、播放、遥控器、接力验收。不要再把旧 Run #133 / alpha.7 当作当前基线。
+- Android V2 的正式签名 Release workflow 已改为从成功 CI artifact 读取 Core provenance，再下载并核验同一个 Core tag/source SHA，避免 `latest` 更新造成正式包与 CI 依赖漂移。Release signing secrets、签名包安装/覆盖升级与应用内更新仍以实际工作流和目标设备结果为准。
 
 ## 2. 新接手者的第一步
 
 1. 阅读 [项目现状](PROJECT_STATUS.md)、[V1→V2 UI 对照表](V1_TO_V2_UI_MIGRATION.md) 和 [下一阶段计划](NEXT_STEPS.md)。
 2. 检查当前 main HEAD 与 Actions：必须选择 head SHA 完全一致的成功 run。
 3. 若准备修 UI，先逐项确认 V1 页面布局、菜单、交互和状态变化，再改 V2；不要凭描述另画一套“类似版”。
-4. 若涉及 Core 调用，先看 [CORE_V2_GAPS.md](../CORE_V2_GAPS.md)，并核对固定 Core v1.0.0 的真实 Kotlin ABI；不要猜测 JNI 方法。
+4. 若涉及 Core 调用，先看 [CORE_V2_GAPS.md](../CORE_V2_GAPS.md)，并核对当前构建 provenance 指明的正式 Core tag 与真实 Kotlin ABI；默认是最新稳定正式 Release，复现实验可通过 `CORE_RELEASE=v1.0.2` 固定版本，不要猜测 JNI 方法。
 5. 修改后运行本文构建命令，检查单测、APK 输出及完整 SHA；涉及播放、焦点、画面或接力时，补真实设备记录。
 
 ## 3. 目录与关键入口
@@ -41,8 +41,8 @@
 
 ## 4. 固定 Core 与安全红线
 
-- Core AAR 由 `bash scripts/fetch-core-v2-aar.sh` 下载；必须核验 Release sums、SHA-256 和构建 provenance。
-- 使用 Core V2 v1.0.0，不把浮动分支构建物当作正式固定依赖。Core 的限制见 [CORE_V2_GAPS.md](../CORE_V2_GAPS.md)。
+- Core AAR 由 `bash scripts/fetch-core-v2-aar.sh` 下载；默认通过 GitHub Releases API 解析最新稳定正式版，核验 GitHub SHA-256 asset digest、`SHA256SUMS.txt` 与 AAR 必需 JNI 条目，并记录精确 tag/source SHA 到构建 provenance。
+- 可用 `CORE_RELEASE=v1.0.2` 固定重现指定版本；CI artifact 保存本次解析结果，正式签名发布必须沿用精确源码 SHA 的 CI provenance，不能独立重新解析浮动 `latest`。Core ABI 能力与唯一未提供的细粒度操作见 [CORE_V2_GAPS.md](../CORE_V2_GAPS.md)。
 - 不引入 `proxyMutex`、阻塞式 `Thread.sleep` 轮询、JVM HTTP 回调或围绕 Core proxy stream 的第二层 Kotlin 字节缓存。
 - 不把 CENC 媒体、DRM key、代理能力 URL、Cookie、签名参数或敏感 Header 持久化、打印到日志。
 - HTTP 明文只允许本地 loopback 代理；上游媒体和封面应使用 HTTPS，封面可先尝试 HTTPS 升级。
