@@ -327,20 +327,36 @@ fun SearchScreenV2(
         hotLoading = true
         hotError = ""
         try {
-            val hotRaw = catalog.hotSearchJson()
-            hotBoards = CatalogPayloadParserV2.parseHotBoards(hotRaw)
-            fallbackHotTerms = CatalogPayloadParserV2.parseHotTerms(hotRaw)
-            if (hotBoards.isEmpty() && fallbackHotTerms.isEmpty()) {
-                hotError = "热搜榜暂未返回可展示数据"
+            var primaryFailure = ""
+            try {
+                val hotRaw = catalog.hotSearchJson()
+                hotBoards = CatalogPayloadParserV2.parseHotBoards(hotRaw)
+                fallbackHotTerms = CatalogPayloadParserV2.parseHotTerms(hotRaw)
+                if (hotBoards.isEmpty() && fallbackHotTerms.isEmpty()) {
+                    primaryFailure = "热搜接口已返回，但没有识别到可展示的榜单或关键词"
+                }
+            } catch (failure: Exception) {
+                primaryFailure = "热搜榜加载失败：${safeCatalogFailureSummary(failure)}"
+                hotBoards = emptyList()
+                fallbackHotTerms = emptyList()
             }
-        } catch (failure: Exception) {
-            hotError = "热搜榜加载失败：${safeCatalogFailureSummary(failure)}"
+            // HotSearch and SearchSuggestions are separate Core operations. If the former is
+            // unavailable for this profile/backend response, preserve the empty-prefix suggestions
+            // as a visible fallback list instead of dropping them into the transient query state.
+            if (hotBoards.isEmpty() && fallbackHotTerms.isEmpty()) {
+                val suggestionFallback = runCatching {
+                    CatalogPayloadParserV2.parseHotTerms(catalog.searchSuggestionsJson(""), "suggestions")
+                }.getOrDefault(emptyList())
+                if (suggestionFallback.isNotEmpty()) {
+                    fallbackHotTerms = suggestionFallback
+                    hotError = primaryFailure
+                } else {
+                    hotError = primaryFailure.ifBlank { "热搜榜暂未返回可展示数据" }
+                }
+            }
         } finally {
             hotLoading = false
         }
-        suggestions = runCatching {
-            CatalogPayloadParserV2.parseHotTerms(catalog.searchSuggestionsJson(""), "suggestions")
-        }.getOrDefault(emptyList())
     }
     LaunchedEffect(query) {
         if (query.isBlank()) {
