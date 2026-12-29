@@ -476,10 +476,13 @@ fun SearchScreenV2(
     suspend fun loadNextSearchPage() {
         if (loading || loadingMore || loadMoreFailed || submittedQuery.isBlank() ||
             !results.hasMore || cursor.isBlank() || results.items.isEmpty()) return
+        val requestId = searchRequestId
+        val requestQuery = submittedQuery
         val requested = cursor
         loadingMore = true
         try {
-            val next = catalog.searchPage(submittedQuery, requested)
+            val next = catalog.searchPage(requestQuery, requested)
+            if (requestId != searchRequestId || requestQuery != submittedQuery) return
             results = CatalogPageV2((results.items + next.items).distinctBy { it.hardKey }, next.cursor, next.hasMore)
             cursor = next.cursor
             error = ""
@@ -487,12 +490,14 @@ fun SearchScreenV2(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            error = "继续搜索失败：" + safeCatalogFailureSummary(failure)
-            loadMoreFailed = true
-            // Keep the failed cursor so the user can retry this exact page.
-            cursor = requested
+            if (requestId == searchRequestId && requestQuery == submittedQuery) {
+                error = "继续搜索失败：" + safeCatalogFailureSummary(failure)
+                loadMoreFailed = true
+                // Keep the failed cursor so the user can retry this exact page.
+                cursor = requested
+            }
         } finally {
-            loadingMore = false
+            if (requestId == searchRequestId && requestQuery == submittedQuery) loadingMore = false
         }
     }
     LaunchedEffect(gridState, submittedQuery, loadMoreFailed) {
