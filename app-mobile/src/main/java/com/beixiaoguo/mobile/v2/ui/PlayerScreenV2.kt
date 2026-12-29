@@ -221,6 +221,7 @@ fun FullscreenPlayerScreenV2(
     var brightness by remember { mutableStateOf(0.5f) }
     var gestureLabel by remember { mutableStateOf("") }
     var isSeeking by remember { mutableStateOf(false) }
+    var seekBarDragging by remember { mutableStateOf(false) }
     var seekPreviewMs by remember { mutableStateOf(0L) }
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var morePage by remember { mutableStateOf(PlayerMorePageV2.MAIN) }
@@ -238,17 +239,21 @@ fun FullscreenPlayerScreenV2(
     val playHandoffDevices = handoffDevices.filterNot { it.serviceType.trim().lowercase().startsWith("_kaixinguo-diagnostic._tcp") }
     LaunchedEffect(handoffDialogVisible, handoffNetwork) {
         when {
-            handoffNetwork != null -> {
-                discoveryNetwork?.close()
-                discoveryNetwork = null
-            }
+            handoffNetwork != null -> discoveryNetwork = null
             handoffDialogVisible && discoveryNetwork == null -> {
                 discoveryNetwork = runCatching { onCreateHandoffDiscovery() }.getOrNull()
             }
-            !handoffDialogVisible -> {
-                discoveryNetwork?.close()
-                discoveryNetwork = null
-            }
+            !handoffDialogVisible -> discoveryNetwork = null
+        }
+    }
+    DisposableEffect(discoveryNetwork) {
+        val active = discoveryNetwork
+        onDispose { active?.close() }
+    }
+    LaunchedEffect(playbackLabVisible) {
+        if (playbackLabVisible) {
+            playbackLabRuntimeStatus = runCatching { onBuildDiagnostics() }
+                .getOrElse { "读取 Core V2 状态失败：" + it.javaClass.simpleName }
         }
     }
     BackHandler(enabled = episodesVisible && isTablet) { episodesVisible = false }
@@ -334,16 +339,16 @@ fun FullscreenPlayerScreenV2(
     LaunchedEffect(session.episodeIndex) { episodeSegment = session.episodeIndex / 100 }
     LaunchedEffect(
         session.media.streamId, controlsVisible, playerState.isPlaying,
-        moreMenuExpanded, compactSpeedMenuVisible, isSeeking, temporarilyFast, handoffDialogVisible,
-        searchDialogVisible, episodesVisible, playbackLabVisible,
+        moreMenuExpanded, compactSpeedMenuVisible, isSeeking, seekBarDragging, temporarilyFast,
+        handoffDialogVisible, searchDialogVisible, episodesVisible, playbackLabVisible, diagnosticsVisible,
     ) {
-        if (controlsVisible && playerState.isPlaying && !moreMenuExpanded && !compactSpeedMenuVisible && !isSeeking &&
-            !temporarilyFast && !handoffDialogVisible && !searchDialogVisible &&
-            !episodesVisible && !playbackLabVisible
+        if (controlsVisible && playerState.isPlaying && !moreMenuExpanded && !compactSpeedMenuVisible &&
+            !isSeeking && !seekBarDragging && !temporarilyFast && !handoffDialogVisible && !searchDialogVisible &&
+            !episodesVisible && !playbackLabVisible && !diagnosticsVisible
         ) {
             delay(5_000L)
-            if (!moreMenuExpanded && !compactSpeedMenuVisible && !isSeeking && !temporarilyFast && !handoffDialogVisible &&
-                !searchDialogVisible && !episodesVisible && !playbackLabVisible
+            if (!moreMenuExpanded && !compactSpeedMenuVisible && !isSeeking && !seekBarDragging && !temporarilyFast &&
+                !handoffDialogVisible && !searchDialogVisible && !episodesVisible && !playbackLabVisible && !diagnosticsVisible
             ) controlsVisible = false
         }
     }
@@ -526,7 +531,7 @@ fun FullscreenPlayerScreenV2(
                                         lastSeekRequestMs = now
                                         viewModel.seekFullscreen(seekPreviewMs)
                                     }
-                                    gestureLabel = "进度 " + formatTimeV2(seekPreviewMs)
+                                    // Center seek preview owns visual feedback during horizontal seeking.
                                 }
                             }
                             3 -> gestureLabel = if (totalY < 0f) "上滑下一集" else "下滑上一集"
@@ -553,9 +558,9 @@ fun FullscreenPlayerScreenV2(
                             try { awaitRelease() } finally {
                                 if (temporarilyFast) {
                                     temporarilyFast = false
+                                    gestureLabel = ""
                                     viewModel.setTemporaryFullscreenSpeed(savedSpeed)
                                 }
-                                gestureLabel = ""
                             }
                         },
                     )
@@ -817,9 +822,21 @@ fun FullscreenPlayerScreenV2(
                 FullscreenSeekBarOverlay(
                     positionFlow = viewModel.position,
                     textureView = fullscreenTexture,
+                    videoAspectRatio = videoRatio,
                     fallbackDurationMs = session.media.durationMs,
                     onSeek = viewModel::seekFullscreen,
-                    onScrubbing = viewModel::setScrubbingSeekMode,
+                    onScrubbing = { scrubbing ->
+                        seekBarDragging = scrubbing
+                        viewModel.setScrubbingSeekMode(scrubbing)
+                    },
+                    onPauseForScrub = {
+                        val wasPlaying = playerState.isPlaying
+                        if (wasPlaying) viewModel.pauseFullscreenPlayback()
+                        wasPlaying
+                    },
+                    onResumeAfterScrub = { shouldResume ->
+                        if (shouldResume) viewModel.toggleFullscreenPlayback()
+                    },
                     onReplay = { viewModel.seekFullscreenBy(-10_000L) },
                     onForward = { viewModel.seekFullscreenBy(10_000L) },
                     modifier = Modifier.fillMaxWidth(),
@@ -1030,9 +1047,12 @@ private fun formatTimeV2(ms: Long): String {
 private fun FullscreenSeekBarOverlay(
     positionFlow: StateFlow<PlaybackPosition>,
     textureView: TextureView?,
+    videoAspectRatio: Float?,
     fallbackDurationMs: Long,
     onSeek: (Long) -> Unit,
     onScrubbing: (Boolean) -> Unit,
+    onPauseForScrub: () -> Boolean,
+    onResumeAfterScrub: (Boolean) -> Unit,
     onReplay: () -> Unit,
     onForward: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1051,8 +1071,11 @@ private fun FullscreenSeekBarOverlay(
             currentPositionMs = position.positionMs,
             durationMs = duration,
             textureView = textureView,
+            videoAspectRatio = videoAspectRatio,
             onSeek = onSeek,
             onScrubbing = onScrubbing,
+            onPauseForScrub = onPauseForScrub,
+            onResumeAfterScrub = onResumeAfterScrub,
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -1075,24 +1098,32 @@ private fun FullscreenFineSeekBarV2(
     currentPositionMs: Long,
     durationMs: Long,
     textureView: TextureView?,
+    videoAspectRatio: Float?,
     onSeek: (Long) -> Unit,
     onScrubbing: (Boolean) -> Unit,
+    onPauseForScrub: () -> Boolean,
+    onResumeAfterScrub: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (durationMs <= 0L) return
     val scope = rememberCoroutineScope()
     var dragging by remember(durationMs) { mutableStateOf(false) }
+    var resumeAfterDrag by remember(durationMs) { mutableStateOf(false) }
     var dragStartMs by remember(durationMs) { mutableStateOf(currentPositionMs.coerceIn(0L, durationMs)) }
     var previewPositionMs by remember(durationMs) { mutableStateOf(currentPositionMs.coerceIn(0L, durationMs)) }
     var lastSeekElapsedMs by remember { mutableStateOf(0L) }
     var lastFrameElapsedMs by remember { mutableStateOf(0L) }
     var previewBitmap by remember(textureView, durationMs) { mutableStateOf<Bitmap?>(null) }
     var previewJob by remember(textureView, durationMs) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val portrait = videoAspectRatio?.let { it in 0.05f..0.99f } ?: true
+    val captureWidthPx = if (portrait) 144 else 192
+    val captureHeightPx = if (portrait) 256 else 108
 
     DisposableEffect(textureView, durationMs) {
         onDispose {
             previewJob?.cancel()
-            previewBitmap?.recycle()
+            previewBitmap = null
+            if (dragging) onScrubbing(false)
         }
     }
 
@@ -1116,9 +1147,7 @@ private fun FullscreenFineSeekBarV2(
                 delay(75L)
                 val bitmap = runCatching { activeTexture.getBitmap(192, 108) }.getOrNull()
                 if (dragging && bitmap != null) {
-                    val previous = previewBitmap
                     previewBitmap = bitmap
-                    if (previous !== bitmap) previous?.recycle()
                 } else bitmap?.recycle()
             }
         }
@@ -1126,8 +1155,11 @@ private fun FullscreenFineSeekBarV2(
 
     val positionForDraw = if (dragging) previewPositionMs else currentPositionMs.coerceIn(0L, durationMs)
     val fraction = (positionForDraw.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    val showFrame = dragging && previewBitmap != null
-    Box(modifier.fillMaxWidth().height(if (showFrame) 124.dp else if (dragging) 34.dp else 20.dp)) {
+    val activeFrame = previewBitmap?.takeIf { !it.isRecycled }
+    val showFrame = dragging && activeFrame != null
+    val previewBoxHeight = if (portrait) 144.dp else 81.dp
+    val previewBoxWidth = if (portrait) 81.dp else 144.dp
+    Box(modifier.fillMaxWidth().height(if (showFrame) previewBoxHeight + 44.dp else if (dragging) 34.dp else 20.dp)) {
         androidx.compose.foundation.Canvas(
             Modifier.fillMaxWidth().height(20.dp).align(Alignment.BottomCenter)
                 .pointerInput(durationMs) {
@@ -1141,6 +1173,7 @@ private fun FullscreenFineSeekBarV2(
                             previewPositionMs = dragStartMs
                             lastSeekElapsedMs = 0L
                             lastFrameElapsedMs = 0L
+                            resumeAfterDrag = onPauseForScrub()
                             onScrubbing(true)
                             seekAt(offset.x, size.width.toFloat(), force = true)
                         },
@@ -1149,9 +1182,9 @@ private fun FullscreenFineSeekBarV2(
                             dragging = false
                             onScrubbing(false)
                             previewJob?.cancel()
-                            val old = previewBitmap
                             previewBitmap = null
-                            old?.recycle()
+                            onResumeAfterScrub(resumeAfterDrag)
+                            resumeAfterDrag = false
                         },
                         onDragCancel = {
                             onSeek(dragStartMs)
@@ -1159,9 +1192,9 @@ private fun FullscreenFineSeekBarV2(
                             dragging = false
                             onScrubbing(false)
                             previewJob?.cancel()
-                            val old = previewBitmap
                             previewBitmap = null
-                            old?.recycle()
+                            onResumeAfterScrub(resumeAfterDrag)
+                            resumeAfterDrag = false
                         },
                     ) { change, _ ->
                         seekAt(change.position.x, size.width.toFloat())
@@ -1196,10 +1229,10 @@ private fun FullscreenFineSeekBarV2(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Image(
-                        bitmap = previewBitmap!!.asImageBitmap(),
+                        bitmap = activeFrame!!.asImageBitmap(),
                         contentDescription = "视频真帧预览",
                         contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                        modifier = Modifier.width(144.dp).height(81.dp),
+                        modifier = Modifier.width(previewBoxWidth).height(previewBoxHeight),
                     )
                     Text(formatFullscreenSeekTimeV2(previewPositionMs), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), fontSize = 10.sp)
                 }

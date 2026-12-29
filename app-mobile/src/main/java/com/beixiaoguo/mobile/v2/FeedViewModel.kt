@@ -94,7 +94,9 @@ class FeedViewModel(
     private var refreshInProgress = false
     private var loadMoreInProgress = false
     private var fullscreenJob: Job? = null
+    private var loadDetailJob: Job? = null
     private var fullscreenGeneration = 0L
+    @Volatile private var feedVisible = true
     private var feedWasPlayingBeforeHidden = false
     private val requestedDanmakuStreams = LinkedHashSet<String>()
     private val mobileQueueLazy = lazy(LazyThreadSafetyMode.NONE) {
@@ -283,6 +285,7 @@ class FeedViewModel(
     }
 
     fun onPageSettled(index: Int) {
+        if (mutableFullscreenPlayback.value != null || !feedVisible) return
         val snapshot = mutableState.value
         if (snapshot.cards.isEmpty()) return
         val nextIndex = index.coerceIn(0, snapshot.cards.lastIndex)
@@ -307,6 +310,7 @@ class FeedViewModel(
 
     fun onTextureAvailable(card: WorkCardV2, texture: TextureView, isCurrent: Boolean, isNext: Boolean) {
         textureByKey[card.hardKey] = texture
+        if (mutableFullscreenPlayback.value != null || !feedVisible) return
         player.bindTextureForKey(card.hardKey, texture)
         if (isCurrent) {
             preparedByKey[card.hardKey]?.let { prepared ->
@@ -526,6 +530,7 @@ class FeedViewModel(
 
     /** Stop the home feed whenever another tab or the detail/player surface owns the UI. */
     fun onFeedVisibilityChanged(visible: Boolean) {
+        feedVisible = visible
         if (mutableFullscreenPlayback.value != null) return
         if (!visible) {
             feedWasPlayingBeforeHidden = player.uiState.value.isPlaying
@@ -586,6 +591,8 @@ class FeedViewModel(
 
     fun closeFullscreenPlayback() {
         fullscreenJob?.cancel()
+        loadDetailJob?.cancel()
+        loadDetailJob = null
         fullscreenGeneration += 1L
         if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
         val session = mutableFullscreenPlayback.value ?: return
@@ -600,7 +607,7 @@ class FeedViewModel(
                 persistProgress(session.card, session.episode, lastPositionMs)
             }
             runCatching { player.releaseMediaStream(session.media.streamId) }
-            ensureWindow()
+            if (feedVisible) ensureWindow()
         }
     }
 
@@ -699,9 +706,10 @@ class FeedViewModel(
     }
 
     fun loadDetailAndStartFullscreen(card: WorkCardV2) {
-        // Pause recommendation playback while Core detail/stream resolution is in flight.
+        // A rapid second tap replaces the prior detail/stream resolution request.
+        loadDetailJob?.cancel()
         player.pauseForBackground()
-        viewModelScope.launch {
+        loadDetailJob = viewModelScope.launch {
             try {
                 val detail = catalog.getSeriesDetailModel(card)
                 val record = libraryStore.records.value[card.hardKey]
@@ -727,6 +735,7 @@ class FeedViewModel(
         val proxyStatus = runCatching { gateway.mediaProxyStatusJson() }
             .getOrElse { "{\"unavailable\":\"" + it.javaClass.simpleName + "\"}" }
         val session = mutableFullscreenPlayback.value
+        val poolSnap = player.snapshot.value
         return org.json.JSONObject()
             .put("app", "beixiaoguo-android-v2")
             .put("createdAtMs", System.currentTimeMillis())
@@ -736,6 +745,14 @@ class FeedViewModel(
             .put("durationMs", player.position.value.durationMs.coerceAtLeast(0L))
             .put("decoder", player.uiState.value.decoderName.take(80))
             .put("codec", session?.media?.codec.orEmpty().take(80))
+            .put(
+                "playerPool",
+                org.json.JSONObject()
+                    .put("dualCore", player.supportsWarmup)
+                    .put("activeFirstFrame", poolSnap.activeFirstFrameRendered)
+                    .put("warmupState", if (poolSnap.warmupFirstFrameRendered) "ready" else if (poolSnap.warmupKey.isBlank()) "idle" else "warming")
+                    .put("activePlaybackState", poolSnap.activeState),
+            )
             .put("mediaProxyStatus", runCatching { org.json.JSONObject(proxyStatus) }
                 .getOrElse { org.json.JSONObject().put("status", "unparsed") })
             .toString()
@@ -871,6 +888,7 @@ class FeedViewModel(
     }
 
     private fun ensureWindow() {
+        if (mutableFullscreenPlayback.value != null || !feedVisible) return
         val snapshot = mutableState.value
         val current = snapshot.cards.getOrNull(snapshot.currentIndex) ?: return
         val next = snapshot.cards.getOrNull(snapshot.currentIndex + 1)
@@ -923,6 +941,7 @@ class FeedViewModel(
     }
 
     private fun applyPrepared(prepared: PreparedFeedEpisode) {
+        if (mutableFullscreenPlayback.value != null || !feedVisible) return
         val key = prepared.card.hardKey
         val snapshot = mutableState.value
         val currentKey = snapshot.cards.getOrNull(snapshot.currentIndex)?.hardKey
@@ -958,8 +977,9 @@ class FeedViewModel(
                 val page = catalog.discoverPage(selectedChannel, requestedCursor)
                 val latest = mutableState.value
                 if (latest.cursor != requestedCursor) return@launch
+                val ignored = libraryStore.notInterestedWorkIds.value
                 val known = latest.cards.mapTo(HashSet()) { it.hardKey }
-                val added = page.items.filter { known.add(it.hardKey) }
+                val added = page.items.filter { it.hardKey !in ignored && known.add(it.hardKey) }
                 val nextCursor = page.cursor.takeIf { it.isNotBlank() && it != requestedCursor }.orEmpty()
                 mutableState.value = latest.copy(
                     cards = latest.cards + added,
@@ -989,6 +1009,7 @@ class FeedViewModel(
     override fun onCleared() {
         player.onActiveMediaReplaced = null
         fullscreenJob?.cancel()
+        loadDetailJob?.cancel()
         if (mobileQueueLazy.isInitialized()) runCatching { mobileQueue.close() }
         preparingByKey.values.forEach { it.cancel() }
         preparingByKey.clear()

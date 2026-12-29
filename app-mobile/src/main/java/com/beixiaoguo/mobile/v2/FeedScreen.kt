@@ -461,7 +461,7 @@ private fun FeedSeekBarOverlay(
     var lastSeekElapsedMs by remember { mutableStateOf(0L) }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var previewJob by remember { mutableStateOf<Job?>(null) }
-    DisposableEffect(previewBitmap) { onDispose { previewBitmap?.recycle() } }
+    val activePreviewBitmap = previewBitmap?.takeIf { !it.isRecycled }
     val portrait = videoAspectRatio?.let { it in 0.05f..0.99f } ?: true
     val previewWidthPx = if (portrait) 144 else 192
     val previewHeightPx = if (portrait) 256 else 108
@@ -548,9 +548,9 @@ private fun FeedSeekBarOverlay(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (previewBitmap != null) {
+                    if (activePreviewBitmap != null) {
                         Image(
-                            bitmap = previewBitmap!!.asImageBitmap(),
+                            bitmap = activePreviewBitmap.asImageBitmap(),
                             contentDescription = "拖动预览帧",
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxWidth().height(if (portrait) 220.dp else 122.dp)
