@@ -1,13 +1,13 @@
 # Android V2 开发交接说明
 
-更新基线：2026-12-30。当前 main 已接入 Core v1.0.2；此文档记录工程入口、已验证能力和仍需要设备证据的项目。
+更新基线：2026-12-30。当前 main 已接入 Core v1.0.2，并补回若干 V1 行为缺口；此文档记录工程入口、自动化状态和仍需要目标设备证据的项目。
 
 ## 1. 项目目标与边界
 
 - 仓库：xiaobei206/beixiaoguo-android-v2。
 - 目标：独立的 Android 手机与 TV 客户端；Android 播放/业务 Core 的唯一 Rust 入口是 beixiaoguo-core-rust-v2 的真实 ABI v2 Kotlin 绑定。
 - V1 是外围功能和 UI 行为的参考；不能把 V1 的单代理槽、全局播放锁或旧 HTTP callback 架构搬回 V2。
-- 本轮当前功能基线：手机与 TV 默认开发版本同步升至 `2.0.0-alpha.15` / versionCode `15`。Core AAR 获取脚本默认解析最新稳定正式 Release，验证 GitHub SHA-256 digest 与 `SHA256SUMS.txt`，并记录精确 Core tag/source SHA/AAR digest；当前最新稳定 Core 为 `v1.0.2`，已把原生 Range 缓存容量控制接入播放实验室、Wi-Fi/移动数据配置和运行状态诊断。
+- 本轮当前功能基线：手机与 TV 默认开发版本同步升至 `2.0.0-alpha.16` / versionCode `16`。Core AAR 获取脚本默认解析最新稳定正式 Release，验证 GitHub SHA-256 digest 与 `SHA256SUMS.txt`，并记录精确 Core tag/source SHA/AAR digest；当前最新稳定 Core 为 `v1.0.2`，已把原生 Range 缓存容量控制接入播放实验室、Wi-Fi/移动数据配置和运行状态诊断。近期还补回详情简介展开/空分集提示、目录续页重试、最近设备接力结果持久化与 Stats for nerds 缓存/预取指标。
 - CI 证据必须使用与 main HEAD SHA 完全匹配的 [Android V2 CI](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/workflows/android-ci.yml) run。CI 成功表示单测/编译/产物流水线通过，不替代真实手机/TV 画面、播放、遥控器、接力验收。不要再把旧 Run #133 / alpha.7 当作当前基线。
 - Android V2 的正式签名 Release workflow 已改为从成功 CI artifact 读取 Core provenance，再下载并核验同一个 Core tag/source SHA，避免 `latest` 更新造成正式包与 CI 依赖漂移。Release signing secrets、签名包安装/覆盖升级与应用内更新仍以实际工作流和目标设备结果为准。
 
@@ -86,6 +86,6 @@ CI 构建的 Release APK 是 unsigned；TV Release 需要通过正式签名发�
 5. 真实设备性能与内存、快速滑动、20 集连播等目标测试。
 6. 签名 Release、安装/升级和应用内更新的端到端闭环。
 
-旧的源码修复与自动化基线 `291dbc8cc5b548ee5670b45602775715d2852edb` / Run #133 只作为历史记录。当前安装包必须从与 main HEAD SHA 完全匹配的 [Android V2 CI](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/workflows/android-ci.yml) run 获取；最新源码含 alpha.15 默认版本和 Core v1.0.2 的原生 Range 缓存设置。随后将真机结果追加到 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md)；不得以 CI 通过代替目标设备验收。
+旧的源码修复与自动化基线 `291dbc8cc5b548ee5670b45602775715d2852edb` / Run #133 只作为历史记录。当前安装包必须从与 main HEAD SHA 完全匹配的 [Android V2 CI](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/workflows/android-ci.yml) run 获取；最新源码含 alpha.16 默认版本和 Core v1.0.2 的原生 Range 缓存设置。随后将真机结果追加到 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md)；不得以 CI 通过代替目标设备验收。
 
 逐项验收模板见 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md)。
