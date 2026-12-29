@@ -148,7 +148,7 @@
 - [ ] 单集进入 ENDED 或网络/解码错误进入 FAILED 时，播放控件恢复且 `keepScreenOn` 及时释放。
 - [ ] 从暂停恢复播放后常亮状态正确重新建立；关闭全屏、返回 Feed 后不残留常亮标志。
 - [ ] 该项目须在真机验证，CI 仅证明编译/单测通过，不替代屏幕超时行为测试。
-## 11. Core v1.0.2 原生 Range 缓存上限专项验收（alpha.16 源码变更）
+## 11. Core v1.0.2 原生 Range 缓存上限专项验收（alpha.17 源码变更）
 
 - [ ] 从该测试 APK 的 `.build/CORE_V2_PROVENANCE.txt` 确认 Core tag、source SHA 和 AAR SHA-256；预期本轮默认最新稳定版本为 `v1.0.2`。
 - [ ] 播放实验室分别在 Wi-Fi 与移动数据配置 2 MiB、7 MiB；应用后切换网络配置，确认两套值不会互相覆盖。
