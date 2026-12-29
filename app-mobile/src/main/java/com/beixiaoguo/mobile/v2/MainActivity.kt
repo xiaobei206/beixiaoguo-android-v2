@@ -27,6 +27,7 @@ import com.beixiaoguo.mobile.v2.update.UpdateInfo
 import com.beixiaoguo.mobile.v2.update.UpdateUiState
 import com.beixiaoguo.player.v2.LanHandoffNetworkV2
 import com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReceiverV2
+import com.beixiaoguo.mobile.v2.ui.AppThemeMode
 import com.beixiaoguo.mobile.v2.ui.BeixiaoguoTheme
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
@@ -48,6 +49,7 @@ class MainActivity : ComponentActivity() {
     private var handoffNetwork by mutableStateOf<LanHandoffNetworkV2?>(null)
     private var diagnosticsEnabled by mutableStateOf(false)
     private var diagnosticInboxRevision by androidx.compose.runtime.mutableIntStateOf(0)
+    private var themeMode by mutableStateOf(AppThemeMode.SYSTEM)
     private var diagnosticReceiver: PhoneDiagnosticReceiverV2? = null
 
     private val installStateReceiver = object : BroadcastReceiver() {
@@ -83,6 +85,10 @@ class MainActivity : ComponentActivity() {
         val app = application as BeixiaoguoMobileApp
         handoffEnabled = getSharedPreferences("beixiaoguo-v2-handoff", MODE_PRIVATE)
             .getBoolean("enabled", false)
+        themeMode = AppThemeMode.fromId(
+            getSharedPreferences("beixiaoguo-v2-ui", MODE_PRIVATE)
+                .getString("theme_mode", AppThemeMode.SYSTEM.id)
+        )
         diagnosticsEnabled = getSharedPreferences("beixiaoguo-v2-diagnostics", MODE_PRIVATE)
             .getBoolean("receive", false)
         val playerFactory = object : ViewModelProvider.Factory {
@@ -106,7 +112,7 @@ class MainActivity : ComponentActivity() {
         val feedViewModel = ViewModelProvider(this, feedFactory)[FeedViewModel::class.java]
         this.feedViewModel = feedViewModel
         setContent {
-            BeixiaoguoTheme {
+            BeixiaoguoTheme(themeMode = themeMode) {
                 Box(Modifier.fillMaxSize()) {
                     MobileShellV2(
                         viewModel = feedViewModel,
@@ -120,6 +126,12 @@ class MainActivity : ComponentActivity() {
                         onCreateHandoffDiscovery = ::createHandoffDiscoveryNetwork,
                         diagnosticsEnabled = diagnosticsEnabled,
                         onDiagnosticsEnabledChange = ::updateDiagnosticsEnabled,
+                        themeMode = themeMode,
+                        onThemeModeChange = { next ->
+                            themeMode = next
+                            getSharedPreferences("beixiaoguo-v2-ui", MODE_PRIVATE).edit()
+                                .putString("theme_mode", next.id).apply()
+                        },
                         diagnosticInboxRevision = diagnosticInboxRevision,
                     )
                     updateUiState?.let { state ->
