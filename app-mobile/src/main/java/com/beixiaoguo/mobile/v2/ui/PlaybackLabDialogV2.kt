@@ -20,6 +20,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import android.app.ActivityManager
+import android.content.Context
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SliderDefaults
@@ -43,10 +46,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beixiaoguo.domain.v2.LibraryPlaybackSettingsV2
+import com.beixiaoguo.domain.v2.PlaybackLabProfileV2
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
@@ -58,15 +63,11 @@ private val LabTextV2 = Color(0xFFF4F0E7)
 private val LabDividerV2 = Color(0xFF39332A)
 
 private data class LabPresetV2(
+    val id: String,
     val title: String,
+    val badge: String = "",
     val summary: String,
-    val preferredQuality: String,
-    val autoplay: Boolean,
-    val hideControlsOnAutoNext: Boolean,
-    val speed: Float,
-    val prewarmEnabled: Boolean,
-    val resourcePrewarmDepth: Int,
-    val resourcePrewarmDelaySeconds: Int,
+    val profile: PlaybackLabProfileV2,
 )
 private val LabMutedV2 = Color(0xFFB7B7B7)
 
@@ -80,13 +81,61 @@ internal fun PlaybackLabDialogV2(
     onClearCatalogCache: (() -> Unit)? = null,
     onResetNetworkPool: (() -> Unit)? = null,
     onClearPreparedResources: (() -> Unit)? = null,
+    onApplyNetworkProfile: ((forWifi: Boolean, profile: PlaybackLabProfileV2) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    var editingWifi by remember(settings.activeNetworkIsWifi) { mutableStateOf(settings.activeNetworkIsWifi) }
+    val savedProfile = settings.profileFor(editingWifi)
+    var draft by remember(editingWifi, savedProfile) { mutableStateOf(savedProfile) }
+    val dirty = draft.normalized() != savedProfile
     var actionNote by remember { mutableStateOf("") }
+
+    fun editProfile(transform: (PlaybackLabProfileV2) -> PlaybackLabProfileV2) {
+        draft = transform(draft).normalized()
+    }
+
+    fun applyDraft(profile: PlaybackLabProfileV2 = draft) {
+        val safe = profile.normalized()
+        if (onApplyNetworkProfile != null) {
+            onApplyNetworkProfile(editingWifi, safe)
+        } else {
+            onUpdateSettings(settings.withProfileFor(editingWifi, safe))
+        }
+        draft = safe
+        actionNote = "参数已应用并保存到${if (editingWifi) "Wi-Fi" else "移动数据"}配置"
+    }
+
     val presets = remember {
         listOf(
-            LabPresetV2("默认方案", "自动清晰度、立即适度预热，兼容优先。", "", true, true, 1.0f, true, 1, 0),
-            LabPresetV2("高清流畅", "偏好 1080P，最多提前解析 3 部后续资源。", "1080p", true, true, 1.0f, true, 3, 0),
-            LabPresetV2("省流稳定", "偏好 720P，关闭主动资源预热以减少请求。", "720p", true, false, 1.0f, false, 0, 0),
+            LabPresetV2(
+                "default", "默认方案", "推荐",
+                "自动清晰度、双槽首帧预热和 1 部资源预解析；连播提前 15 秒。",
+                PlaybackLabProfileV2(),
+            ),
+            LabPresetV2(
+                "optimized", "流畅优化",
+                summary = "偏好 1080P，预解析 2 部，双槽首帧预热开启，队列提前 20 秒。",
+                profile = PlaybackLabProfileV2(
+                    preferredVariantLabel = "1080p", resourcePrewarmDepth = 2,
+                    warmupFirstFrameEnabled = true, seamlessQueueEnabled = true, queueLeadSeconds = 20,
+                ),
+            ),
+            LabPresetV2(
+                "flagship", "旗舰性能",
+                summary = "偏好原画，预解析 3 部，双槽首帧预热开启，队列提前 30 秒。",
+                profile = PlaybackLabProfileV2(
+                    preferredVariantLabel = "原画", resourcePrewarmDepth = 3,
+                    warmupFirstFrameEnabled = true, seamlessQueueEnabled = true, queueLeadSeconds = 30,
+                ),
+            ),
+            LabPresetV2(
+                "saver", "省流稳定", "省流",
+                "偏好 720P，关闭首页预解析和双槽首帧预热，减少后台请求。",
+                PlaybackLabProfileV2(
+                    preferredVariantLabel = "720p", prewarmEnabled = false, resourcePrewarmDepth = 0,
+                    warmupFirstFrameEnabled = false, seamlessQueueEnabled = false, queueLeadSeconds = 15,
+                ),
+            ),
         )
     }
     val qualityOptions = listOf(
@@ -98,7 +147,7 @@ internal fun PlaybackLabDialogV2(
         "1080p" to "1080P",
         "原画" to "原画",
     )
-    val currentStatus = remember(runtimeStatus) { summarizeRuntimeStatusV2(runtimeStatus) }
+    val runtimeCards = remember(runtimeStatus) { buildHumanRuntimeSummaryV2(context, runtimeStatus) }
     val labSwitchColors = SwitchDefaults.colors(
         checkedThumbColor = LabBackgroundV2,
         checkedTrackColor = LabGoldV2,
@@ -113,7 +162,7 @@ internal fun PlaybackLabDialogV2(
         activeTickColor = LabBackgroundV2,
         inactiveTickColor = Color(0xFF686868),
     )
-    val isKnownQuality = qualityOptions.any { it.first.equals(settings.preferredVariantLabel, ignoreCase = true) }
+    val isKnownQuality = qualityOptions.any { it.first.equals(draft.preferredVariantLabel, ignoreCase = true) }
 
     Dialog(
         onDismissRequest = onDismiss,
