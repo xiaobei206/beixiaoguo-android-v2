@@ -65,12 +65,16 @@ data class PlaybackLabProfileV2(
     val prewarmEnabled: Boolean = true,
     val resourcePrewarmDepth: Int = 1,
     val resourcePrewarmDelaySeconds: Int = 0,
+    val warmupFirstFrameEnabled: Boolean = true,
+    val seamlessQueueEnabled: Boolean = true,
+    val queueLeadSeconds: Int = 15,
 ) {
     fun normalized(): PlaybackLabProfileV2 = copy(
         speed = speed.takeIf { it.isFinite() }?.coerceIn(0.5f, 5.0f) ?: 1.0f,
         preferredVariantLabel = preferredVariantLabel.trim().take(120),
         resourcePrewarmDepth = resourcePrewarmDepth.coerceIn(0, 3),
         resourcePrewarmDelaySeconds = resourcePrewarmDelaySeconds.coerceIn(0, 60),
+        queueLeadSeconds = queueLeadSeconds.coerceIn(5, 45),
     )
 }
 
@@ -86,12 +90,16 @@ data class LibraryPlaybackSettingsV2(
     val activeNetworkIsWifi: Boolean = false,
     val wifiProfile: PlaybackLabProfileV2 = PlaybackLabProfileV2(),
     val mobileProfile: PlaybackLabProfileV2 = PlaybackLabProfileV2(),
+    val warmupFirstFrameEnabled: Boolean = true,
+    val seamlessQueueEnabled: Boolean = true,
+    val queueLeadSeconds: Int = 15,
 ) {
     fun normalized(): LibraryPlaybackSettingsV2 = copy(
         speed = speed.takeIf { it.isFinite() }?.coerceIn(0.5f, 5.0f) ?: 1.0f,
         preferredVariantLabel = preferredVariantLabel.trim().take(120),
         resourcePrewarmDepth = resourcePrewarmDepth.coerceIn(0, 3),
         resourcePrewarmDelaySeconds = resourcePrewarmDelaySeconds.coerceIn(0, 60),
+        queueLeadSeconds = queueLeadSeconds.coerceIn(5, 45),
         wifiProfile = wifiProfile.normalized(),
         mobileProfile = mobileProfile.normalized(),
     )
@@ -110,8 +118,31 @@ data class LibraryPlaybackSettingsV2(
             prewarmEnabled = profile.prewarmEnabled,
             resourcePrewarmDepth = profile.resourcePrewarmDepth,
             resourcePrewarmDelaySeconds = profile.resourcePrewarmDelaySeconds,
+            warmupFirstFrameEnabled = profile.warmupFirstFrameEnabled,
+            seamlessQueueEnabled = profile.seamlessQueueEnabled,
+            queueLeadSeconds = profile.queueLeadSeconds,
             activeNetworkIsWifi = wifi,
         ).normalized()
+    }
+
+    fun withProfileFor(wifi: Boolean, profile: PlaybackLabProfileV2): LibraryPlaybackSettingsV2 {
+        val safe = profile.normalized()
+        val withSavedProfile = if (wifi) copy(wifiProfile = safe) else copy(mobileProfile = safe)
+        return if (activeNetworkIsWifi == wifi) {
+            withSavedProfile.copy(
+                speed = safe.speed,
+                autoplay = safe.autoplay,
+                danmakuEnabled = safe.danmakuEnabled,
+                suppressControlsOnAutoNext = safe.suppressControlsOnAutoNext,
+                preferredVariantLabel = safe.preferredVariantLabel,
+                prewarmEnabled = safe.prewarmEnabled,
+                resourcePrewarmDepth = safe.resourcePrewarmDepth,
+                resourcePrewarmDelaySeconds = safe.resourcePrewarmDelaySeconds,
+                warmupFirstFrameEnabled = safe.warmupFirstFrameEnabled,
+                seamlessQueueEnabled = safe.seamlessQueueEnabled,
+                queueLeadSeconds = safe.queueLeadSeconds,
+            ).normalized().withStoredActiveProfile()
+        } else withSavedProfile.normalized()
     }
 
     fun activeProfile(): PlaybackLabProfileV2 = PlaybackLabProfileV2(
@@ -123,6 +154,9 @@ data class LibraryPlaybackSettingsV2(
         prewarmEnabled = prewarmEnabled,
         resourcePrewarmDepth = resourcePrewarmDepth,
         resourcePrewarmDelaySeconds = resourcePrewarmDelaySeconds,
+        warmupFirstFrameEnabled = warmupFirstFrameEnabled,
+        seamlessQueueEnabled = seamlessQueueEnabled,
+        queueLeadSeconds = queueLeadSeconds,
     ).normalized()
 
     /** Keep legacy active fields and the matching Wi-Fi/mobile profile in sync on every settings edit. */
@@ -142,6 +176,9 @@ private fun PlaybackLabProfileV2.toJsonObject(): JSONObject = JSONObject()
     .put("prewarmEnabled", prewarmEnabled)
     .put("resourcePrewarmDepth", resourcePrewarmDepth.coerceIn(0, 3))
     .put("resourcePrewarmDelaySeconds", resourcePrewarmDelaySeconds.coerceIn(0, 60))
+    .put("warmupFirstFrameEnabled", warmupFirstFrameEnabled)
+    .put("seamlessQueueEnabled", seamlessQueueEnabled)
+    .put("queueLeadSeconds", queueLeadSeconds.coerceIn(5, 45))
 
 private fun JSONObject.toPlaybackLabProfile(fallback: PlaybackLabProfileV2): PlaybackLabProfileV2 {
     val speed = optDouble("speed", fallback.speed.toDouble()).toFloat()
@@ -154,6 +191,9 @@ private fun JSONObject.toPlaybackLabProfile(fallback: PlaybackLabProfileV2): Pla
         prewarmEnabled = optBoolean("prewarmEnabled", fallback.prewarmEnabled),
         resourcePrewarmDepth = optInt("resourcePrewarmDepth", fallback.resourcePrewarmDepth),
         resourcePrewarmDelaySeconds = optInt("resourcePrewarmDelaySeconds", fallback.resourcePrewarmDelaySeconds),
+        warmupFirstFrameEnabled = optBoolean("warmupFirstFrameEnabled", fallback.warmupFirstFrameEnabled),
+        seamlessQueueEnabled = optBoolean("seamlessQueueEnabled", fallback.seamlessQueueEnabled),
+        queueLeadSeconds = optInt("queueLeadSeconds", fallback.queueLeadSeconds),
     ).normalized()
 }
 
@@ -330,6 +370,24 @@ class LibraryStoreV2(
         }
     }
 
+    suspend fun updateNetworkProfile(forWifi: Boolean, profile: PlaybackLabProfileV2) {
+        stateMutex.withLock {
+            mutablePlaybackSettings.value = mutablePlaybackSettings.value.withProfileFor(forWifi, profile)
+            revision += 1L
+            scheduleWriteLocked()
+        }
+    }
+
+    suspend fun setCurrentNetworkIsWifi(wifi: Boolean) {
+        stateMutex.withLock {
+            val current = mutablePlaybackSettings.value
+            if (current.activeNetworkIsWifi == wifi) return@withLock
+            mutablePlaybackSettings.value = current.withActiveProfile(wifi).withStoredActiveProfile()
+            revision += 1L
+            scheduleWriteLocked()
+        }
+    }
+
     suspend fun exportBackupJson(): String = stateMutex.withLock {
         encode(mutableRecords.value, mutableSearchHistory.value, mutableNotInterested.value, mutablePlaybackSettings.value)
             .also { require(it.toByteArray(Charsets.UTF_8).size <= MAX_BACKUP_BYTES) { "Library backup exceeds 8 MiB." } }
@@ -447,6 +505,9 @@ class LibraryStoreV2(
                 .put("prewarmEnabled", settings.prewarmEnabled)
                 .put("resourcePrewarmDepth", settings.resourcePrewarmDepth.coerceIn(0, 3))
                 .put("resourcePrewarmDelaySeconds", settings.resourcePrewarmDelaySeconds.coerceIn(0, 60))
+                .put("warmupFirstFrameEnabled", settings.warmupFirstFrameEnabled)
+                .put("seamlessQueueEnabled", settings.seamlessQueueEnabled)
+                .put("queueLeadSeconds", settings.queueLeadSeconds.coerceIn(5, 45))
                 .put("activeNetworkIsWifi", settings.activeNetworkIsWifi)
                 .put("wifiProfile", settings.wifiProfile.normalized().toJsonObject())
                 .put("mobileProfile", settings.mobileProfile.normalized().toJsonObject()))
@@ -500,6 +561,9 @@ class LibraryStoreV2(
             prewarmEnabled = settingsJson?.optBoolean("prewarmEnabled", true) ?: true,
             resourcePrewarmDepth = settingsJson?.optInt("resourcePrewarmDepth", 1) ?: 1,
             resourcePrewarmDelaySeconds = settingsJson?.optInt("resourcePrewarmDelaySeconds", 0) ?: 0,
+            warmupFirstFrameEnabled = settingsJson?.optBoolean("warmupFirstFrameEnabled", true) ?: true,
+            seamlessQueueEnabled = settingsJson?.optBoolean("seamlessQueueEnabled", true) ?: true,
+            queueLeadSeconds = settingsJson?.optInt("queueLeadSeconds", 15) ?: 15,
             activeNetworkIsWifi = settingsJson?.optBoolean("activeNetworkIsWifi", false) ?: false,
         ).normalized()
         val legacyProfile = baseSettings.activeProfile()
