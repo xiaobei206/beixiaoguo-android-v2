@@ -141,7 +141,7 @@ internal class HomeFeedSnapshotCacheV2(context: Context) {
             return false
         }
 
-        val rows = readStarterRows().filterNot { it.optString("identity") == identity }
+        val rows = readStarterRows().filterNot { it.optString("identity") == identity }.toMutableList()
         rows.add(
             JSONObject()
                 .put("identity", identity)

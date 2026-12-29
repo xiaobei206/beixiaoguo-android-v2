@@ -566,9 +566,12 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
 
 /** Stable key selection for protected loopback media; avoids transient proxy-port URLs. */
 private fun isLoopbackHttpResource(sourceUrl: String): Boolean {
-    val uri = runCatching { Uri.parse(sourceUrl) }.getOrNull() ?: return false
+    // Use java.net.URI here so the pure JVM regression tests do not depend on the
+    // Android framework Uri stub. Only explicit HTTP loopback hosts are accepted.
+    val uri = runCatching { java.net.URI(sourceUrl) }.getOrNull() ?: return false
     if (!uri.scheme.equals("http", ignoreCase = true)) return false
-    return uri.host?.lowercase() in setOf("127.0.0.1", "localhost", "::1", "[::1]")
+    val host = uri.host?.lowercase() ?: return false
+    return host in setOf("127.0.0.1", "localhost", "::1")
 }
 
 /** Select a stable scoped key for local proxy streams without persisting a transient port/URL. */
