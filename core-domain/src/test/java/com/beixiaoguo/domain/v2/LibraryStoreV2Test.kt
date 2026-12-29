@@ -77,6 +77,7 @@ class LibraryStoreV2Test {
             LibraryPlaybackSettingsV2(
                 speed = 1.5f,
                 preferredVariantLabel = "720p",
+                coreRangeCacheLimitMiB = 2,
                 prewarmEnabled = true,
                 resourcePrewarmDepth = 1,
                 resourcePrewarmDelaySeconds = 0,
@@ -87,6 +88,7 @@ class LibraryStoreV2Test {
             store.playbackSettings.value.withActiveProfile(true).copy(
                 speed = 2.75f,
                 preferredVariantLabel = "1080p",
+                coreRangeCacheLimitMiB = 7,
                 prewarmEnabled = true,
                 resourcePrewarmDepth = 3,
                 resourcePrewarmDelaySeconds = 7,
@@ -97,6 +99,7 @@ class LibraryStoreV2Test {
         )
         assertTrue(store.playbackSettings.value.activeNetworkIsWifi)
         assertEquals(2.75f, store.playbackSettings.value.speed)
+        assertEquals(7, store.playbackSettings.value.coreRangeCacheLimitMiB)
         assertEquals(3, store.playbackSettings.value.resourcePrewarmDepth)
         assertFalse(store.playbackSettings.value.warmupFirstFrameEnabled)
         assertTrue(store.playbackSettings.value.seamlessQueueEnabled)
@@ -106,6 +109,7 @@ class LibraryStoreV2Test {
         assertFalse(mobile.activeNetworkIsWifi)
         assertEquals(1.5f, mobile.speed)
         assertEquals("720p", mobile.preferredVariantLabel)
+        assertEquals(2, mobile.coreRangeCacheLimitMiB)
         assertEquals(1, mobile.resourcePrewarmDepth)
         assertEquals(0, mobile.resourcePrewarmDelaySeconds)
         store.updatePlaybackSettings(mobile)
@@ -115,10 +119,12 @@ class LibraryStoreV2Test {
         restored.restore()
         assertFalse(restored.playbackSettings.value.activeNetworkIsWifi)
         assertEquals(1.5f, restored.playbackSettings.value.speed)
+        assertEquals(2, restored.playbackSettings.value.coreRangeCacheLimitMiB)
         val restoredWifi = restored.playbackSettings.value.withActiveProfile(true)
         assertTrue(restoredWifi.activeNetworkIsWifi)
         assertEquals(2.75f, restoredWifi.speed)
         assertEquals("1080p", restoredWifi.preferredVariantLabel)
+        assertEquals(7, restoredWifi.coreRangeCacheLimitMiB)
         assertEquals(3, restoredWifi.resourcePrewarmDepth)
         assertEquals(7, restoredWifi.resourcePrewarmDelaySeconds)
         assertTrue(restoredWifi.prewarmEnabled)
