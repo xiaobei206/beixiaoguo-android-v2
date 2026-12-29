@@ -107,8 +107,9 @@ fun SeriesScreenV2(
                         modifier = Modifier.size(112.dp, 154.dp).clip(RoundedCornerShape(10.dp)),
                     )
                     Column(Modifier.weight(1f).padding(start = 14.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val totalEpisodeCount = maxOf(card.episodeCount, detail.episodes.size)
                         Text(card.title, color = colors.onBackground, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(if (card.episodeCount > 0) "共 ${card.episodeCount} 集" else "短剧", color = colors.onSurfaceVariant, fontSize = 12.sp)
+                        Text(if (totalEpisodeCount > 0) "共 $totalEpisodeCount 集" else "短剧", color = colors.onSurfaceVariant, fontSize = 12.sp)
                         Text(if ((record?.lastEpisodeNumber ?: 0) > 0) "继续观看：第 ${record?.lastEpisodeNumber} 集" else "点击下方选集开始播放", color = colors.primary, fontSize = 11.sp)
                     }
                 }
