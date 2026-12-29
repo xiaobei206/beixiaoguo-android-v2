@@ -6,6 +6,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Build
 import android.provider.Settings
@@ -37,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 class MainActivity : ComponentActivity() {
     private var playerViewModel: PlayerViewModel? = null
@@ -51,6 +55,8 @@ class MainActivity : ComponentActivity() {
     private var diagnosticInboxRevision by androidx.compose.runtime.mutableIntStateOf(0)
     private var themeMode by mutableStateOf(AppThemeMode.SYSTEM)
     private var diagnosticReceiver: PhoneDiagnosticReceiverV2? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val networkProfileSequence = AtomicLong(0L)
 
     private val installStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -169,6 +175,7 @@ class MainActivity : ComponentActivity() {
         installReceiverRegistered = true
         if (handoffEnabled) startHandoffNetwork()
         if (diagnosticsEnabled) startDiagnosticReceiver()
+        startNetworkProfileTracking()
         reconcileInstallStatus()
     }
 
@@ -189,12 +196,62 @@ class MainActivity : ComponentActivity() {
         }
         stopHandoffNetwork()
         stopDiagnosticReceiver()
+        stopNetworkProfileTracking()
         super.onStop()
         playerViewModel?.pauseForBackground()
         val app = application as BeixiaoguoMobileApp
         val feed = feedViewModel
         if (feed != null) feed.flushLibraryForBackground()
         else lifecycleScope.launch(Dispatchers.IO) { runCatching { app.flushLibrary() } }
+    }
+
+    private fun startNetworkProfileTracking() {
+        if (networkCallback != null) return
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val app = application as BeixiaoguoMobileApp
+
+        fun publish(isWifi: Boolean) {
+            val sequence = networkProfileSequence.incrementAndGet()
+            lifecycleScope.launch {
+                runCatching { app.awaitLibraryReady() }
+                if (sequence == networkProfileSequence.get()) {
+                    runCatching { app.libraryStore.setCurrentNetworkIsWifi(isWifi) }
+                }
+            }
+        }
+
+        fun publishActiveNetwork() {
+            val network = manager.activeNetwork
+            val caps = network?.let(manager::getNetworkCapabilities)
+            publish(caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true)
+        }
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val caps = manager.getNetworkCapabilities(network)
+                publish(caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                publish(networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+            }
+
+            override fun onLost(network: Network) {
+                publishActiveNetwork()
+            }
+        }
+        networkCallback = callback
+        publishActiveNetwork()
+        runCatching { manager.registerDefaultNetworkCallback(callback) }
+            .onFailure { networkCallback = null }
+    }
+
+    private fun stopNetworkProfileTracking() {
+        networkProfileSequence.incrementAndGet()
+        val callback = networkCallback ?: return
+        networkCallback = null
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching { manager.unregisterNetworkCallback(callback) }
     }
 
     private fun updateHandoffEnabled(enabled: Boolean) {
