@@ -55,13 +55,99 @@ fun LibraryRecord.withPlaybackProgress(
     updatedAtMs = updatedAtMs,
 )
 
+/** Persisted per-network playback behavior. Resource prewarm resolves streams; it never downloads full media. */
+data class PlaybackLabProfileV2(
+    val speed: Float = 1.0f,
+    val autoplay: Boolean = true,
+    val danmakuEnabled: Boolean = true,
+    val suppressControlsOnAutoNext: Boolean = true,
+    val preferredVariantLabel: String = "",
+    val prewarmEnabled: Boolean = true,
+    val resourcePrewarmDepth: Int = 1,
+) {
+    fun normalized(): PlaybackLabProfileV2 = copy(
+        speed = speed.takeIf { it.isFinite() }?.coerceIn(0.5f, 5.0f) ?: 1.0f,
+        preferredVariantLabel = preferredVariantLabel.trim().take(120),
+        resourcePrewarmDepth = resourcePrewarmDepth.coerceIn(0, 3),
+    )
+}
+
 data class LibraryPlaybackSettingsV2(
     val speed: Float = 1.0f,
     val autoplay: Boolean = true,
     val danmakuEnabled: Boolean = true,
     val suppressControlsOnAutoNext: Boolean = true,
     val preferredVariantLabel: String = "",
-)
+    val prewarmEnabled: Boolean = true,
+    val resourcePrewarmDepth: Int = 1,
+    val activeNetworkIsWifi: Boolean = false,
+    val wifiProfile: PlaybackLabProfileV2 = PlaybackLabProfileV2(),
+    val mobileProfile: PlaybackLabProfileV2 = PlaybackLabProfileV2(),
+) {
+    fun normalized(): LibraryPlaybackSettingsV2 = copy(
+        speed = speed.takeIf { it.isFinite() }?.coerceIn(0.5f, 5.0f) ?: 1.0f,
+        preferredVariantLabel = preferredVariantLabel.trim().take(120),
+        resourcePrewarmDepth = resourcePrewarmDepth.coerceIn(0, 3),
+        wifiProfile = wifiProfile.normalized(),
+        mobileProfile = mobileProfile.normalized(),
+    )
+
+    fun profileFor(wifi: Boolean): PlaybackLabProfileV2 =
+        (if (wifi) wifiProfile else mobileProfile).normalized()
+
+    fun withActiveProfile(wifi: Boolean): LibraryPlaybackSettingsV2 {
+        val profile = profileFor(wifi)
+        return copy(
+            speed = profile.speed,
+            autoplay = profile.autoplay,
+            danmakuEnabled = profile.danmakuEnabled,
+            suppressControlsOnAutoNext = profile.suppressControlsOnAutoNext,
+            preferredVariantLabel = profile.preferredVariantLabel,
+            prewarmEnabled = profile.prewarmEnabled,
+            resourcePrewarmDepth = profile.resourcePrewarmDepth,
+            activeNetworkIsWifi = wifi,
+        ).normalized()
+    }
+
+    fun activeProfile(): PlaybackLabProfileV2 = PlaybackLabProfileV2(
+        speed = speed,
+        autoplay = autoplay,
+        danmakuEnabled = danmakuEnabled,
+        suppressControlsOnAutoNext = suppressControlsOnAutoNext,
+        preferredVariantLabel = preferredVariantLabel,
+        prewarmEnabled = prewarmEnabled,
+        resourcePrewarmDepth = resourcePrewarmDepth,
+    ).normalized()
+
+    /** Keep legacy active fields and the matching Wi-Fi/mobile profile in sync on every settings edit. */
+    fun withStoredActiveProfile(): LibraryPlaybackSettingsV2 {
+        val active = activeProfile()
+        return if (activeNetworkIsWifi) copy(wifiProfile = active).normalized()
+        else copy(mobileProfile = active).normalized()
+    }
+}
+
+private fun PlaybackLabProfileV2.toJsonObject(): JSONObject = JSONObject()
+    .put("speed", speed.coerceIn(0.5f, 5.0f).toDouble())
+    .put("autoplay", autoplay)
+    .put("danmakuEnabled", danmakuEnabled)
+    .put("suppressControlsOnAutoNext", suppressControlsOnAutoNext)
+    .put("preferredVariantLabel", preferredVariantLabel.trim().take(120))
+    .put("prewarmEnabled", prewarmEnabled)
+    .put("resourcePrewarmDepth", resourcePrewarmDepth.coerceIn(0, 3))
+
+private fun JSONObject.toPlaybackLabProfile(fallback: PlaybackLabProfileV2): PlaybackLabProfileV2 {
+    val speed = optDouble("speed", fallback.speed.toDouble()).toFloat()
+    return PlaybackLabProfileV2(
+        speed = speed,
+        autoplay = optBoolean("autoplay", fallback.autoplay),
+        danmakuEnabled = optBoolean("danmakuEnabled", fallback.danmakuEnabled),
+        suppressControlsOnAutoNext = optBoolean("suppressControlsOnAutoNext", fallback.suppressControlsOnAutoNext),
+        preferredVariantLabel = optString("preferredVariantLabel", fallback.preferredVariantLabel).take(120),
+        prewarmEnabled = optBoolean("prewarmEnabled", fallback.prewarmEnabled),
+        resourcePrewarmDepth = optInt("resourcePrewarmDepth", fallback.resourcePrewarmDepth),
+    ).normalized()
+}
 
 private data class DecodedLibraryV2(
     val records: Map<String, LibraryRecord> = emptyMap(),
@@ -230,10 +316,7 @@ class LibraryStoreV2(
 
     suspend fun updatePlaybackSettings(settings: LibraryPlaybackSettingsV2) {
         stateMutex.withLock {
-            mutablePlaybackSettings.value = settings.copy(
-                speed = settings.speed.coerceIn(0.5f, 5.0f),
-                preferredVariantLabel = settings.preferredVariantLabel.trim().take(120),
-            )
+            mutablePlaybackSettings.value = settings.normalized().withStoredActiveProfile()
             revision += 1L
             scheduleWriteLocked()
         }
@@ -352,7 +435,12 @@ class LibraryStoreV2(
                 .put("autoplay", settings.autoplay)
                 .put("danmakuEnabled", settings.danmakuEnabled)
                 .put("suppressControlsOnAutoNext", settings.suppressControlsOnAutoNext)
-                .put("preferredVariantLabel", settings.preferredVariantLabel.trim().take(120)))
+                .put("preferredVariantLabel", settings.preferredVariantLabel.trim().take(120))
+                .put("prewarmEnabled", settings.prewarmEnabled)
+                .put("resourcePrewarmDepth", settings.resourcePrewarmDepth.coerceIn(0, 3))
+                .put("activeNetworkIsWifi", settings.activeNetworkIsWifi)
+                .put("wifiProfile", settings.wifiProfile.normalized().toJsonObject())
+                .put("mobileProfile", settings.mobileProfile.normalized().toJsonObject()))
             .toString()
     }
 
@@ -394,17 +482,25 @@ class LibraryStoreV2(
         val ignored = readStringList(root.optJSONArray("notInterestedWorkIds"), MAX_NOT_INTERESTED, 512).toSet()
         val settingsJson = root.optJSONObject("playbackSettings")
         val speed = settingsJson?.optDouble("speed", 1.0)?.toFloat()?.takeIf { it.isFinite() } ?: 1f
+        val baseSettings = LibraryPlaybackSettingsV2(
+            speed = speed.coerceIn(0.5f, 5.0f),
+            autoplay = settingsJson?.optBoolean("autoplay", true) ?: true,
+            danmakuEnabled = settingsJson?.optBoolean("danmakuEnabled", true) ?: true,
+            suppressControlsOnAutoNext = settingsJson?.optBoolean("suppressControlsOnAutoNext", true) ?: true,
+            preferredVariantLabel = settingsJson?.optString("preferredVariantLabel", "").orEmpty().trim().take(120),
+            prewarmEnabled = settingsJson?.optBoolean("prewarmEnabled", true) ?: true,
+            resourcePrewarmDepth = settingsJson?.optInt("resourcePrewarmDepth", 1) ?: 1,
+            activeNetworkIsWifi = settingsJson?.optBoolean("activeNetworkIsWifi", false) ?: false,
+        ).normalized()
+        val legacyProfile = baseSettings.activeProfile()
+        val wifiProfile = settingsJson?.optJSONObject("wifiProfile")?.toPlaybackLabProfile(legacyProfile) ?: legacyProfile
+        val mobileProfile = settingsJson?.optJSONObject("mobileProfile")?.toPlaybackLabProfile(legacyProfile) ?: legacyProfile
         return DecodedLibraryV2(
             records = result,
             searchHistory = history,
             notInterestedWorkIds = ignored,
-            settings = LibraryPlaybackSettingsV2(
-                speed = speed.coerceIn(0.5f, 5.0f),
-                autoplay = settingsJson?.optBoolean("autoplay", true) ?: true,
-                danmakuEnabled = settingsJson?.optBoolean("danmakuEnabled", true) ?: true,
-                suppressControlsOnAutoNext = settingsJson?.optBoolean("suppressControlsOnAutoNext", true) ?: true,
-                preferredVariantLabel = settingsJson?.optString("preferredVariantLabel", "").orEmpty().trim().take(120),
-            ),
+            settings = baseSettings.copy(wifiProfile = wifiProfile, mobileProfile = mobileProfile)
+                .withStoredActiveProfile(),
             schemaVersion = schema,
         )
     }
