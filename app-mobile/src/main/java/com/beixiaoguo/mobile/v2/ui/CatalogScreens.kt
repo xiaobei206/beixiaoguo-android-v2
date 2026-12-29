@@ -125,14 +125,17 @@ fun RankingScreenV2(
     var loadMoreFailed by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var reloadKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var pageGeneration by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val gridState = rememberLazyGridState()
 
     suspend fun loadNextPage() {
         if (loading || loadingMore || !page.hasMore || cursor.isBlank() || page.items.isEmpty()) return
+        val generation = pageGeneration
         val requested = cursor
         loadingMore = true
         try {
             val next = catalog.shortRankPage(content, board, requested)
+            if (generation != pageGeneration) return
             page = CatalogPageV2((page.items + next.items).distinctBy { it.hardKey }, next.cursor, next.hasMore)
             cursor = next.cursor
             error = ""
@@ -140,16 +143,20 @@ fun RankingScreenV2(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            error = "继续加载失败（${failure.javaClass.simpleName}）"
-            loadMoreFailed = true
-            // Keep the failed cursor so the user can retry this exact page.
-            cursor = requested
+            if (generation == pageGeneration) {
+                error = "继续加载失败（${failure.javaClass.simpleName}）"
+                loadMoreFailed = true
+                // Keep the failed cursor so the user can retry this exact page.
+                cursor = requested
+            }
         } finally {
-            loadingMore = false
+            if (generation == pageGeneration) loadingMore = false
         }
     }
 
     LaunchedEffect(content, board, reloadKey) {
+        pageGeneration++
+        loadingMore = false
         loading = true
         error = ""
         cursor = ""
@@ -251,14 +258,17 @@ fun NewReleasesScreenV2(
     var loadMoreFailed by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var reloadKey by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var pageGeneration by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val gridState = rememberLazyGridState()
 
     suspend fun loadNextPage() {
         if (loading || loadingMore || !page.hasMore || cursor.isBlank() || page.items.isEmpty()) return
+        val generation = pageGeneration
         val requested = cursor
         loadingMore = true
         try {
             val next = catalog.newReleasePage(date, requested)
+            if (generation != pageGeneration) return
             page = CatalogPageV2(
                 (page.items + next.items).distinctBy { it.hardKey },
                 next.cursor,
@@ -272,16 +282,20 @@ fun NewReleasesScreenV2(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            error = "继续加载失败（${failure.javaClass.simpleName}）"
-            loadMoreFailed = true
-            // Keep the failed cursor so the user can retry this exact page.
-            cursor = requested
+            if (generation == pageGeneration) {
+                error = "继续加载失败（${failure.javaClass.simpleName}）"
+                loadMoreFailed = true
+                // Keep the failed cursor so the user can retry this exact page.
+                cursor = requested
+            }
         } finally {
-            loadingMore = false
+            if (generation == pageGeneration) loadingMore = false
         }
     }
 
     LaunchedEffect(date, reloadKey) {
+        pageGeneration++
+        loadingMore = false
         loading = true
         error = ""
         cursor = ""
