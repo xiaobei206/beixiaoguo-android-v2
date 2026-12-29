@@ -26,6 +26,7 @@ class SeamlessEpisodeQueueController(
     private val keyPrefix: String = "player:",
     private val preferredQualityProvider: () -> String = { "1080p" },
     private val onAutoAdvanced: (WorkCardV2, WorkDetailV2, Int, String, PreparedMediaStream) -> Unit,
+    private val leadBeforeEndMsProvider: () -> Long = { leadBeforeEndMs },
 ) : AutoCloseable {
     private data class QueuedEpisode(
         val itemId: String,
@@ -99,7 +100,7 @@ class SeamlessEpisodeQueueController(
                 if (player.playbackState == Player.STATE_ENDED) return@launch
                 val durationMs = player.duration
                 val speed = player.playbackParameters.speed.coerceIn(0.5f, 5.0f)
-                val baseLeadMs = leadBeforeEndMs.coerceIn(1_000L, 45_000L)
+                val baseLeadMs = leadBeforeEndMsProvider().coerceIn(5_000L, 45_000L)
                 val effectiveLeadMs = (baseLeadMs.toDouble() * speed.toDouble())
                     .toLong().coerceIn(baseLeadMs, 45_000L)
                 if (durationMs > 0L && durationMs - player.currentPosition <= effectiveLeadMs) break
