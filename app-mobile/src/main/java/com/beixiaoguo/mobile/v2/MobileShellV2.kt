@@ -101,6 +101,7 @@ fun MobileShellV2(
         UiAppTab.MINE -> MobileTabV2.MINE
     }
     val tabStateHolder = rememberSaveableStateHolder()
+    val selectedCard = (router.top as? UiAppRoute.Series)?.card
     val chromeView = LocalView.current
     val darkChrome = fullscreenSession != null || (tab == MobileTabV2.FEED && selectedCard == null)
     val lightChromeSurface = !darkChrome && MaterialTheme.colorScheme.background.luminance() > 0.5f
@@ -113,7 +114,6 @@ fun MobileShellV2(
             }
         }
     }
-    val selectedCard = (router.top as? UiAppRoute.Series)?.card
     var detail by remember { mutableStateOf<WorkDetailV2?>(null) }
     var seasons by remember { mutableStateOf<List<SeriesSeasonV2>>(emptyList()) }
     var detailLoading by remember { mutableStateOf(false) }
