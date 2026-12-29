@@ -90,11 +90,17 @@ class LibraryStoreV2Test {
                 prewarmEnabled = true,
                 resourcePrewarmDepth = 3,
                 resourcePrewarmDelaySeconds = 7,
+                warmupFirstFrameEnabled = false,
+                seamlessQueueEnabled = true,
+                queueLeadSeconds = 32,
             ),
         )
         assertTrue(store.playbackSettings.value.activeNetworkIsWifi)
         assertEquals(2.75f, store.playbackSettings.value.speed)
         assertEquals(3, store.playbackSettings.value.resourcePrewarmDepth)
+        assertFalse(store.playbackSettings.value.warmupFirstFrameEnabled)
+        assertTrue(store.playbackSettings.value.seamlessQueueEnabled)
+        assertEquals(32, store.playbackSettings.value.queueLeadSeconds)
 
         val mobile = store.playbackSettings.value.withActiveProfile(false)
         assertFalse(mobile.activeNetworkIsWifi)
@@ -116,6 +122,14 @@ class LibraryStoreV2Test {
         assertEquals(3, restoredWifi.resourcePrewarmDepth)
         assertEquals(7, restoredWifi.resourcePrewarmDelaySeconds)
         assertTrue(restoredWifi.prewarmEnabled)
+        assertFalse(restoredWifi.warmupFirstFrameEnabled)
+        assertTrue(restoredWifi.seamlessQueueEnabled)
+        assertEquals(32, restoredWifi.queueLeadSeconds)
+
+        val mobileAfterRestore = restored.playbackSettings.value
+        assertFalse(mobileAfterRestore.warmupFirstFrameEnabled)
+        // Profile switches must restore the mobile profile's own defaults, not keep Wi-Fi overrides.
+        assertEquals(15, mobileAfterRestore.queueLeadSeconds)
 
         store.closeAndFlush()
         restored.closeAndFlush()
