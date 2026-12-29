@@ -20,8 +20,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Dialog
-import androidx.compose.material3.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -201,28 +201,32 @@ private fun summarizeRuntimeStatusV2(raw: String): Pair<String, String> {
                     val key = iterator.next()
                     if (secretMarkers.any { key.contains(it, ignoreCase = true) }) continue
                     val child = value.opt(key)
-                    val childPath = if (path.isBlank()) key else "$path.$key"
-                    if (child is JSONObject || child is JSONArray) visit(child, childPath, depth + 1)
-                    else {
+                    val childPath = if (path.isBlank()) key else path + "." + key
+                    if (child is JSONObject || child is JSONArray) {
+                        visit(child, childPath, depth + 1)
+                    } else {
                         val label = childPath.take(48)
-                        val text = child?.toString()?.replace('
-', ' ')?.take(90).orEmpty()
+                        val textValue = child?.toString()?.take(90).orEmpty()
                         val lower = childPath.lowercase()
                         when {
-                            listOf("proxy", "stream", "range", "cache", "registered", "hit", "byte").any { lower.contains(it) } -> proxyLines += "$label: $text"
-                            listOf("player", "pool", "slot", "active", "warm", "playing", "state", "status", "episode", "speed").any { lower.contains(it) } -> playerLines += "$label: $text"
+                            listOf("proxy", "stream", "range", "cache", "registered", "hit", "byte").any { lower.contains(it) } ->
+                                proxyLines += label + ": " + textValue
+                            listOf("player", "pool", "slot", "active", "warm", "playing", "state", "status", "episode", "speed").any { lower.contains(it) } ->
+                                playerLines += label + ": " + textValue
                         }
                     }
                 }
             }
             is JSONArray -> {
-                for (index in 0 until minOf(value.length(), 12)) visit(value.opt(index), "$path[$index]", depth + 1)
+                for (index in 0 until minOf(value.length(), 12)) {
+                    visit(value.opt(index), path + "[" + index + "]", depth + 1)
+                }
             }
         }
     }
+
     visit(root, "", 0)
-    return playerLines.take(8).joinToString("
-").ifBlank { "Core V2 暂无双槽字段" } to
-        proxyLines.take(8).joinToString("
-").ifBlank { "Core V2 暂无代理统计字段" }
+    val playerStatus = playerLines.take(8).joinToString(" · ").ifBlank { "Core V2 暂无双槽字段" }
+    val proxyStatus = proxyLines.take(8).joinToString(" · ").ifBlank { "Core V2 暂无代理统计字段" }
+    return playerStatus to proxyStatus
 }
