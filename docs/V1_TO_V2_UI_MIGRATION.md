@@ -13,7 +13,7 @@
 | app-mobile/.../ui/Theme.kt | app-mobile/.../v2/ui/ThemeV2.kt | Theme 实现已有适配和结构变化 | 对照明暗主题、播放器主题、颜色/圆角/状态栏 |
 | app-mobile/.../ui/CatalogScreens.kt | app-mobile/.../v2/ui/CatalogScreens.kt | V1 约 984 行，V2 约 577 行；逻辑与页面结构差异明显 | 重点验收排行榜、新剧、搜索、过滤、热搜/联想、历史卡片及空/错状态 |
 | app-mobile/.../ui/FeedScreen.kt | app-mobile/.../v2/FeedScreen.kt + FeedViewModel.kt | V2 文件更长，采用 V2 状态/播放接线；本轮已修复频道条浅色模式可读性并为 seek 加节流/拖动起点基准 | 待截图/实机验证竖向翻页、右侧操作栏、进度条、标题/标签、纹理、加载状态和 seek 手感 |
-| app-mobile/.../ui/PlayerScreen.kt | app-mobile/.../v2/ui/PlayerScreenV2.kt | V1 约 1228 行，V2 约 1105 行；结构不同；已增加紧凑顶栏、视频区外选集条、菜单 pin、快捷倍速、watched 标记和 seek 预览/切集动画；搜索/投屏入口移入「更多」以避免竖屏剧名被挤压。本轮再加上 Feed 所有权保护、seek bitmap 安全生命周期、rememberUpdatedState 修复陈旧 pointerInput、竖屏/横屏自适应真帧尺寸、Feed 退场 scrub 复位、返回 Feed 恢复播放 | Run #123（源码 SHA `42f0022d18f66973e954bb0458bd081a1c456bc9`）的单测与手机/TV APK 构建通过；仍需实机核实推荐流进入正片、长时间 seek、取消拖动和控件焦点 |
+| app-mobile/.../ui/PlayerScreen.kt | app-mobile/.../v2/ui/PlayerScreenV2.kt | V1 约 1228 行，V2 约 1105 行；结构不同；已增加紧凑顶栏、视频区外选集条、菜单 pin、快捷倍速、watched 标记和 seek 预览/切集动画；近期修复 Feed 所有权、seek 最新状态/竖横屏真帧、暂停态 seek 即时发布进度和切集初始时间、Feed 退场 scrub、返回 Feed 恢复及退出亮度复位 | Run #129（源码 SHA `7455a790a06aaf304ee30c006c37609f0d7892d1`）的单测与手机/TV APK 构建通过；仍需实机核实暂停 seek、长拖动、切集和控件焦点 |
 | app-mobile/.../ui/PlayerVisualComponents.kt | app-mobile/.../v2/ui/PlayerVisualComponentsV2.kt | V1 约 705 行，V2 约 225 行，组件覆盖方式有较大差异 | 对照播放统计图、网络/缓冲指标、弹幕和 seek 预览；确认没有因为简化而丢失目标能力 |
 | app-mobile/.../ui/SeriesScreen.kt | app-mobile/.../v2/ui/SeriesScreenV2.kt | V1 约 467 行，V2 约 208 行，页面组织不同 | 对照详情资料、简介展开、动作按钮、分季、分集分页/网格、不可播状态、返回播放器 |
 | app-mobile/.../ui/AboutDialog.kt | app-mobile/.../v2/ui/AboutDialogV2.kt | 已增加分层应用图标和信息行布局 | 仍需对照 V1 样式、许可证入口与小屏显示 |
@@ -27,7 +27,7 @@
 
 ## TV 端审计收口更新
 
-V2 已修复控制栏方向键劫持、TV 搜索游标续页与诊断发送；本轮新增 TV picker/seek 拖动期间的 5 秒自动隐藏保护、独立诊断发送状态、详情加载失败的播放错误提示，以及上一集/下一集/自动连播跳过不可播分集，并修正队列切集的清晰度标签。Run #123（源码 SHA `42f0022d18f66973e954bb0458bd081a1c456bc9`）构建已通过；仍需在真实 TV/接收手机上测试诊断弹窗焦点/返回键、错误界面、不可播分集跳过、设备发现和发送成功/失败。
+V2 已修复控制栏方向键劫持、TV 搜索游标续页、诊断发送与不可播分集跳过；第三轮新增暂停态绝对 seek、切集进度即时更新、诊断弹窗关闭按钮焦点捕获，以及加载中退出全屏取消异步详情/清晰度工作。Run #129（源码 SHA `7455a790a06aaf304ee30c006c37609f0d7892d1`）构建通过；仍需真实 TV/接收手机测试诊断焦点/返回、快速连续 seek、加载中退出、设备发现与发送成功/失败。
 
 ## TV 端对照
 

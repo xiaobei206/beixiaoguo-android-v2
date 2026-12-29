@@ -7,8 +7,8 @@
 - 仓库：xiaobei206/beixiaoguo-android-v2。
 - 目标：独立的 Android 手机与 TV 客户端；Android 播放/业务 Core 的唯一 Rust 入口是 beixiaoguo-core-rust-v2 的真实 ABI v2 Kotlin 绑定。
 - V1 是外围功能和 UI 行为的参考；不能把 V1 的单代理槽、全局播放锁或旧 HTTP callback 架构搬回 V2。
-- 当前源码修复基线：`42f0022d18f66973e954bb0458bd081a1c456bc9`（2026-12-29，seek 最新状态、Feed 恢复、TV 诊断焦点与热搜去重修复）。默认版本为手机/TV `2.0.0-alpha.4` / versionCode `4`。
-- 该精确源码提交对应 [Android V2 CI Run #123](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52460775998)，结果成功：固定 Core V2 AAR 校验、单元测试、手机 Debug/Release、TV Debug APK 构建、证据暂存和产物上传均通过。CI 通过不替代手机/TV 实机验收。
+- 当前源码修复基线：`7455a790a06aaf304ee30c006c37609f0d7892d1`（2026-12-29，暂停 seek/切集位置、诊断脱敏、Feed 分页、清晰度偏好、详情错误和亮度恢复收口；双端图标替换为不额外内缩的 432×432 图稿）。默认版本为手机/TV `2.0.0-alpha.5` / versionCode `5`。
+- 该精确源码提交对应 [Android V2 CI Run #129](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52466532648)，固定 Core V2 AAR 校验、单测、手机 Debug/Release、TV Debug APK、证据暂存和产物上传均已成功。CI 通过不替代手机/TV 实机验收。
 - 仓库检查时没有已发布的 GitHub Release。正式签名发布 workflow 已存在，但签名密钥是否已正确配置、签名发布是否成功，必须以实际 workflow 结果确认。
 
 ## 2. 新接手者的第一步
@@ -71,7 +71,7 @@ CI 构建的 Release APK 是 unsigned；TV Release 需要通过正式签名发�
 
 ## 7. 本轮审计收口（源码修复，不代表实机验收）
 
-审计批次基线：用户提供的 2026-12-29 审计文本。本批后续源码提交包括 `64dd7742`、`9c64be27`、`6077d53f`、`a713c0c0` 及第二轮补丁 `ac4da663`、`76448e5d`、`37c9235e`、`77fe76aa`、`a67aeba0`、`f6dcc7c2`、`11e2d219`、`110775e7`、`42f0022d`。新增修复包含 Feed 全屏播放器所有权和返回首页恢复、seek 最新纹理/进度/回调与自适应抓帧尺寸、取消拖动复位、无缝连播自动切集标志、TV 诊断焦点与返回、热搜 hardKey 去重；默认版本已升至 alpha.4。
+审计批次基线：用户提供的 2026-12-29 审计文本。前三轮源码收口包括 Feed/全屏播放器所有权、seek 最新状态和自适应抓帧、返回 Feed 恢复、暂停态 seek 立即发布进度、切集初始时间更新、TV 绝对 seek/诊断焦点/退出竞态、诊断 JSON 敏感字段递归脱敏和单测、Feed 分页稳定、清晰度偏好兼容、详情错误、屏幕亮度恢复、warmup 提升，以及手机/TV 启动图标安全区调整。版本升至 alpha.5。
 
 这些描述代表源码改动已提交；UI 视觉一致性、局域网设备发现/发送、播放行为和焦点稳定性仍需按 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) 在真实设备验收。不能只依据 CI 通过就把它们标成实机 PASS。
 
@@ -86,6 +86,6 @@ CI 构建的 Release APK 是 unsigned；TV Release 需要通过正式签名发�
 5. 真实设备性能与内存、快速滑动、20 集连播等目标测试。
 6. 签名 Release、安装/升级和应用内更新的端到端闭环。
 
-当前源码修复与自动化基线为 `42f0022d18f66973e954bb0458bd081a1c456bc9` / Run #123。下一步安装与该 SHA 精确对应的 CI APK，并将真机结果追加到 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md)；不得以 CI 通过代替目标设备验收。
+当前源码修复与自动化基线为 `7455a790a06aaf304ee30c006c37609f0d7892d1` / Run #129。下一步安装与该 SHA 精确对应的 CI APK，并将真机结果追加到 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md)；不得以 CI 通过代替目标设备验收。
 
 逐项验收模板见 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md)。
