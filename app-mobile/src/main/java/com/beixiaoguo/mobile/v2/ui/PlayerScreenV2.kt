@@ -206,7 +206,10 @@ fun FullscreenPlayerScreenV2(
     val savedSpeed by androidx.compose.runtime.rememberUpdatedState(playbackSettings.speed)
     var discoveryNetwork by remember { mutableStateOf<LanHandoffNetworkV2?>(null) }
     val activeHandoffNetwork = handoffNetwork ?: discoveryNetwork
-    val handoffDevices = activeHandoffNetwork?.devices?.collectAsState()?.value.orEmpty()
+    val emptyHandoffDevicesFlow = remember {
+        kotlinx.coroutines.flow.MutableStateFlow<List<com.beixiaoguo.player.v2.HandoffDeviceV2>>(emptyList())
+    }
+    val handoffDevices by (activeHandoffNetwork?.devices ?: emptyHandoffDevicesFlow).collectAsState()
     var handoffMessage by remember { mutableStateOf("") }
     var handoffSending by remember { mutableStateOf(false) }
     var handoffDialogVisible by remember { mutableStateOf(false) }
@@ -621,26 +624,14 @@ fun FullscreenPlayerScreenV2(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val showClock = isLandscape || (isTablet && !episodesVisible)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                Box(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp)) {
                     androidx.compose.material3.IconButton(onClick = onClose) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBackIos, contentDescription = "返回", tint = Color.White)
                     }
                     Column(Modifier.weight(1f)) {
                         Text("第 ${session.episodeIndex + 1} 集", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1)
                         Text(session.card.title, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (showClock) Surface(shape = RoundedCornerShape(16.dp), color = Color.White.copy(alpha = 0.12f), contentColor = Color.White) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(currentClock, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            if (batteryPercent >= 0) {
-                                BatteryGlyphV2(batteryPercent, batteryCharging)
-                                Text("$batteryPercent%", fontSize = 10.sp)
-                            }
-                        }
                     }
                     if (isLandscape || touchLocked) androidx.compose.material3.IconButton(onClick = {
                         val lock = !touchLocked
@@ -662,24 +653,78 @@ fun FullscreenPlayerScreenV2(
                     }) {
                         Icon(Icons.Filled.ScreenRotation, contentDescription = "切换横竖屏", tint = Color.White)
                     }
+                    androidx.compose.material3.IconButton(onClick = { searchDialogVisible = true; controlsVisible = true }) {
+                        Icon(Icons.Filled.Search, contentDescription = "播中搜索", tint = Color.White)
+                    }
+                    androidx.compose.material3.IconButton(onClick = { handoffDialogVisible = true; controlsVisible = true }) {
+                        Icon(Icons.Filled.Cast, contentDescription = "投屏 / 接力", tint = Color.White)
+                    }
                     Box {
-                        TextButton(
-                            onClick = { compactSpeedMenuVisible = true; controlsVisible = true },
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 3.dp, vertical = 4.dp),
-                        ) { Text("%.1f×".format(Locale.ROOT, playbackSettings.speed), color = Color.White, fontSize = 11.sp, maxLines = 1) }
+                        Row(
+                            Modifier.clip(RoundedCornerShape(22.dp))
+                                .clickable { compactSpeedMenuVisible = true; controlsVisible = true }
+                                .height(44.dp).padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Speed, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                if (kotlin.math.abs(playbackSettings.speed - 1f) < 0.01f) "倍速" else "${formatSpeedV2(playbackSettings.speed)}×",
+                                color = Color.White,
+                                modifier = Modifier.width(44.dp),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                maxLines = 1,
+                            )
+                        }
                         DropdownMenu(
                             expanded = compactSpeedMenuVisible,
                             onDismissRequest = { compactSpeedMenuVisible = false },
                         ) {
-                            listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f).forEach { speed ->
-                                DropdownMenuItem(
-                                    text = { Text("%.2g×".format(Locale.ROOT, speed)) },
-                                    onClick = {
-                                        compactSpeedMenuVisible = false
-                                        viewModel.setFullscreenSpeed(speed)
-                                        controlsVisible = true
-                                    },
+                            Column(
+                                Modifier.width(244.dp).padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("倍速", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+                                    Spacer(Modifier.weight(1f))
+                                    Text("${formatSpeedV2(playbackSettings.speed)}×",
+                                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                                }
+                                Slider(
+                                    value = playbackSettings.speed.coerceIn(0.5f, 5f),
+                                    onValueChange = { viewModel.setFullscreenSpeed(kotlin.math.round(it * 10f) / 10f) },
+                                    valueRange = 0.5f..5f,
+                                    steps = 44,
+                                    colors = androidx.compose.material3.SliderDefaults.colors(
+                                        thumbColor = Color(0xFFE2C27A),
+                                        activeTrackColor = Color(0xFFE2C27A),
+                                        inactiveTrackColor = Color(0xFF555555),
+                                    ),
                                 )
+                                listOf(0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 5f).chunked(3).forEach { speeds ->
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        speeds.forEach { speed ->
+                                            val selectedSpeed = kotlin.math.abs(playbackSettings.speed - speed) < 0.01f
+                                            Box(
+                                                Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(8.dp))
+                                                    .background(if (selectedSpeed) Color(0xFFE2C27A) else Color(0xFF252525))
+                                                    .clickable {
+                                                        viewModel.setFullscreenSpeed(speed)
+                                                        compactSpeedMenuVisible = false
+                                                        controlsVisible = true
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text("${formatSpeedV2(speed)}×",
+                                                    color = if (selectedSpeed) Color(0xFF111111) else Color.White,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (selectedSpeed) FontWeight.SemiBold else FontWeight.Medium)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -820,6 +865,31 @@ fun FullscreenPlayerScreenV2(
                                         onClick = { viewModel.setStopAtEndOfEpisode(!feedState.stopAtEndOfEpisode) },
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+                    if (showClock) Surface(
+                        modifier = Modifier.align(Alignment.Center),
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = Color.Black.copy(alpha = 0.58f),
+                        contentColor = Color.White,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            Text(currentClock, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            if (batteryPercent >= 0) {
+                                val batteryTint = when {
+                                    batteryPercent < 20 -> Color(0xFFF44336)
+                                    batteryPercent < 40 -> Color(0xFFFFC107)
+                                    else -> Color(0xFF4CAF50)
+                                }
+                                BatteryGlyphV2(batteryPercent, batteryCharging)
+                                Text("$batteryPercent%", color = batteryTint, fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium, maxLines = 1)
                             }
                         }
                     }
@@ -1053,7 +1123,18 @@ private fun formatTimeV2(ms: Long): String {
     return "%02d:%02d".format(totalSeconds / 60, totalSeconds % 60)
 }
 
-/** Only this overlay subscribes to the 250 ms player position flow. */
+internal fun formatSpeedV2(speed: Float): String {
+    val hundredths = kotlin.math.round(speed.coerceIn(0.5f, 5f) * 100f).toInt()
+    val whole = hundredths / 100
+    val fraction = hundredths % 100
+    return when {
+        fraction == 0 -> whole.toString()
+        fraction % 10 == 0 -> "$whole.${fraction / 10}"
+        else -> "$whole.${fraction.toString().padStart(2, '0')}"
+    }
+}
+
+/** Only this overlay subscribes to the 250 ms player position flow. *//** Only this overlay subscribes to the 250 ms player position flow. */
 @Composable
 private fun FullscreenSeekBarOverlay(
     positionFlow: StateFlow<PlaybackPosition>,
@@ -1072,11 +1153,15 @@ private fun FullscreenSeekBarOverlay(
     val duration = position.durationMs.takeIf { it > 0L } ?: fallbackDurationMs
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onReplay) { Text("−10s", color = Color.White, fontSize = 12.sp) }
+            androidx.compose.material3.IconButton(onClick = onReplay, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.Replay10, contentDescription = "快退 10 秒", tint = Color.White, modifier = Modifier.size(22.dp))
+            }
             Spacer(Modifier.weight(1f))
             Text(formatTimeV2(position.positionMs) + " / " + formatTimeV2(duration), color = Color.White, fontSize = 11.sp, maxLines = 1)
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = onForward) { Text("+10s", color = Color.White, fontSize = 12.sp) }
+            androidx.compose.material3.IconButton(onClick = onForward, modifier = Modifier.size(36.dp)) {
+                Icon(Icons.Filled.Forward10, contentDescription = "快进 10 秒", tint = Color.White, modifier = Modifier.size(22.dp))
+            }
         }
         if (duration > 0L) FullscreenFineSeekBarV2(
             currentPositionMs = position.positionMs,
