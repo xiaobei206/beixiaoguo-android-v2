@@ -165,6 +165,9 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.automirrored.filled.ArrowBackIos
 import com.beixiaoguo.mobile.v2.*
 import com.beixiaoguo.mobile.v2.secureArtworkUrl
