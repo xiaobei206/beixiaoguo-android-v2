@@ -1,6 +1,15 @@
 # 项目状态与完成度
 
+检查日期：2026-12-29。当前修复分支：`fix/audit-hot-search-lab-seamless-20261229`，手机与 TV 默认版本计划同步升至 `2.0.0-alpha.11` / versionCode `11`。本轮针对热搜榜解析、结构化诊断、播放实验室网络配置与草稿态，以及首页/正片 TextureView 生命周期进行改造。当前分支尚未通过 CI，禁止将本轮标记为 CI PASS 或设备 PASS。
+
 检查日期：2026-12-29。当前搜索请求修复代码基线：`e800d4c6585a8ba09ffce8b3b42b53a42deca08d`，手机与 TV 默认版本同步升至 `2.0.0-alpha.9` / versionCode `9`。alpha.8 UI/行为修复已由 [Android V2 CI Run #138](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52485080507) 全绿。alpha.9 修复了 SearchCatalogWithOptions 参数命名不匹配：搜索页面改走 ABI 已能正确接收 query/cursor 的 SearchCatalog 操作；错误提示增加 URL 与凭据脱敏。alpha.9 的 CI 在本轮合入后待核验，手机/TV 真机回归仍须单独执行。
+
+## 本轮修复范围（待 CI / 真机验证）
+
+- 热搜解析不再按原始数组长度选榜单，而是先解析每个候选数组；补充旧版嵌套响应、空壳 tab 与结构摘要测试。
+- 热搜空榜时输出脱敏结构摘要，并优先使用 ShortRank 的真实排行作为可见降级；不再把空前缀搜索建议当成热搜排行。
+- 播放实验室新增 Wi-Fi/移动网络自动配置切换、草稿编辑与“应用参数”、双槽首帧预解码开关、无缝队列开关和提前量、中文代理/内存状态面板，维护操作从「我的」与播放器两个入口接通。
+- 首页进入正片优先复用原 Feed TextureView，竖屏不创建第二纹理；返回首页尝试原流回交。屏幕旋转、换剧、切集等路径需要在真实手机做专项回归。
 
 ## 当前结论
 
