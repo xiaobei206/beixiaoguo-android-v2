@@ -113,6 +113,7 @@ class PlayerViewModel(
 
     fun activeKey(): String = pool.activeKey()
     fun isActiveBinding(key: String, streamId: String): Boolean = pool.isActiveBinding(key, streamId)
+    fun rebindActiveKey(oldKey: String, newKey: String): Boolean = pool.rebindActiveKey(oldKey, newKey)
     fun bindTextureForKey(key: String, texture: TextureView) = pool.bindTextureForKey(key, texture)
     fun attachActiveTexture(key: String, texture: TextureView) = pool.attachActiveTexture(key, texture)
     fun attachWarmupTexture(key: String, texture: TextureView) = pool.attachWarmupTexture(key, texture)
