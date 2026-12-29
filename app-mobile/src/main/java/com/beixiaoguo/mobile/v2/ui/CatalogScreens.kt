@@ -224,7 +224,7 @@ fun RankingScreenV2(
             if (loadMoreFailed) fullLine("rank-more-error") {
                 Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(error.ifBlank { "榜单续页失败，请稍后重试" }, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { loadMoreFailed = false; scope.launch { loadNextPage() } }) { Text("重试续页") }
+                    TextButton(onClick = { error = ""; loadMoreFailed = false; scope.launch { loadNextPage() } }) { Text("重试续页") }
                 }
             }
             if (loadingMore) fullLine("rank-loading-more") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) }
