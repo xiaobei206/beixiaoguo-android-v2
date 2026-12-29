@@ -533,63 +533,41 @@ internal fun PlaybackLabDialogV2(
     }
 }
 
-@Composable
-private fun RuntimeStatusCardV2(title: String, detail: String) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = LabPanelV2,
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, Color(0xFF39332A)),
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, color = LabGoldV2, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-            Text(detail, color = LabMutedV2, fontSize = 11.sp)
-        }
-    }
-}
-
-private fun summarizeRuntimeStatusV2(raw: String): Pair<String, String> {
+private fun buildHumanRuntimeSummaryV2(context: Context, raw: String): List<Pair<String, String>> {
     val root = runCatching { JSONObject(raw) }.getOrNull()
-        ?: return "暂无可解析的双槽状态" to "暂无可解析的代理状态"
-    val playerLines = mutableListOf<String>()
-    val proxyLines = mutableListOf<String>()
-    val secretMarkers = listOf("token", "cookie", "secret", "password", "authorization", "header", "url", "key", "raw", "body", "payload")
-
-    fun visit(value: Any?, path: String, depth: Int) {
-        if (depth > 4 || playerLines.size + proxyLines.size >= 24 || value == null || value == JSONObject.NULL) return
-        when (value) {
-            is JSONObject -> {
-                val iterator = value.keys()
-                while (iterator.hasNext() && playerLines.size + proxyLines.size < 24) {
-                    val key = iterator.next()
-                    if (secretMarkers.any { key.contains(it, ignoreCase = true) }) continue
-                    val child = value.opt(key)
-                    val childPath = if (path.isBlank()) key else path + "." + key
-                    if (child is JSONObject || child is JSONArray) {
-                        visit(child, childPath, depth + 1)
-                    } else {
-                        val label = childPath.take(48)
-                        val textValue = child?.toString()?.take(90).orEmpty()
-                        val lower = childPath.lowercase()
-                        when {
-                            listOf("proxy", "stream", "range", "cache", "registered", "hit", "byte").any { lower.contains(it) } ->
-                                proxyLines += label + ": " + textValue
-                            listOf("player", "pool", "slot", "active", "warm", "playing", "state", "status", "episode", "speed").any { lower.contains(it) } ->
-                                playerLines += label + ": " + textValue
-                        }
-                    }
-                }
-            }
-            is JSONArray -> {
-                for (index in 0 until minOf(value.length(), 12)) {
-                    visit(value.opt(index), path + "[" + index + "]", depth + 1)
-                }
-            }
-        }
+        ?: return listOf("运行状态" to "暂无可解析数据")
+    val pool = root.optJSONObject("playerPool")
+    val proxy = root.optJSONObject("mediaProxyStatus")
+    val diagnostics = proxy?.optJSONObject("diagnostics")
+    val range = diagnostics?.optJSONObject("range_cache")
+    val stream = proxy?.optJSONArray("streams")?.optJSONObject(0)
+    val memory = ActivityManager.MemoryInfo()
+    (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.getMemoryInfo(memory)
+    fun gib(value: Long): String =
+        if (value <= 0L) "—" else String.format(Locale.ROOT, "%.1f GiB", value / (1024.0 * 1024.0 * 1024.0))
+    val isPlaying = root.optBoolean("playing", false)
+    val decoder = root.optString("decoder").takeIf { it.isNotBlank() && it != "null" } ?: "未知"
+    val codec = root.optString("codec").takeIf { it.isNotBlank() && it != "null" } ?: "自动"
+    val mainFrame = if (pool?.optBoolean("activeFirstFrame", false) == true) "已出首帧" else "等待首帧"
+    val warmup = when (pool?.optString("warmupState").orEmpty()) {
+        "ready" -> "副槽首帧已就绪"
+        "warming" -> "副槽预热中"
+        else -> "副槽空闲"
     }
-
-    visit(root, "", 0)
-    val playerStatus = playerLines.take(8).joinToString(" · ").ifBlank { "Core V2 暂无双槽字段" }
-    val proxyStatus = proxyLines.take(8).joinToString(" · ").ifBlank { "Core V2 暂无代理统计字段" }
-    return playerStatus to proxyStatus
+    val activeStreams = proxy?.optInt("active_streams", -1)?.takeIf { it >= 0 }?.toString() ?: "—"
+    val maxStreams = proxy?.optInt("max_active_streams", -1)?.takeIf { it >= 0 }?.toString() ?: "—"
+    val cachedBytes = range?.optLong("cached_bytes", -1L)?.takeIf { it >= 0L }
+        ?: stream?.optLong("range_cache_bytes", -1L)?.takeIf { it >= 0L }
+    val rangeHits = range?.optLong("hits", -1L)?.takeIf { it >= 0L }
+        ?: stream?.optLong("range_cache_hits", -1L)?.takeIf { it >= 0L }
+    val memoryText = if (memory.totalMem > 0L) {
+        "${gib(memory.availMem)} 可用 / ${gib(memory.totalMem)} 总计"
+    } else "系统未提供内存统计"
+    return listOf(
+        "播放 / 解码" to "${if (isPlaying) "播放中" else "暂停或待机"} · $decoder / $codec",
+        "主槽 / 副槽" to "$mainFrame · $warmup",
+        "Core 并发代理" to "活动流 $activeStreams / $maxStreams",
+        "Range 缓存" to "${cachedBytes?.let { String.format(Locale.ROOT, "%.0f KiB", it / 1024.0) } ?: "—"} · 命中 ${rangeHits?.toString() ?: "—"}",
+        "设备物理内存" to memoryText,
+    )
 }
