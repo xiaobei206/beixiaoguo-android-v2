@@ -62,6 +62,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -95,6 +99,7 @@ fun FeedScreen(
     onCheckUpdate: () -> Unit = {},
     onOpenSeries: (WorkCardV2) -> Unit = {},
     onOpenFullscreen: (WorkCardV2) -> Unit = {},
+    seamlessFullscreenCardKey: String? = null,
 ) {
     val state by viewModel.state.collectAsState()
     val playbackState by viewModel.playbackUiState.collectAsState()
@@ -150,26 +155,31 @@ fun FeedScreen(
                     val isCurrent = page == pagerState.settledPage
                     val isNext = page == pagerState.settledPage + 1
                     val snapshot = state.playerSnapshot
+                    val seamlessActiveForCard = isCurrent && seamlessFullscreenCardKey == card.hardKey
+                    val ownsActiveSlot = isCurrent && (
+                        snapshot.activeKey == card.hardKey ||
+                            (seamlessActiveForCard && snapshot.activeKey.startsWith("mobile:${card.hardKey}#"))
+                    )
                     val firstFrameRendered =
-                        (isCurrent && snapshot.activeKey == card.hardKey && snapshot.activeFirstFrameRendered) ||
+                        (ownsActiveSlot && snapshot.activeFirstFrameRendered) ||
                         (isNext && snapshot.warmupKey == card.hardKey && snapshot.warmupFirstFrameRendered)
                     val videoWidth = when {
-                        isCurrent && snapshot.activeKey == card.hardKey -> snapshot.activeVideoWidth
+                        ownsActiveSlot -> snapshot.activeVideoWidth
                         isNext && snapshot.warmupKey == card.hardKey -> snapshot.warmupVideoWidth
                         else -> 0
                     }
                     val videoHeight = when {
-                        isCurrent && snapshot.activeKey == card.hardKey -> snapshot.activeVideoHeight
+                        ownsActiveSlot -> snapshot.activeVideoHeight
                         isNext && snapshot.warmupKey == card.hardKey -> snapshot.warmupVideoHeight
                         else -> 0
                     }
-                    val playingCard = isCurrent &&
-                        (playbackState.isPlaying || playbackState.status == PlaybackStatus.BUFFERING) &&
-                        snapshot.activeKey == card.hardKey
+                    val playingCard = ownsActiveSlot &&
+                        (playbackState.isPlaying || playbackState.status == PlaybackStatus.BUFFERING)
                     FeedVideoPage(
                         card = card,
                         isCurrent = isCurrent,
                         isNext = isNext,
+                        hideFeedChrome = seamlessActiveForCard,
                         firstFrameRendered = firstFrameRendered,
                         videoAspectRatio = if (videoWidth > 0 && videoHeight > 0) videoWidth.toFloat() / videoHeight.toFloat() else null,
                         playbackError = if (isCurrent) state.playbackError.ifBlank { snapshot.activeErrorClass } else "",
@@ -207,25 +217,32 @@ fun FeedScreen(
                     )
                 }
                 PlayerTheme {
-                Row(
-                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(top = 4.dp, start = 10.dp, end = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                AnimatedVisibility(
+                    visible = seamlessFullscreenCardKey == null,
+                    enter = fadeIn(tween(140)),
+                    exit = fadeOut(tween(120)),
+                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
                 ) {
-                    androidx.compose.foundation.lazy.LazyRow(
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    Row(
+                        modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(top = 4.dp, start = 10.dp, end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        items(listOf("推荐", "真人剧", "漫剧", "找剧"), key = { it }) { channel ->
-                            FilterChipPill(channel, state.selectedChannel == channel) {
-                                viewModel.setChannel(channel)
+                        androidx.compose.foundation.lazy.LazyRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        ) {
+                            items(listOf("推荐", "真人剧", "漫剧", "找剧"), key = { it }) { channel ->
+                                FilterChipPill(channel, state.selectedChannel == channel) {
+                                    viewModel.setChannel(channel)
+                                }
                             }
                         }
+                        TextButton(
+                            onClick = viewModel::loadDifferentBatch,
+                            colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = Color.White),
+                        ) { Text("换一批") }
                     }
-                    TextButton(
-                        onClick = viewModel::loadDifferentBatch,
-                        colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = Color.White),
-                    ) { Text("换一批") }
                 }
                 }
             }
@@ -238,6 +255,7 @@ private fun FeedVideoPage(
     card: WorkCardV2,
     isCurrent: Boolean,
     isNext: Boolean,
+    hideFeedChrome: Boolean,
     firstFrameRendered: Boolean,
     videoAspectRatio: Float?,
     playbackError: String,
@@ -301,110 +319,119 @@ private fun FeedVideoPage(
                 detectTapGestures(onTap = { if (isCurrent) onTogglePlayback() })
             }
         )
-        if (isCurrent && !isPlaying && firstFrameRendered) {
-            Surface(
-                onClick = onTogglePlayback,
-                modifier = Modifier.align(Alignment.Center).size(72.dp),
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.55f),
-                contentColor = Color.White,
-            ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.PlayArrow, contentDescription = "播放", modifier = Modifier.size(42.dp)) } }
-        }
-        var delayedLoading by remember(card.hardKey) { mutableStateOf(false) }
-        LaunchedEffect(isCurrent, firstFrameRendered, isPlaying, card.hardKey) {
-            delayedLoading = false
-            if (isCurrent && isPlaying && !firstFrameRendered) {
-                delay(350L)
-                delayedLoading = isCurrent && !firstFrameRendered
-            }
-        }
-        if (isCurrent && delayedLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.Center).size(34.dp),
-                color = Color.White,
-                strokeWidth = 2.dp,
-            )
-        }
-        if (isCurrent && danmakuEnabled && danmaku.isNotEmpty()) {
-            SmoothDanmakuLayer(
-                messages = danmaku,
-                enabled = true,
-                isPlaying = isPlaying,
-                positionMsProvider = onPositionNow,
-                modifier = Modifier.fillMaxSize(),
-                laneCount = 5,
-                fontSize = 16.sp,
-            )
-        }
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0f to Color.Transparent,
-                    0.54f to Color.Transparent,
-                    1f to Color.Black.copy(alpha = 0.88f),
-                )
-            )
-        )
-        Column(
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 90.dp, bottom = 76.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        AnimatedVisibility(
+            visible = !hideFeedChrome,
+            enter = fadeIn(tween(140)),
+            exit = fadeOut(tween(120)),
+            modifier = Modifier.fillMaxSize(),
         ) {
-            Surface(
-                onClick = onOpenFullscreen,
-                shape = RoundedCornerShape(18.dp),
-                color = Color.White.copy(alpha = 0.16f),
-                contentColor = Color.White,
-            ) {
-                Text(card.episodeCount.takeIf { it > 0 }?.let { "全" + it + "集 · 点击进入正文 ›" } ?: "点击进入正文 ›",
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), fontSize = 12.sp)
+            Box(Modifier.fillMaxSize()) {
+            if (isCurrent && !isPlaying && firstFrameRendered) {
+                Surface(
+                    onClick = onTogglePlayback,
+                    modifier = Modifier.align(Alignment.Center).size(72.dp),
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.55f),
+                    contentColor = Color.White,
+                ) { Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.PlayArrow, contentDescription = "播放", modifier = Modifier.size(42.dp)) } }
             }
-            Text(
-                card.title,
-                color = Color.White,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clickable(onClick = onOpenSeries),
-            )
-            if (card.description.isNotBlank()) Text(
-                card.description, color = Color.White.copy(alpha = 0.86f), fontSize = 12.sp,
-                maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
-            if (playbackError.isNotBlank()) {
-                Text(playbackError, color = Color(0xFFFFB4AB), fontSize = 13.sp)
-                Button(onClick = onRetry) { Text("重试播放") }
+            var delayedLoading by remember(card.hardKey) { mutableStateOf(false) }
+            LaunchedEffect(isCurrent, firstFrameRendered, isPlaying, card.hardKey) {
+                delayedLoading = false
+                if (isCurrent && isPlaying && !firstFrameRendered) {
+                    delay(350L)
+                    delayedLoading = isCurrent && !firstFrameRendered
+                }
             }
-        }
-        if (isCurrent) {
-            FeedSeekBarOverlay(
-                positionFlow = positionFlow,
-                textureView = activeTextureView,
-                videoAspectRatio = videoAspectRatio,
-                onSeek = onSeek,
-                onScrubbing = onScrubbing,
-                modifier = Modifier.fillMaxSize(),
+            if (isCurrent && delayedLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.Center).size(34.dp),
+                    color = Color.White,
+                    strokeWidth = 2.dp,
+                )
+            }
+            if (isCurrent && danmakuEnabled && danmaku.isNotEmpty()) {
+                SmoothDanmakuLayer(
+                    messages = danmaku,
+                    enabled = true,
+                    isPlaying = isPlaying,
+                    positionMsProvider = onPositionNow,
+                    modifier = Modifier.fillMaxSize(),
+                    laneCount = 5,
+                    fontSize = 16.sp,
+                )
+            }
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.54f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.88f),
+                    )
+                )
             )
-        }
-        if (isCurrent) {
             Column(
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 90.dp, bottom = 76.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FeedCircleActionV2(Icons.Filled.Fullscreen, "正片", false, onOpenFullscreen)
-                FeedCircleActionV2(Icons.Filled.GridView, "选集", false, onOpenSeries)
-                FeedCircleActionV2(
-                    if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                    if (isFavorite) "已收藏" else "收藏", isFavorite, onToggleFavorite,
-                    selectedTint = Color(0xFFFFD54F),
+                Surface(
+                    onClick = onOpenFullscreen,
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.White.copy(alpha = 0.16f),
+                    contentColor = Color.White,
+                ) {
+                    Text(card.episodeCount.takeIf { it > 0 }?.let { "全" + it + "集 · 点击进入正文 ›" } ?: "点击进入正文 ›",
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp), fontSize = 12.sp)
+                }
+                Text(
+                    card.title,
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clickable(onClick = onOpenSeries),
                 )
-                FeedCircleActionV2(
-                    if (isFollowing) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
-                    if (isFollowing) "已追更" else "追更", isFollowing, onToggleFollowing,
-                    selectedTint = Color(0xFF7CC24A),
+                if (card.description.isNotBlank()) Text(
+                    card.description, color = Color.White.copy(alpha = 0.86f), fontSize = 12.sp,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
-                FeedCircleActionV2(Icons.Outlined.ThumbDownOffAlt, "不看", false, onNotInterested)
+                if (playbackError.isNotBlank()) {
+                    Text(playbackError, color = Color(0xFFFFB4AB), fontSize = 13.sp)
+                    Button(onClick = onRetry) { Text("重试播放") }
+                }
+            }
+            if (isCurrent) {
+                FeedSeekBarOverlay(
+                    positionFlow = positionFlow,
+                    textureView = activeTextureView,
+                    videoAspectRatio = videoAspectRatio,
+                    onSeek = onSeek,
+                    onScrubbing = onScrubbing,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (isCurrent) {
+                Column(
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    FeedCircleActionV2(Icons.Filled.Fullscreen, "正片", false, onOpenFullscreen)
+                    FeedCircleActionV2(Icons.Filled.GridView, "选集", false, onOpenSeries)
+                    FeedCircleActionV2(
+                        if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                        if (isFavorite) "已收藏" else "收藏", isFavorite, onToggleFavorite,
+                        selectedTint = Color(0xFFFFD54F),
+                    )
+                    FeedCircleActionV2(
+                        if (isFollowing) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
+                        if (isFollowing) "已追更" else "追更", isFollowing, onToggleFollowing,
+                        selectedTint = Color(0xFF7CC24A),
+                    )
+                    FeedCircleActionV2(Icons.Outlined.ThumbDownOffAlt, "不看", false, onNotInterested)
+                }
+            }
             }
         }
     }
