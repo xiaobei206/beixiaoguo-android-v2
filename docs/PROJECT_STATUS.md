@@ -1,6 +1,6 @@
 # 项目状态与完成度
 
-检查日期：2026-12-29。当前源码修复基线：`961fa1bfa8d8b19c95ecf97da8a058791f8d4cff`，默认版本为 `2.0.0-alpha.6` / versionCode `6`。该精确 SHA 对应 [Android V2 CI Run #131](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52470092554)；固定 Core V2 AAR 校验、单元测试、手机 Debug/Release、TV Debug APK 构建、证据暂存与 APK 产物上传均通过。该结果针对所列源码 SHA；文档提交仍会触发自己的 CI。
+检查日期：2026-12-29。当前源码修复基线：`291dbc8cc5b548ee5670b45602775715d2852edb`，默认版本为 `2.0.0-alpha.7` / versionCode `7`。该精确 SHA 对应 [Android V2 CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996)；固定 Core V2 AAR 校验、单元测试、手机 Debug/Release、TV Debug APK 构建、证据暂存与 APK 产物上传均通过。该结果针对所列源码 SHA；文档提交仍会触发自己的 CI。
 
 ## 当前结论
 
@@ -30,7 +30,7 @@ V2 的工程结构、Core V2 接入、单测和 APK 自动构建已有可用基�
 
 ## 自动化证据
 
-当前有效的源码自动化证据是 [Android V2 CI Run #131](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52470092554)，其 `head_sha` 精确匹配 `961fa1bfa8d8b19c95ecf97da8a058791f8d4cff`。该 run 已通过：
+当前有效的源码自动化证据是 [Android V2 CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996)，其 `head_sha` 精确匹配 `291dbc8cc5b548ee5670b45602775715d2852edb`。该 run 已通过：
 
 - 获取并校验固定 Core V2 AAR 与 provenance；
 - 执行单元测试；
@@ -48,8 +48,8 @@ V2 的工程结构、Core V2 接入、单测和 APK 自动构建已有可用基�
 - **TV 播放与交互（P0/P1）**：picker/seek 期间保护控制栏自动隐藏；自动连播/上下一集跳过不可播分集；自动播放详情失败有播放错误。第三轮让暂停态 seek 走绝对目标位置、切集即时刷新时间；第四轮将诊断弹窗改为独立 `Dialog` Window、控制栏可见时请求播放/暂停按钮焦点、首页选集进入全屏，并为无可播放分集提供明确错误；TV 按主页键时先同步静音。
 - **分页/偏好/界面恢复（P1/P2）**：Feed 仅在频道或首条卡片变化时恢复 pager，分页增量不会强行拉回上一页；播放器实验室的短清晰度标签按 quality/definition/label 匹配并传入 Core 选项；详情页展示起播失败，退出全屏恢复原屏幕亮度；准备好的下一条优先提升 warmup slot。
 - **推荐流切页声音串集（P0）**：切页未命中 warmup 且当前 activeKey 不等于新卡片时，立即停止旧 active slot；`PlayerViewModel.stopActiveIfBound()` 同步清空 position 与播放态，避免回滑、快甩和弱网下旧声音/进度覆盖新卡片。缓冲期 UI 区分实际暂停与 BUFFERING。
-- **播放器状态、画质和重试稳定性（P1）**：DualPlayerPool 监听 `onIsPlayingChanged` / `onPlayWhenReadyChanged`，快照暴露实际播放状态；自动连播与 Feed 预加载透传当前画质，短标签命中时不重复切编码；榜单/新剧重试由 `reloadKey` 驱动正常加载 effect，详情换作品清空旧起播错误并提供重试；Stats for nerds 复用诊断脱敏并仅显示数组计数。
-- **版本和验证**：手机与 TV 默认版本同步到 `2.0.0-alpha.6` / versionCode `6`。源码 SHA `961fa1bfa8d8b19c95ecf97da8a058791f8d4cff` 对应 Run #131 已全绿；真实手机/TV 设备验收仍未执行。
+- **播放器状态、画质和重试稳定性（P1）**：DualPlayerPool 监听 `onIsPlayingChanged` / `onPlayWhenReadyChanged`，快照暴露实际播放状态；自动连播与 Feed 预加载透传当前画质，短标签命中时不重复切编码；榜单/新剧重试由 `reloadKey` 驱动正常加载 effect，详情换作品清空旧起播错误并提供重试；Stats for nerds 复用诊断脱敏并仅显示数组计数。最后一项收口将全屏 `keepScreenOn` 绑定到真实 `isPlaying`，暂停、ENDED、FAILED 时释放常亮标记。
+- **版本和验证**：手机与 TV 默认版本同步到 `2.0.0-alpha.7` / versionCode `7`。源码 SHA `291dbc8cc5b548ee5670b45602775715d2852edb` 对应 Run #133 已全绿；真实手机/TV 设备验收仍未执行。
 
 自动化通过后仍须按 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) 在真实手机和 TV 上验证正片所有权、长时间拖动 seek、快速切集、局域网发现/发送和遥控器焦点；不得把 CI PASS 写成设备 PASS。
 

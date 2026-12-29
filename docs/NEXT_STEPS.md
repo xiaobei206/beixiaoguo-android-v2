@@ -4,7 +4,7 @@
 
 ## 当前阶段：审计回归修复后的实机验收
 
-第四轮审计修复的源码 SHA `961fa1bfa8d8b19c95ecf97da8a058791f8d4cff` 对应 [Android V2 CI Run #131](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52470092554)，已通过固定 Core 校验、单测、手机 Debug/Release、TV Debug APK 构建及产物上传。默认版本为 `2.0.0-alpha.6` / code `6`。下一步进行实机验收：推荐流回滑/跨 2–3 页快甩/弱网翻页时必须立即静音旧条目且不残留旧进度；验证来电/其他 App 抢音频焦点、蓝牙断开和播完态的按钮/控制栏；确认 480p/720p 偏好在自动连播保持；TV 诊断方向键不逃出弹窗、首页选集切入全屏、无可播分集提示，以及榜单/新剧失败后的重试。分别记录 PASS/FAIL/BLOCKED。
+第四轮及最后一次回归收口源码 SHA `291dbc8cc5b548ee5670b45602775715d2852edb` 对应 [Android V2 CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996)，已通过固定 Core 校验、单测、手机 Debug/Release、TV Debug APK 构建及产物上传。默认版本为 `2.0.0-alpha.7` / code `7`。下一步进行实机验收：推荐流回滑/跨 2–3 页快甩/弱网翻页必须立即静音旧条目且不残留旧进度；验证来电/其他 App 抢音频焦点、蓝牙断开和播完态按钮/控制栏；确认 480p/720p 偏好在自动连播保持；TV 诊断方向键不逃出弹窗、首页选集切入全屏、无可播分集提示，以及榜单/新剧失败后的重试；暂停、播完或播放失败时屏幕常亮必须释放。分别记录 PASS/FAIL/BLOCKED。
 
 ## P0-A：建立 UI 移植的可审计基线
 
