@@ -193,26 +193,11 @@ internal fun PlaybackLabDialogV2(
                 ) {
                     Text("一键方案", color = LabGoldV2, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                     presets.forEach { preset ->
-                        val selected = settings.preferredVariantLabel.equals(preset.preferredQuality, ignoreCase = true) &&
-                            settings.autoplay == preset.autoplay &&
-                            settings.suppressControlsOnAutoNext == preset.hideControlsOnAutoNext &&
-                            settings.prewarmEnabled == preset.prewarmEnabled &&
-                            settings.resourcePrewarmDepth == preset.resourcePrewarmDepth &&
-                            settings.resourcePrewarmDelaySeconds == preset.resourcePrewarmDelaySeconds
+                        val selected = draft == preset.profile && !dirty
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable {
-                                onUpdateSettings(
-                                    settings.copy(
-                                        preferredVariantLabel = preset.preferredQuality,
-                                        autoplay = preset.autoplay,
-                                        suppressControlsOnAutoNext = preset.hideControlsOnAutoNext,
-                                        speed = preset.speed,
-                                        prewarmEnabled = preset.prewarmEnabled,
-                                        resourcePrewarmDepth = preset.resourcePrewarmDepth,
-                                        resourcePrewarmDelaySeconds = preset.resourcePrewarmDelaySeconds,
-                                    )
-                                )
-                                actionNote = "已套用「${preset.title}」"
+                                draft = preset.profile.normalized()
+                                actionNote = "已选择「${preset.title}」，点击底部“应用参数”后生效"
                             },
                             shape = RoundedCornerShape(16.dp),
                             color = if (selected) Color(0xFF292315) else LabPanelV2,
@@ -233,8 +218,11 @@ internal fun PlaybackLabDialogV2(
                                     Text(if (selected) "✓" else "▶", color = if (selected) LabGoldV2 else LabMutedV2)
                                 }
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(preset.title, color = if (selected) LabGoldV2 else LabTextV2,
-                                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(preset.title, color = if (selected) LabGoldV2 else LabTextV2,
+                                            fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                        if (preset.badge.isNotBlank()) Text(preset.badge, color = LabMutedV2, fontSize = 10.sp)
+                                    }
                                     Text(preset.summary, color = LabMutedV2, fontSize = 11.sp)
                                 }
                                 if (selected) Text("已选", color = LabGoldV2, fontSize = 12.sp)
@@ -243,11 +231,10 @@ internal fun PlaybackLabDialogV2(
                     }
                     HorizontalDivider(color = LabDividerV2)
                     Text("网络配置", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
-                    Text("Wi-Fi 与移动数据分别保存播放参数；切换只改变当前实验室配置，不会修改系统网络。", color = LabMutedV2, fontSize = 11.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
-                            selected = settings.activeNetworkIsWifi,
-                            onClick = { if (!settings.activeNetworkIsWifi) onUpdateSettings(settings.withActiveProfile(true)) },
+                            selected = editingWifi,
+                            onClick = { if (!editingWifi) { editingWifi = true; actionNote = "正在编辑 Wi-Fi 配置" } },
                             label = { Text("Wi-Fi") },
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = LabPanelV2,
@@ -257,8 +244,8 @@ internal fun PlaybackLabDialogV2(
                             ),
                         )
                         FilterChip(
-                            selected = !settings.activeNetworkIsWifi,
-                            onClick = { if (settings.activeNetworkIsWifi) onUpdateSettings(settings.withActiveProfile(false)) },
+                            selected = !editingWifi,
+                            onClick = { if (editingWifi) { editingWifi = false; actionNote = "正在编辑移动数据配置" } },
                             label = { Text("移动数据") },
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = LabPanelV2,
@@ -268,6 +255,15 @@ internal fun PlaybackLabDialogV2(
                             ),
                         )
                     }
+                    Text(
+                        if (editingWifi == settings.activeNetworkIsWifi) {
+                            "当前系统网络：${if (settings.activeNetworkIsWifi) "Wi-Fi" else "移动数据"} · 正在编辑生效配置"
+                        } else {
+                            "当前系统网络：${if (settings.activeNetworkIsWifi) "Wi-Fi" else "移动数据"} · 本页只编辑另一种网络，切网后自动生效"
+                        },
+                        color = LabMutedV2,
+                        fontSize = 11.sp,
+                    )
                     HorizontalDivider(color = LabDividerV2)
                     Text("清晰度偏好", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
