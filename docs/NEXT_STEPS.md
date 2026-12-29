@@ -2,9 +2,13 @@
 
 目标：先收口已承诺的 UI/菜单和验收差异，再扩展新功能。排序依据是避免把重绘当移植、把 CI 当实机验收以及让下一轮工作有明确完成定义。
 
-## 当前阶段：审计回归修复后的实机验收
+## 当前阶段：Core v1.0.2 接入、自动化回归与交付收口
 
-第四轮及最后一次回归收口源码 SHA `291dbc8cc5b548ee5670b45602775715d2852edb` 对应 [Android V2 CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996)，已通过固定 Core 校验、单测、手机 Debug/Release、TV Debug APK 构建及产物上传。默认版本为 `2.0.0-alpha.7` / code `7`。下一步进行实机验收：推荐流回滑/跨 2–3 页快甩/弱网翻页必须立即静音旧条目且不残留旧进度；验证来电/其他 App 抢音频焦点、蓝牙断开和播完态按钮/控制栏；确认 480p/720p 偏好在自动连播保持；TV 诊断方向键不逃出弹窗、首页选集切入全屏、无可播分集提示，以及榜单/新剧失败后的重试；暂停、播完或播放失败时屏幕常亮必须释放。分别记录 PASS/FAIL/BLOCKED。
+2026-12-30 当前工作已将 Android V2 Core 获取方式改为默认解析最新稳定正式 Release（而非不加校验地直接跟踪浮动 AAR），验证 GitHub API SHA-256、Release 校验清单和 AAR JNI 条目，并生成包含精确 Core tag/source SHA 的 provenance。Core v1.0.2 的每路原生 Range 缓存上限已接入播放实验室和按 Wi-Fi/移动数据分别保存的设置，诊断显示配置/运行值。手机与 TV 默认开发版本已同步升至 `2.0.0-alpha.15` / code `15`。
+
+正式签名 Release 还额外从与 Android 源码 SHA 精确匹配的成功 CI artifact 读取 Core provenance，固定同一 Core tag/source SHA 后再构建，防止 `latest` 在不同 CI/Release 运行之间改变依赖。当前构建是否通过必须以最新 main HEAD 对应的 CI run 为准；旧 Run #133 / alpha.7 只能作为历史证据。源码已实现、自动化通过和真机通过是三种独立状态。
+
+当前仍须完成/记录的验收包括：推荐流回滑/跨页快甩/弱网翻页旧声音与旧进度隔离；来电/其他 App 抢音频焦点、蓝牙断开、暂停/ENDED/FAILED 后的播放态和屏幕常亮；480p/720p 偏好在自动连播中的保持；TV 遥控器焦点、控制栏隐藏后的恢复、选集/诊断弹窗和不可播分集反馈；诊断/接力失败路径；V1→V2 主页面、菜单、缓存和播放实验室设置逐项对照。若无目标手机/TV 或媒体样本，明确标记 BLOCKED，不以 CI PASS 冒充设备 PASS。
 
 ## P0-A：建立 UI 移植的可审计基线
 
