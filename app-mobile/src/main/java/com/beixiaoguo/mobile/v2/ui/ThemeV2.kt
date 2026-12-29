@@ -10,6 +10,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
+enum class AppThemeMode(val id: String, val label: String) {
+    SYSTEM("system", "跟随系统"),
+    DARK("dark", "深色"),
+    LIGHT("light", "浅色");
+
+    companion object {
+        fun fromId(raw: String?): AppThemeMode = values().firstOrNull { it.id == raw } ?: SYSTEM
+    }
+}
+
 private val LightColors = lightColorScheme(
     primary = Color(0xFF4A8C2A), onPrimary = Color.White,
     primaryContainer = Color(0xFFC3E58F), onPrimaryContainer = Color(0xFF0F2400),
@@ -37,9 +47,14 @@ private val AppShapes = Shapes(
     large = RoundedCornerShape(16.dp),
 )
 @Composable
-fun BeixiaoguoTheme(content: @Composable () -> Unit) {
+fun BeixiaoguoTheme(themeMode: AppThemeMode = AppThemeMode.SYSTEM, content: @Composable () -> Unit) {
+    val useDarkTheme = when (themeMode) {
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+        AppThemeMode.DARK -> true
+        AppThemeMode.LIGHT -> false
+    }
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
+        colorScheme = if (useDarkTheme) DarkColors else LightColors,
         shapes = AppShapes, content = content,
     )
 }
