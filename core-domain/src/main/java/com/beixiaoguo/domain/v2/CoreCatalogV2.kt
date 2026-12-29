@@ -3,7 +3,6 @@ package com.beixiaoguo.domain.v2
 import com.beixiaoguo.ffi.v2.CoreV2Gateway
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.LinkedHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -36,9 +35,14 @@ class CoreCatalogV2(
         if (normalized.isEmpty()) return CatalogPageV2(emptyList())
         require(normalized.length <= 256) { "Search text is too long." }
         require(cursor.length <= 1024) { "Search cursor is too long." }
-        val options = JSONObject().put("Query", normalized).put("Cursor", cursor)
-            .put("PageSize", pageSize.coerceIn(1, 50)).toString()
-        return CatalogPayloadParserV2.parseCatalogPage(gateway.searchCatalogWithOptions(options))
+
+        // Use the stable SearchCatalog ABI. The pinned Android AAR sends the
+        // SearchCatalogWithOptions argument as "optionsJSON", while ABI v2 reads
+        // "options_json"; that casing mismatch makes every options-based search fail
+        // before the request reaches the catalog backend.
+        return CatalogPayloadParserV2.parseCatalogPage(
+            gateway.searchCatalog(normalized, cursor, pageSize.coerceIn(1, 50))
+        )
     }
 
     /** Kept for integrations that explicitly require Core's raw JSON response. */
