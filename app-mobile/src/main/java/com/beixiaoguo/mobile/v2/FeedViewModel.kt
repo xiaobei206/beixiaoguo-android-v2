@@ -713,6 +713,11 @@ class FeedViewModel(
             currentFeedCard?.hardKey == session.feedCardKey &&
             player.isActiveBinding(session.logicalKey, session.media.streamId) &&
             player.rebindActiveKey(session.logicalKey, session.feedCardKey)
+        if (canHandBackToFeed) {
+            // If the player was rotated into the temporary fullscreen TextureView, restore
+            // the still-mounted Feed TextureView before that temporary view is disposed.
+            textureByKey[session.feedCardKey]?.let { player.bindTextureForKey(session.feedCardKey, it) }
+        }
         mutableFullscreenPlayback.value = null
         if (canHandBackToFeed) {
             val feedCard = requireNotNull(currentFeedCard)
