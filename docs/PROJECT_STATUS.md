@@ -1,6 +1,6 @@
 # 项目状态与完成度
 
-检查日期：2026-12-29。当前 UI/行为回归修复源码基线：`5c109f7a048abe082c48e4806835a04c0f1d3d71`，手机与 TV 默认版本同步为 `2.0.0-alpha.8` / versionCode `8`。本轮更新了关于页资源加载、NSD 回调空安全、Feed 到全屏的预制媒体接管、热搜多层解析与排名降级、播放实验室/诊断中心、主题外观、播放器倍速和横屏时钟电量胶囊，以及双端启动图标安全区。此前 [Android V2 CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996) 只验证 alpha.7 源码，不代表本轮 alpha.8 已通过；源码提交 `b624041f5083b02d71ba638c3ed40eb740ec5519` 的首次 CI 因状态栏配色逻辑先于 `selectedCard` 声明而编译失败；该顺序错误已在 `5c109f7a048abe082c48e4806835a04c0f1d3d71` 修复，正在重跑完整 CI，当前尚未宣称通过。手机/TV 真机回归仍须单独执行。
+检查日期：2026-12-29。当前 UI/行为与搜索请求修复源码基线：待本轮 alpha.9 主分支提交，手机与 TV 默认版本同步为 `2.0.0-alpha.9` / versionCode `9`。本轮更新了关于页资源加载、NSD 回调空安全、Feed 到全屏的预制媒体接管、热搜多层解析与排名降级、播放实验室/诊断中心、主题外观、播放器倍速和横屏时钟电量胶囊，以及双端启动图标安全区。此前 [Android V2 CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996) 只验证 alpha.7 源码，不代表本轮 alpha.8 已通过；源码提交 `b624041f5083b02d71ba638c3ed40eb740ec5519` 的首次 CI 因状态栏配色逻辑先于 `selectedCard` 声明而编译失败；该顺序错误已在 `5c109f7a048abe082c48e4806835a04c0f1d3d71` 修复，正在重跑完整 CI，当前尚未宣称通过。手机/TV 真机回归仍须单独执行。
 
 ## 当前结论
 
@@ -49,7 +49,7 @@ V2 的工程结构、Core V2 接入、单测和 APK 自动构建已有可用基�
 - **分页/偏好/界面恢复（P1/P2）**：Feed 仅在频道或首条卡片变化时恢复 pager，分页增量不会强行拉回上一页；播放器实验室的短清晰度标签按 quality/definition/label 匹配并传入 Core 选项；详情页展示起播失败，退出全屏恢复原屏幕亮度；准备好的下一条优先提升 warmup slot。
 - **推荐流切页声音串集（P0）**：切页未命中 warmup 且当前 activeKey 不等于新卡片时，立即停止旧 active slot；`PlayerViewModel.stopActiveIfBound()` 同步清空 position 与播放态，避免回滑、快甩和弱网下旧声音/进度覆盖新卡片。缓冲期 UI 区分实际暂停与 BUFFERING。
 - **播放器状态、画质和重试稳定性（P1）**：DualPlayerPool 监听 `onIsPlayingChanged` / `onPlayWhenReadyChanged`，快照暴露实际播放状态；自动连播与 Feed 预加载透传当前画质，短标签命中时不重复切编码；榜单/新剧重试由 `reloadKey` 驱动正常加载 effect，详情换作品清空旧起播错误并提供重试；Stats for nerds 复用诊断脱敏并仅显示数组计数。最后一项收口将全屏 `keepScreenOn` 绑定到真实 `isPlaying`，暂停、ENDED、FAILED 时释放常亮标记。
-- **版本和验证**：手机与 TV 默认版本已同步升至 `2.0.0-alpha.8` / versionCode `8`。本轮源码修复提交为 `b624041f5083b02d71ba638c3ed40eb740ec5519`，编译顺序修复为 `5c109f7a048abe082c48e4806835a04c0f1d3d71`；完整 CI 正在重跑，结果尚待核验。真实手机/TV 设备验收仍未执行。
+- **版本和验证**：手机与 TV 默认版本已同步升至 `2.0.0-alpha.8` / versionCode `8`。本轮 alpha.8 UI/行为修复已由 [Android V2 CI Run #138](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52485080507) 全绿。随后定位到 SearchCatalogWithOptions 参数名与锁定的 ABI v2 Android 绑定不一致，alpha.9 改用 SearchCatalog 路径并增加安全错误摘要；本轮 CI 结果待核验。真实手机/TV 设备验收仍未执行。
 
 自动化通过后仍须按 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md) 在真实手机和 TV 上验证正片所有权、长时间拖动 seek、快速切集、局域网发现/发送和遥控器焦点；不得把 CI PASS 写成设备 PASS。
 
