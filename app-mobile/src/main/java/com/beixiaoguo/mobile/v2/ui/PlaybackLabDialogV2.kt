@@ -347,6 +347,18 @@ internal fun PlaybackLabDialogV2(
                             colors = labSwitchColors,
                         )
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("双槽首帧预解码")
+                            Text("让副 ExoPlayer 提前出下一条首帧；关闭后仍可预解析资源，但不请求副槽首帧。", fontSize = 11.sp, color = LabMutedV2)
+                        }
+                        Switch(
+                            checked = draft.warmupFirstFrameEnabled && draft.prewarmEnabled,
+                            enabled = draft.prewarmEnabled && draft.resourcePrewarmDepth > 0,
+                            onCheckedChange = { enabled -> editProfile { it.copy(warmupFirstFrameEnabled = enabled) } },
+                            colors = labSwitchColors,
+                        )
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("预解析深度", modifier = Modifier.weight(1f))
                         Text(
@@ -403,6 +415,33 @@ internal fun PlaybackLabDialogV2(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.weight(1f)) {
+                            Text("无缝队列预排")
+                            Text("播放到结尾前，通过 Core V2 预解析下一集并进入同一播放器队列。", fontSize = 11.sp, color = LabMutedV2)
+                        }
+                        Switch(
+                            checked = draft.seamlessQueueEnabled && draft.autoplay,
+                            enabled = draft.autoplay,
+                            onCheckedChange = { enabled -> editProfile { it.copy(seamlessQueueEnabled = enabled) } },
+                            colors = labSwitchColors,
+                        )
+                    }
+                    if (draft.autoplay && draft.seamlessQueueEnabled) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("队列提前入队时间", modifier = Modifier.weight(1f))
+                            Text("距结尾 ${draft.queueLeadSeconds} 秒", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
+                        }
+                        Slider(
+                            value = draft.queueLeadSeconds.coerceIn(5, 45).toFloat(),
+                            onValueChange = { value ->
+                                editProfile { it.copy(queueLeadSeconds = kotlin.math.round(value).toInt().coerceIn(5, 45)) }
+                            },
+                            valueRange = 5f..45f,
+                            steps = 39,
+                            colors = labSliderColors,
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f)) {
                             Text("自动连播时隐藏控制栏")
                             Text("下一集开始时减少界面打扰", fontSize = 11.sp, color = LabMutedV2)
                         }
@@ -413,58 +452,81 @@ internal fun PlaybackLabDialogV2(
                         Switch(checked = draft.danmakuEnabled, onCheckedChange = { value -> editProfile { it.copy(danmakuEnabled = value) } }, colors = labSwitchColors)
                     }
                     HorizontalDivider(color = LabDividerV2)
-                    Text("双槽播放与 Core V2 状态（只读）", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
-                    RuntimeStatusCardV2("双槽状态", currentStatus.first)
-                    RuntimeStatusCardV2("Core 代理状态", currentStatus.second)
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        OutlinedButton(
-                            onClick = { onRefreshRuntimeStatus(); actionNote = "已请求刷新实时状态" },
-                            modifier = Modifier.fillMaxWidth(),
-                            border = BorderStroke(1.dp, LabDividerV2),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = LabGoldV2),
-                        ) { Text("刷新实时状态") }
-                        if (onClearPreparedResources != null) OutlinedButton(
-                            onClick = { onClearPreparedResources(); actionNote = "已清理当前未播放的预热资源" },
-                            modifier = Modifier.fillMaxWidth(),
-                            border = BorderStroke(1.dp, LabDividerV2),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = LabGoldV2),
-                        ) { Text("清理预热资源") }
-                        if (onClearCatalogCache != null) OutlinedButton(
-                            onClick = { onClearCatalogCache(); actionNote = "已清理内存目录缓存" },
-                            modifier = Modifier.fillMaxWidth(),
-                            border = BorderStroke(1.dp, LabDividerV2),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = LabGoldV2),
-                        ) { Text("清理内存目录缓存") }
-                        if (onResetNetworkPool != null) OutlinedButton(
-                            onClick = { onResetNetworkPool(); actionNote = "已请求重置 Core 网络池" },
-                            modifier = Modifier.fillMaxWidth(),
-                            border = BorderStroke(1.dp, LabDividerV2),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = LabGoldV2),
-                        ) { Text("重置 Core 网络连接池") }
+                    Text("实时运行状态（Core V2 · 双槽池）", color = LabGoldV2, fontWeight = FontWeight.SemiBold)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = LabPanelV2,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, LabDividerV2),
+                    ) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            runtimeCards.forEach { (label, value) ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(label, color = LabMutedV2, fontSize = 11.sp, modifier = Modifier.weight(0.8f))
+                                    Text(value, color = LabTextV2, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1.2f))
+                                }
+                            }
+                            HorizontalDivider(color = LabDividerV2)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = { onRefreshRuntimeStatus(); actionNote = "已请求刷新实时状态" },
+                                    modifier = Modifier.weight(1f),
+                                    border = BorderStroke(1.dp, LabDividerV2),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = LabGoldV2),
+                                ) { Text("刷新状态", fontSize = 11.sp, maxLines = 1) }
+                                if (onClearPreparedResources != null) OutlinedButton(
+                                    onClick = { onClearPreparedResources(); actionNote = "已清理当前未播放的预热资源" },
+                                    modifier = Modifier.weight(1f),
+                                    border = BorderStroke(1.dp, LabDividerV2),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = LabTextV2),
+                                ) { Text("清预热流", fontSize = 11.sp, maxLines = 1) }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (onClearCatalogCache != null) OutlinedButton(
+                                    onClick = { onClearCatalogCache(); actionNote = "已清理内存目录缓存" },
+                                    modifier = Modifier.weight(1f),
+                                    border = BorderStroke(1.dp, LabDividerV2),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = LabTextV2),
+                                ) { Text("清目录缓存", fontSize = 11.sp, maxLines = 1) }
+                                if (onResetNetworkPool != null) OutlinedButton(
+                                    onClick = { onResetNetworkPool(); actionNote = "已请求重置 Core 网络池" },
+                                    modifier = Modifier.weight(1f),
+                                    border = BorderStroke(1.dp, LabDividerV2),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = LabTextV2),
+                                ) { Text("重置网络池", fontSize = 11.sp, maxLines = 1) }
+                            }
+                        }
                     }
                     if (actionNote.isNotBlank()) Text(actionNote, color = LabGoldV2, fontSize = 11.sp)
                 }
                 HorizontalDivider(color = LabDividerV2)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     TextButton(
                         onClick = {
-                            onUpdateSettings(
-                                settings.copy(
-                                    speed = 1.0f,
-                                    autoplay = true,
-                                    danmakuEnabled = true,
-                                    suppressControlsOnAutoNext = true,
-                                    preferredVariantLabel = "",
-                                    prewarmEnabled = true,
-                                    resourcePrewarmDepth = 1,
-                                    resourcePrewarmDelaySeconds = 0,
-                                ),
-                            )
-                            actionNote = "已恢复当前网络配置的默认参数"
+                            draft = PlaybackLabProfileV2()
+                            actionNote = "已将当前网络配置恢复为默认草稿，尚未应用"
                         },
                         colors = ButtonDefaults.textButtonColors(contentColor = LabMutedV2),
                     ) { Text("恢复默认") }
-                    TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(contentColor = LabGoldV2)) { Text("完成") }
+                    Button(
+                        onClick = { applyDraft() },
+                        enabled = dirty,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = LabGoldV2,
+                            contentColor = LabBackgroundV2,
+                            disabledContainerColor = Color(0xFF353535),
+                            disabledContentColor = LabMutedV2,
+                        ),
+                    ) { Text(if (dirty) "应用参数" else "已生效") }
+                }
+                if (dirty) {
+                    Text("存在尚未应用的修改", modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
+                        color = LabGoldV2, fontSize = 10.sp)
                 }
             }
         }
