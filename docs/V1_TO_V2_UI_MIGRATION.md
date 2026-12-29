@@ -13,21 +13,21 @@
 | app-mobile/.../ui/Theme.kt | app-mobile/.../v2/ui/ThemeV2.kt | Theme 实现已有适配和结构变化 | 对照明暗主题、播放器主题、颜色/圆角/状态栏 |
 | app-mobile/.../ui/CatalogScreens.kt | app-mobile/.../v2/ui/CatalogScreens.kt | V1 约 984 行，V2 约 577 行；逻辑与页面结构差异明显 | 重点验收排行榜、新剧、搜索、过滤、热搜/联想、历史卡片及空/错状态 |
 | app-mobile/.../ui/FeedScreen.kt | app-mobile/.../v2/FeedScreen.kt + FeedViewModel.kt | V2 文件更长，采用 V2 状态/播放接线；本轮已修复频道条浅色模式可读性并为 seek 加节流/拖动起点基准 | 待截图/实机验证竖向翻页、右侧操作栏、进度条、标题/标签、纹理、加载状态和 seek 手感 |
-| app-mobile/.../ui/PlayerScreen.kt | app-mobile/.../v2/ui/PlayerScreenV2.kt | V1 约 1228 行，V2 约 1105 行；结构不同；已增加紧凑顶栏、视频区外选集条、菜单 pin、快捷倍速、watched 标记和 seek 预览/切集动画；近期修复 Feed 所有权、seek 最新状态/竖横屏真帧、暂停态 seek 即时发布进度、Media3 播放/暂停/ENDED/FAILED 同步、缓冲 UI 状态，以及仅真实播放时保持屏幕常亮 | Run #133（源码 SHA `291dbc8cc5b548ee5670b45602775715d2852edb`）的单测与手机/TV APK 构建通过；仍需实机核实暂停 seek、长拖动、快甩/回滑无声音串集、音频焦点及暂停/播完后的屏幕状态 |
+| app-mobile/.../ui/PlayerScreen.kt | app-mobile/.../v2/ui/PlayerScreenV2.kt | V1 约 1228 行，V2 约 1105 行；结构不同；已增加紧凑顶栏、视频区外选集条、菜单 pin、快捷倍速、watched 标记和 seek 预览/切集动画；近期修复 Feed 所有权、seek 最新状态/竖横屏真帧、暂停态 seek 即时发布进度、Media3 播放/暂停/ENDED/FAILED 同步、缓冲 UI 状态，以及仅真实播放时保持屏幕常亮 | Run #133 / alpha.7 仅是历史自动化证据，不能当作当前 HEAD 的验收。仍需使用最新与 HEAD SHA 匹配的 CI APK 在手机实测暂停 seek、长拖动、快甩/回滑无声音串集、音频焦点及暂停/播完后的屏幕状态 |
 | app-mobile/.../ui/PlayerVisualComponents.kt | app-mobile/.../v2/ui/PlayerVisualComponentsV2.kt | V1 约 705 行，V2 约 225 行，组件覆盖方式有较大差异 | 对照播放统计图、网络/缓冲指标、弹幕和 seek 预览；确认没有因为简化而丢失目标能力 |
 | app-mobile/.../ui/SeriesScreen.kt | app-mobile/.../v2/ui/SeriesScreenV2.kt | V1 约 467 行，V2 约 208 行，页面组织不同 | 对照详情资料、简介展开、动作按钮、分季、分集分页/网格、不可播状态、返回播放器 |
 | app-mobile/.../ui/AboutDialog.kt | app-mobile/.../v2/ui/AboutDialogV2.kt | 已增加分层应用图标和信息行布局 | 仍需对照 V1 样式、许可证入口与小屏显示 |
 | app-mobile/.../ui/CastHandoffDialog.kt | app-mobile/.../v2/ui/CastHandoffDialogV2.kt | 找到对应 V2 弹窗 | 检查发现设备、发送/接收、确认和错误/超时提示 |
 | app-mobile/.../ui/DiagnosticsCenterDialog.kt | app-mobile/.../v2/ui/DiagnosticsCenterDialogV2.kt | 操作按钮改为分组布局，增加手机诊断收件箱发送入口 | 对照自检、诊断输出、失败重试、发送回执和隐私脱敏 |
 | app-mobile/.../ui/DiagnosticsInboxDialog.kt | app-mobile/.../v2/ui/DiagnosticsInboxDialogV2.kt | 找到对应 V2 弹窗 | 对照收件箱项目、查看/复制/处理动作、空/错状态 |
-| app-mobile/.../ui/PlaybackLabDialog.kt | app-mobile/.../v2/ui/PlaybackLabDialogV2.kt | 已改为暗金全屏样式，清晰度芯片选项与结构化只读状态卡片 | 对照 V1 完整布局、偏好持久化与真实运行状态值 |
+| app-mobile/.../ui/PlaybackLabDialog.kt | app-mobile/.../v2/ui/PlaybackLabDialogV2.kt + PlaybackLabAdvancedControlsV2.kt | 已包含 Wi-Fi/移动数据独立偏好、草稿/应用、预热/双槽首帧、队列提前量、倍速/清晰度、RAM 与非受保护媒体闪存策略、媒体正文预取、首页预热/冷启动快照、实时统计和清理入口；Core v1.0.2 原生 per-stream Range cache 上限也已接入真实 ABI，并纳入独立网络配置/诊断。 | 源码覆盖面已存在；仍需以当前 CI 核验新增 Core Range 设置的持久化/构建，再对照 V1 控件入口、默认值和错误提示进行视觉/交互实测；不能因为 UI 源码存在就标记真机 PASS |
 | app-mobile/.../ui/SearchInPlayerDialog.kt | app-mobile/.../v2/ui/SearchInPlayerDialogV2.kt | 找到对应 V2 弹窗 | 对照播放内搜索、结果/选择、返回播放器和状态隔离 |
 
 注：以上路径为便于读者定位而省略中间包目录；完整路径以仓库实际源码为准。
 
 ## TV 端审计收口更新
 
-V2 已修复控制栏方向键劫持、TV 搜索游标续页、诊断发送与不可播分集跳过；第四轮将诊断覆盖层升级为独立 Dialog Window、控制栏显示时聚焦播放/暂停按钮、首页选集进入全屏并提示无可播放分集。最后一次回归将全屏常亮与真实播放状态绑定。Run #133（源码 SHA `291dbc8cc5b548ee5670b45602775715d2852edb`）构建通过；仍需真实 TV/接收手机测试诊断焦点/返回、选集和不可播状态、快速 seek、加载中退出、设备发现与发送成功/失败。
+V2 已修复控制栏方向键劫持、TV 搜索游标续页、诊断发送与不可播分集跳过；诊断覆盖层使用独立 Dialog Window、控制栏显示时请求播放/暂停按钮焦点、首页选集进入全屏并提示无可播放分集；全屏常亮绑定真实播放态。Run #133 / alpha.7 仅是历史证据；当前 TV 构建需以与 main HEAD SHA 完全一致的 CI run 为准。仍需真实 TV/接收手机测试诊断焦点/返回、选集和不可播状态、快速 seek、加载中退出、设备发现与发送成功/失败。
 
 ## TV 端对照
 
