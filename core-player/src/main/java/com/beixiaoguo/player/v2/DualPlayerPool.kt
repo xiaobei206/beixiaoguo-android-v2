@@ -238,6 +238,19 @@ class DualPlayerPool(
     fun isActiveBinding(key: String, streamId: String): Boolean =
         activeSlot.boundKey == key && activeSlot.boundStreamId == streamId
 
+    /** Transfer the active player to a new logical owner without reloading its media item. */
+    fun rebindActiveKey(oldKey: String, newKey: String): Boolean {
+        if (oldKey.isBlank() || newKey.isBlank() || oldKey == newKey) return false
+        val slot = activeSlot
+        if (slot.boundKey != oldKey) return false
+        val oldTexture = texturesByKey.remove(oldKey)
+        slot.boundKey = newKey
+        if (oldTexture != null && texturesByKey[newKey] == null) texturesByKey[newKey] = oldTexture
+        texturesByKey[newKey]?.let { attachExclusively(slot, it) }
+        publishSnapshot()
+        return true
+    }
+
     /** Register TextureView ownership by feed key, never by transient current/next index. */
     fun bindTextureForKey(key: String, view: TextureView) {
         if (key.isBlank()) return
