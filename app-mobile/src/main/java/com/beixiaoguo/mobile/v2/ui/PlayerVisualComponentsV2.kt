@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beixiaoguo.player.v2.LivePlaybackMetricsV2
 import com.beixiaoguo.player.v2.PlaybackPosition
+import com.beixiaoguo.player.v2.PlaybackLabStats
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
@@ -58,6 +59,7 @@ fun PlaybackStatsOverlayV2(
     activeFirstFrameRendered: Boolean,
     warmupFirstFrameRendered: Boolean,
     onReadMediaProxyStatus: suspend () -> String,
+    onReadPlaybackLabStats: () -> PlaybackLabStats,
     modifier: Modifier = Modifier,
 ) {
     // Position collection is intentionally scoped to this optional leaf overlay.
@@ -66,11 +68,15 @@ fun PlaybackStatsOverlayV2(
     var samples by remember { mutableStateOf(List(40) { PlaybackGraphSampleV2() }) }
     var sampleIndex by remember { mutableStateOf(0) }
     var proxyStatus by remember { mutableStateOf("读取中…") }
+    var labStats by remember { mutableStateOf<PlaybackLabStats?>(null) }
 
     LaunchedEffect(Unit) {
         while (true) {
             val current = LivePlaybackMetricsV2.snapshot()
             snapshot = current
+            if (sampleIndex % 4 == 0) {
+                labStats = runCatching { onReadPlaybackLabStats() }.getOrNull() ?: labStats
+            }
             val buffered = if (position.bufferedPositionMs >= position.positionMs && position.bufferedPositionMs >= 0L) {
                 ((position.bufferedPositionMs - position.positionMs) / 1000f).coerceAtLeast(0f)
             } else 0f
@@ -121,6 +127,17 @@ fun PlaybackStatsOverlayV2(
         StatsGraphRowV2("Buffer health", String.format(Locale.ROOT, "%.1f s", bufferSeconds),
             orderedSamples.map { it.bufferSeconds }, Color(0xFF9CCC65), PlaybackGraphStyleV2.AREA)
         StatsValueRowV2("Dropped frames", snapshot.droppedFrames.toString())
+        labStats?.let { stats ->
+            fun bytes(value: Long): String = when {
+                value >= 1024L * 1024L * 1024L -> String.format(Locale.ROOT, "%.2f GiB", value / (1024.0 * 1024.0 * 1024.0))
+                value >= 1024L * 1024L -> String.format(Locale.ROOT, "%.1f MiB", value / (1024.0 * 1024.0))
+                value >= 1024L -> String.format(Locale.ROOT, "%.0f KiB", value / 1024.0)
+                else -> "$value B"
+            }
+            StatsValueRowV2("RAM 媒体缓存", "${stats.memoryCachedEpisodes} 集 · ${bytes(stats.memoryCachedBytes)}")
+            StatsValueRowV2("正文预取累计", bytes(stats.prefetchedBytes))
+            StatsValueRowV2("资源预热 / 闪存", "${stats.resourceCacheEntries} 集 · ${bytes(stats.diskUsedBytes)}")
+        }
         StatsValueRowV2("Active slot", (if (activeFirstFrameRendered) "首帧已出" else "等待首帧") + " · " + activeSlot.takeLast(24))
         StatsValueRowV2("Warmup slot", (if (warmupFirstFrameRendered) "预热帧就绪" else if (warmupSlot.isBlank()) "空闲" else "预热中") +
             if (warmupSlot.isBlank()) "" else " · " + warmupSlot.takeLast(24))
