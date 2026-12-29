@@ -110,48 +110,102 @@ object CatalogPayloadParserV2 {
                 }
             }
         }
-        val sourceBoards = boardArrays.filter { it.length() > 0 }.maxByOrNull { it.length() }
-            ?: return emptyList()
-        return buildList {
-            for (boardIndex in 0 until minOf(sourceBoards.length(), 16)) {
-                val board = sourceBoards.optJSONObject(boardIndex) ?: continue
-                val boardName = firstText(listOf(board), "name", "title", "tab_name", "cell_name", "cellName")
-                    .ifBlank { "热搜榜" }
-                val rows = firstArray(
-                    listOf(board), "items", "list", "series", "works", "cards", "video_data", "videoData",
-                ) ?: continue
-                val ranked = buildList {
-                    for (itemIndex in 0 until minOf(rows.length(), 50)) {
-                        val item = rows.optJSONObject(itemIndex) ?: continue
-                        val itemRows = listOf(item) + itemContainerKeys.mapNotNull(item::optJSONObject)
-                        val id = firstText(itemRows, "series_id", "seriesId", "id", "book_id", "bookId",
-                            "short_id", "vid", "item_id", "itemId", "video_id", "videoId")
-                        val title = firstText(itemRows, "title", "series_title", "seriesTitle", "name",
-                            "seriesName", "book_name", "bookName", "video_title", "videoTitle")
-                        if (id.isBlank() || title.isBlank()) continue
-                        val card = WorkCardV2(
-                            id = id,
-                            title = title,
-                            description = firstText(itemRows, "description", "intro", "series_intro", "abstract", "synopsis"),
-                            coverUrl = firstText(itemRows, "cover_url", "coverUrl", "cover", "cover_uri", "series_cover",
-                                "thumb_url", "thumb", "image_url"),
-                            episodeCount = firstInt(itemRows, "episode_count", "episodeCount", "episode_cnt",
-                                "episodes_count", "total_episodes", "serial_count"),
-                            sourceId = sourceId,
-                            online = firstText(itemRows, "online", "online_status", "onlineStatus", "status"),
-                            publishAt = firstText(itemRows, "publish_at", "publishAt", "publish_date", "publishDate", "date"),
-                            heat = firstText(itemRows, "search_score", "searchScore", "heat", "heat_value", "heatValue",
-                                "score", "play_count", "playCount", "rec_text", "recText", "card_tips", "cardTips"),
-                            note = firstText(itemRows, "note", "status_text", "statusText", "tag", "tag_text"),
-                        )
-                        val rank = firstInt(listOf(item), "position", "rank", "ranking")
-                            .takeIf { it > 0 } ?: (itemIndex + 1)
-                        add(RankedWorkV2(card = card, rank = rank, score = card.heat))
-                    }
-                }.distinctBy { it.card.hardKey }
-                if (ranked.isNotEmpty()) add(HotBoardV2(boardName, ranked))
+
+        // Select candidates by successfully parsed rows, not by raw array length.
+        val parsedCandidates = boardArrays
+            .asSequence()
+            .filter { it.length() > 0 }
+            .map { parseHotBoardArray(it, sourceId) }
+            .filter { it.isNotEmpty() }
+            .toList()
+        if (parsedCandidates.isNotEmpty()) {
+            return parsedCandidates
+                .maxByOrNull { boards -> boards.sumOf { it.items.size } }
+                .orEmpty()
+                .distinctBy { board -> board.name to board.items.joinToString("|") { it.card.hardKey } }
+        }
+
+        // Some Core/backend versions return a flat ranked catalogue without a boards wrapper.
+        val flatCards = runCatching { parseCatalogPage(raw, sourceId).items }.getOrDefault(emptyList())
+        return if (flatCards.isEmpty()) emptyList() else listOf(
+            HotBoardV2(
+                name = "热搜榜",
+                items = flatCards.take(50).mapIndexed { index, card ->
+                    RankedWorkV2(card = card, rank = index + 1, score = card.heat)
+                },
+            ),
+        )
+    }
+
+    private fun parseHotBoardArray(array: JSONArray, sourceId: String): List<HotBoardV2> = buildList {
+        for (boardIndex in 0 until minOf(array.length(), 16)) {
+            val board = array.optJSONObject(boardIndex) ?: continue
+            val boardName = firstText(listOf(board), "name", "title", "tab_name", "cell_name", "cellName")
+                .ifBlank { "热搜榜" }
+            val rows = firstArray(
+                listOf(board), "items", "list", "series", "works", "cards",
+                "video_data", "videoData", "data_list", "dataList", "hot_list", "hotList",
+            ) ?: continue
+            val ranked = parseRankedRows(rows, sourceId)
+            if (ranked.isNotEmpty()) add(HotBoardV2(boardName, ranked))
+        }
+    }
+
+    private fun parseRankedRows(rows: JSONArray, sourceId: String): List<RankedWorkV2> = buildList {
+        for (itemIndex in 0 until minOf(rows.length(), 50)) {
+            val item = rows.optJSONObject(itemIndex) ?: continue
+            val itemRows = listOf(item) + itemContainerKeys.mapNotNull(item::optJSONObject)
+            val id = firstText(itemRows, "series_id", "seriesId", "series_id_str", "id", "book_id", "bookId",
+                "short_id", "vid", "item_id", "itemId", "video_id", "videoId")
+            val title = firstText(itemRows, "title", "series_title", "seriesTitle", "name",
+                "seriesName", "book_name", "bookName", "video_title", "videoTitle")
+            if (id.isBlank() || title.isBlank()) continue
+            val card = WorkCardV2(
+                id = id,
+                title = title,
+                description = firstText(itemRows, "description", "intro", "series_intro", "abstract", "synopsis"),
+                coverUrl = firstText(itemRows, "cover_url", "coverUrl", "cover", "cover_uri", "series_cover",
+                    "thumb_url", "thumb", "image_url"),
+                episodeCount = firstInt(itemRows, "episode_count", "episodeCount", "episode_cnt",
+                    "episodes_count", "total_episodes", "serial_count"),
+                sourceId = sourceId,
+                online = firstText(itemRows, "online", "online_status", "onlineStatus", "status"),
+                publishAt = firstText(itemRows, "publish_at", "publishAt", "publish_date", "publishDate", "date"),
+                heat = firstText(itemRows, "search_score", "searchScore", "heat", "heat_value", "heatValue",
+                    "score", "play_count", "playCount", "rec_text", "recText", "card_tips", "cardTips"),
+                note = firstText(itemRows, "note", "status_text", "statusText", "tag", "tag_text"),
+            )
+            val rank = firstInt(listOf(item), "position", "rank", "ranking")
+                .takeIf { it > 0 } ?: (itemIndex + 1)
+            add(RankedWorkV2(card = card, rank = rank, score = card.heat))
+        }
+    }.distinctBy { it.card.hardKey }
+
+    /** A bounded non-secret structure summary used when a Core response parsed to no rows. */
+    fun summarizePayloadSchema(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return "empty(0B)"
+        val root = parseHotRoot(trimmed) ?: return "non_json(chars=${trimmed.length})"
+        val summary = mutableListOf<String>()
+        val keys = root.keys()
+        while (keys.hasNext() && summary.size < 12) {
+            val key = keys.next()
+            val value = root.opt(key)
+            summary += when (value) {
+                is JSONArray -> "$key[len=${value.length()}]"
+                is JSONObject -> {
+                    val nested = mutableListOf<String>()
+                    val nestedKeys = value.keys()
+                    while (nestedKeys.hasNext() && nested.size < 5) nested += nestedKeys.next()
+                    "$key{keys=${nested.joinToString(",")}}"
+                }
+                is String -> "$key(str:${value.length})"
+                is Number, is Boolean -> "$key=$value"
+                else -> "$key=null"
             }
         }
+        val byteCount = trimmed.toByteArray(Charsets.UTF_8).size
+        return "bytes=$byteCount; ${summary.joinToString("; ")}".take(220)
     }
 
     /** Parses hot-search and suggestion terms across normalized and legacy nested JSON envelopes. */
