@@ -167,6 +167,10 @@ class FeedViewModel(
             libraryStore.playbackSettings.collect { settings ->
                 player.setSpeed(settings.speed)
                 mutableState.value = mutableState.value.copy(playbackSettings = settings)
+                if (!settings.prewarmEnabled || settings.resourcePrewarmDepth == 0) {
+                    player.snapshot.value.warmupKey.takeIf { it.isNotBlank() }?.let(player::discardIfBound)
+                }
+                ensureWindow()
             }
         }
         viewModelScope.launch {
@@ -327,7 +331,11 @@ class FeedViewModel(
                     cleanupOutsideWindow()
                 }
             }
-        } else if (isNext && player.supportsWarmup) {
+        } else if (
+            isNext && player.supportsWarmup &&
+            libraryStore.playbackSettings.value.prewarmEnabled &&
+            libraryStore.playbackSettings.value.resourcePrewarmDepth > 0
+        ) {
             preparedByKey[card.hardKey]?.let { prepared -> player.prepareWarmup(card.hardKey, prepared.media, prepared.resumePositionMs) }
         }
     }
@@ -427,6 +435,17 @@ class FeedViewModel(
         if (mutableState.value.playbackError.isNotBlank()) {
             mutableState.value = mutableState.value.copy(playbackError = "")
         }
+    }
+
+    /** Clears pre-resolved feed streams but leaves the active playback stream untouched. */
+    fun clearPrewarmedResources() {
+        val snapshot = mutableState.value
+        val currentKey = if (mutableFullscreenPlayback.value == null) {
+            snapshot.cards.getOrNull(snapshot.currentIndex)?.hardKey
+        } else null
+        player.snapshot.value.warmupKey.takeIf { it.isNotBlank() && it != currentKey }
+            ?.let(player::discardIfBound)
+        releaseEverythingExcept(setOfNotNull(currentKey))
     }
 
     fun seekFeed(positionMs: Long) = player.seekTo(positionMs)
@@ -1050,9 +1069,15 @@ class FeedViewModel(
         if (mutableFullscreenPlayback.value != null || !feedVisible) return
         val snapshot = mutableState.value
         val current = snapshot.cards.getOrNull(snapshot.currentIndex) ?: return
-        val next = snapshot.cards.getOrNull(snapshot.currentIndex + 1)
+        val settings = libraryStore.playbackSettings.value
+        val depth = if (player.supportsWarmup && settings.prewarmEnabled) {
+            settings.resourcePrewarmDepth.coerceIn(0, 3)
+        } else 0
         requestPrepared(current)
-        if (player.supportsWarmup && next != null) requestPrepared(next)
+        snapshot.cards.drop(snapshot.currentIndex + 1).take(depth).forEach(::requestPrepared)
+        if (depth == 0) {
+            player.snapshot.value.warmupKey.takeIf { it.isNotBlank() }?.let(player::discardIfBound)
+        }
         cleanupOutsideWindow()
     }
 
@@ -1119,7 +1144,11 @@ class FeedViewModel(
             loadDanmakuForMedia(prepared.card, prepared.media)
             mutableState.value = mutableState.value.copy(playbackError = "")
             cleanupOutsideWindow()
-        } else if (key == nextKey && player.supportsWarmup && texture != null) {
+        } else if (
+            key == nextKey && player.supportsWarmup && texture != null &&
+            libraryStore.playbackSettings.value.prewarmEnabled &&
+            libraryStore.playbackSettings.value.resourcePrewarmDepth > 0
+        ) {
             player.bindTextureForKey(key, texture)
             player.prepareWarmup(key, prepared.media, prepared.resumePositionMs)
         }
@@ -1128,8 +1157,12 @@ class FeedViewModel(
     private fun isWithinWindow(key: String): Boolean {
         val snapshot = mutableState.value
         val current = snapshot.cards.getOrNull(snapshot.currentIndex)?.hardKey
-        val next = snapshot.cards.getOrNull(snapshot.currentIndex + 1)?.hardKey
-        return key == current || (player.supportsWarmup && key == next)
+        val settings = libraryStore.playbackSettings.value
+        val depth = if (player.supportsWarmup && settings.prewarmEnabled) {
+            settings.resourcePrewarmDepth.coerceIn(0, 3)
+        } else 0
+        val upcomingKeys = snapshot.cards.drop(snapshot.currentIndex + 1).take(depth).map { it.hardKey }.toSet()
+        return key == current || key in upcomingKeys
     }
 
     private fun maybeLoadMore() {
@@ -1168,8 +1201,12 @@ class FeedViewModel(
     private fun cleanupOutsideWindow() {
         val snapshot = mutableState.value
         val currentKey = snapshot.cards.getOrNull(snapshot.currentIndex)?.hardKey
-        val nextKey = snapshot.cards.getOrNull(snapshot.currentIndex + 1)?.hardKey
-        releaseEverythingExcept(setOfNotNull(currentKey, nextKey))
+        val settings = libraryStore.playbackSettings.value
+        val depth = if (player.supportsWarmup && settings.prewarmEnabled) {
+            settings.resourcePrewarmDepth.coerceIn(0, 3)
+        } else 0
+        val upcomingKeys = snapshot.cards.drop(snapshot.currentIndex + 1).take(depth).map { it.hardKey }
+        releaseEverythingExcept(setOfNotNull(currentKey) + upcomingKeys)
     }
 
     override fun onCleared() {
