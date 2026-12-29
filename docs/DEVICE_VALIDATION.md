@@ -142,9 +142,18 @@
 - [ ] 将结果逐项记为 PASS / FAIL / BLOCKED，记录设备、系统、APK SHA 与录屏/脱敏日志；CI PASS 不能替代实机结果。
 
 
-## 10. alpha.7 屏幕常亮与实际播放态专项验收（源码 SHA `291dbc8cc5b548ee5670b45602775715d2852edb` / [CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996)）
+## 10. 历史 alpha.7 屏幕常亮与实际播放态专项验收（源码 SHA `291dbc8cc5b548ee5670b45602775715d2852edb` / [CI Run #133](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52471991996)；不是当前 HEAD 验收证据）
 
 - [ ] 正片实际播放时屏幕保持常亮；手动暂停后不再无限期保持常亮。
 - [ ] 单集进入 ENDED 或网络/解码错误进入 FAILED 时，播放控件恢复且 `keepScreenOn` 及时释放。
 - [ ] 从暂停恢复播放后常亮状态正确重新建立；关闭全屏、返回 Feed 后不残留常亮标志。
 - [ ] 该项目须在真机验证，CI 仅证明编译/单测通过，不替代屏幕超时行为测试。
+## 11. Core v1.0.2 原生 Range 缓存上限专项验收（alpha.15 源码变更）
+
+- [ ] 从该测试 APK 的 `.build/CORE_V2_PROVENANCE.txt` 确认 Core tag、source SHA 和 AAR SHA-256；预期本轮默认最新稳定版本为 `v1.0.2`。
+- [ ] 播放实验室分别在 Wi-Fi 与移动数据配置 2 MiB、7 MiB；应用后切换网络配置，确认两套值不会互相覆盖。
+- [ ] 设置 0 MiB 后确认 Core 返回成功、当前流缓存清空/停用；重新播放后状态仍显示 0 MiB 配置。
+- [ ] 设置 4 MiB 后对正在播放和新注册流分别检查 `mediaProxyStatus` 实际 `range_cache_limit_bytes`（若该状态字段由 Core 提供），并与诊断面板的已配置值对比。
+- [ ] 断网/切网或重启进程后重新打开播放实验室，确认设置从本地库恢复并应用至 Core；如果 Core 操作返回错误，应显示错误状态而不是假报生效。
+- [ ] 在受保护 CENC 样本上确认此设置只改变内存中的原生 Range 缓存，不启用闪存/SimpleCache，不打印或持久化 capability URL、密钥或授权 Header。
+- [ ] 完成后记录 APK SHA、Core provenance、设备/系统、实际 Range 状态与结果；若没有适合的受保护媒体样本或目标设备，标记 BLOCKED。
