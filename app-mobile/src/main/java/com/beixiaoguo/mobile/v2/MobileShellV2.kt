@@ -20,10 +20,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -35,6 +37,10 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowInsetsControllerCompat
+import com.beixiaoguo.mobile.v2.ui.AppThemeMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -71,6 +77,8 @@ fun MobileShellV2(
     onDiagnosticsEnabledChange: (Boolean) -> Unit = {},
     diagnosticInboxRevision: Int = 0,
     onCreateHandoffDiscovery: () -> LanHandoffNetworkV2? = { null },
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    onThemeModeChange: (AppThemeMode) -> Unit = {},
 ) {
     val feedState by viewModel.state.collectAsState()
     val records by libraryStore.records.collectAsState()
@@ -93,6 +101,18 @@ fun MobileShellV2(
         UiAppTab.MINE -> MobileTabV2.MINE
     }
     val tabStateHolder = rememberSaveableStateHolder()
+    val chromeView = LocalView.current
+    val darkChrome = fullscreenSession != null || (tab == MobileTabV2.FEED && selectedCard == null)
+    val lightChromeSurface = !darkChrome && MaterialTheme.colorScheme.background.luminance() > 0.5f
+    SideEffect {
+        val window = (chromeView.context as? android.app.Activity)?.window
+        if (window != null) {
+            WindowInsetsControllerCompat(window, chromeView).apply {
+                isAppearanceLightStatusBars = lightChromeSurface
+                isAppearanceLightNavigationBars = lightChromeSurface
+            }
+        }
+    }
     val selectedCard = (router.top as? UiAppRoute.Series)?.card
     var detail by remember { mutableStateOf<WorkDetailV2?>(null) }
     var seasons by remember { mutableStateOf<List<SeriesSeasonV2>>(emptyList()) }
@@ -140,14 +160,25 @@ fun MobileShellV2(
         contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
         bottomBar = {
             if (selectedCard == null) {
+                val darkNavigationBar = tab == MobileTabV2.FEED
+                val navItemColors = if (darkNavigationBar) {
+                    NavigationBarItemDefaults.colors(
+                        selectedIconColor = Color.White,
+                        selectedTextColor = Color.White,
+                        indicatorColor = Color.White.copy(alpha = 0.16f),
+                        unselectedIconColor = Color.White.copy(alpha = 0.65f),
+                        unselectedTextColor = Color.White.copy(alpha = 0.65f),
+                    )
+                } else NavigationBarItemDefaults.colors()
                 NavigationBar(
-                    containerColor = if (tab == MobileTabV2.FEED) Color(0xFF0B0B0D) else MaterialTheme.colorScheme.surface,
-                    contentColor = if (tab == MobileTabV2.FEED) Color.White else MaterialTheme.colorScheme.onSurface,
+                    containerColor = if (darkNavigationBar) Color(0xFF0B0B0D) else MaterialTheme.colorScheme.surface,
+                    contentColor = if (darkNavigationBar) Color.White else MaterialTheme.colorScheme.onSurface,
                 ) {
                     MobileTabV2.values().forEach { item ->
                         NavigationBarItem(
                             selected = tab == item,
                             onClick = { if (tab == item) router.reselect(routerTab(item)) else router.select(routerTab(item)) },
+                            colors = navItemColors,
                             icon = {
                                 val selected = tab == item
                                 val image = when (item) {
@@ -256,6 +287,8 @@ fun MobileShellV2(
                         onDiagnosticsEnabledChange = onDiagnosticsEnabledChange,
                         diagnosticInboxRevision = diagnosticInboxRevision,
                         onCreateHandoffDiscovery = onCreateHandoffDiscovery,
+                        themeMode = themeMode,
+                        onThemeModeChange = onThemeModeChange,
                     )
                     }
                 }
