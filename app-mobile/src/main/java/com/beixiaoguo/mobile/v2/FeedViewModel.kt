@@ -1053,7 +1053,17 @@ class FeedViewModel(
             viewModelScope.launch { persistProgress(card, detail.episodes[index], 0L) }
         }
         player.registerPreparedStream(media)
-        val session = MobileEpisodeSessionV2(card, detail, index, logicalKey, media)
+        val keepFeedSurface = previous?.seamlessFromFeed == true && previous.feedCardKey == card.hardKey
+        if (keepFeedSurface) player.aliasTextureKey(previous!!.logicalKey, logicalKey)
+        val session = MobileEpisodeSessionV2(
+            card = card,
+            detail = detail,
+            episodeIndex = index,
+            logicalKey = logicalKey,
+            media = media,
+            seamlessFromFeed = keepFeedSurface,
+            feedCardKey = if (keepFeedSurface) previous!!.feedCardKey else "",
+        )
         mutableFullscreenPlayback.value = session
         val activePlayer = player.pool.activeSlot.player
         player.playback.publishPosition(
