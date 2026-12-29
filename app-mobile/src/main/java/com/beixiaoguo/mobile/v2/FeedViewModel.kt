@@ -97,6 +97,8 @@ class FeedViewModel(
     private var fullscreenJob: Job? = null
     private var loadDetailJob: Job? = null
     private var fullscreenGeneration = 0L
+    private var resourcePrewarmJob: Job? = null
+    private var resourcePrewarmTargetKey: String = ""
     @Volatile private var feedVisible = true
     private var feedWasPlayingBeforeHidden = false
     private val requestedDanmakuStreams = LinkedHashSet<String>()
@@ -170,6 +172,7 @@ class FeedViewModel(
                 if (!settings.prewarmEnabled || settings.resourcePrewarmDepth == 0) {
                     player.snapshot.value.warmupKey.takeIf { it.isNotBlank() }?.let(player::discardIfBound)
                 }
+                resourcePrewarmTargetKey = ""
                 ensureWindow()
             }
         }
@@ -439,6 +442,9 @@ class FeedViewModel(
 
     /** Clears pre-resolved feed streams but leaves the active playback stream untouched. */
     fun clearPrewarmedResources() {
+        resourcePrewarmJob?.cancel()
+        resourcePrewarmJob = null
+        resourcePrewarmTargetKey = ""
         val snapshot = mutableState.value
         val currentKey = if (mutableFullscreenPlayback.value == null) {
             snapshot.cards.getOrNull(snapshot.currentIndex)?.hardKey
@@ -507,6 +513,9 @@ class FeedViewModel(
             player.isActiveBinding(previous.logicalKey, previous.media.streamId)
         ) player.currentPositionMs() else 0L
         player.pauseForBackground()
+        resourcePrewarmJob?.cancel()
+        resourcePrewarmJob = null
+        resourcePrewarmTargetKey = ""
         if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
         fullscreenJob?.cancel()
         val generation = ++fullscreenGeneration
@@ -590,6 +599,9 @@ class FeedViewModel(
         feedVisible = visible
         if (mutableFullscreenPlayback.value != null) return
         if (!visible) {
+            resourcePrewarmJob?.cancel()
+            resourcePrewarmJob = null
+            resourcePrewarmTargetKey = ""
             feedWasPlayingBeforeHidden = player.uiState.value.isPlaying
             player.pauseForBackground()
         } else {
@@ -1072,9 +1084,38 @@ class FeedViewModel(
         val settings = libraryStore.playbackSettings.value
         val depth = if (settings.prewarmEnabled) settings.resourcePrewarmDepth.coerceIn(0, 3) else 0
         requestPrepared(current)
-        snapshot.cards.drop(snapshot.currentIndex + 1).take(depth).forEach(::requestPrepared)
         if (depth == 0) {
+            resourcePrewarmJob?.cancel()
+            resourcePrewarmJob = null
+            resourcePrewarmTargetKey = ""
             player.snapshot.value.warmupKey.takeIf { it.isNotBlank() }?.let(player::discardIfBound)
+        } else {
+            val upcoming = snapshot.cards.drop(snapshot.currentIndex + 1).take(depth)
+            val targetKey = buildString {
+                append(current.hardKey).append('|').append(depth).append('|')
+                append(settings.resourcePrewarmDelaySeconds.coerceIn(0, 60)).append('|')
+                upcoming.forEach { append(it.hardKey).append('|') }
+            }
+            if (targetKey != resourcePrewarmTargetKey) {
+                resourcePrewarmJob?.cancel()
+                resourcePrewarmTargetKey = targetKey
+                resourcePrewarmJob = viewModelScope.launch {
+                    delay(settings.resourcePrewarmDelaySeconds.coerceIn(0, 60) * 1_000L)
+                    val latest = mutableState.value
+                    val latestSettings = libraryStore.playbackSettings.value
+                    if (
+                        mutableFullscreenPlayback.value == null &&
+                        feedVisible &&
+                        latest.cards.getOrNull(latest.currentIndex)?.hardKey == current.hardKey &&
+                        latestSettings.prewarmEnabled &&
+                        latestSettings.resourcePrewarmDepth > 0
+                    ) {
+                        latest.cards.drop(latest.currentIndex + 1)
+                            .take(latestSettings.resourcePrewarmDepth.coerceIn(0, 3))
+                            .forEach(::requestPrepared)
+                    }
+                }
+            }
         }
         cleanupOutsideWindow()
     }
