@@ -93,7 +93,6 @@ object CatalogPayloadParserV2 {
         )
     }
 
-    /** Parses the normalized array returned by Core V2's real SeriesSeasons ABI operation. */
     /** Parses normalized Core V2 payloads and the legacy lynx_data envelope used by older service responses. */
     fun parseHotBoards(raw: String, sourceId: String = "beixiaoguo-core"): List<HotBoardV2> {
         val root = parseHotRoot(raw) ?: return emptyList()
@@ -236,36 +235,44 @@ object CatalogPayloadParserV2 {
             "data", "result", "payload", "response", "content", "lynx_data", "lynxData",
             "hot_search", "hotSearch", "raw_data", "rawData", "response_body", "responseBody",
         )
-        lateinit var visitObject: (JSONObject, Int) -> Unit
-        lateinit var visitArray: (JSONArray, Int) -> Unit
-        visitArray = visitArray@ { array, depth ->
-            if (depth > 8 || result.size >= 256) return@visitArray
-            for (index in 0 until minOf(array.length(), 64)) {
-                when (val item = array.opt(index)) {
-                    is JSONObject -> visitObject(item, depth + 1)
-                    is JSONArray -> visitArray(item, depth + 1)
+        class Walker(
+            private val output: MutableList<JSONObject>,
+            private val seenObjects: MutableSet<JSONObject>,
+            private val encodedJsonKeys: Set<String>,
+        ) {
+            fun visitArray(array: JSONArray, depth: Int) {
+                if (depth > 8 || output.size >= 256) return
+                for (index in 0 until minOf(array.length(), 64)) {
+                    when (val item = array.opt(index)) {
+                        is JSONObject -> visitObject(item, depth + 1)
+                        is JSONArray -> visitArray(item, depth + 1)
+                    }
+                    if (output.size >= 256) return
                 }
-                if (result.size >= 256) return@visitArray
             }
-        }
-        visitObject = visitObject@ { value, depth ->
-            if (depth > 8 || result.size >= 256 || !seen.add(value)) return@visitObject
-            result += value
-            val keys = value.keys()
-            while (keys.hasNext() && result.size < 256) {
-                val key = keys.next()
-                when (val child = value.opt(key)) {
-                    is JSONObject -> visitObject(child, depth + 1)
-                    is JSONArray -> visitArray(child, depth + 1)
-                    is String -> if (key in jsonTextKeys) {
-                        val nested = child.trim()
-                        if (nested.startsWith("{")) parseObject(nested)?.let { visitObject(it, depth + 1) }
-                        else if (nested.startsWith("[")) parseArray(nested)?.let { visitArray(it, depth + 1) }
+
+            fun visitObject(value: JSONObject, depth: Int) {
+                if (depth > 8 || output.size >= 256 || !seenObjects.add(value)) return
+                output += value
+                val keys = value.keys()
+                while (keys.hasNext() && output.size < 256) {
+                    val key = keys.next()
+                    when (val child = value.opt(key)) {
+                        is JSONObject -> visitObject(child, depth + 1)
+                        is JSONArray -> visitArray(child, depth + 1)
+                        is String -> if (key in encodedJsonKeys) {
+                            val nested = child.trim()
+                            if (nested.startsWith("{")) {
+                                runCatching { JSONObject(nested) }.getOrNull()?.let { visitObject(it, depth + 1) }
+                            } else if (nested.startsWith("[")) {
+                                runCatching { JSONArray(nested) }.getOrNull()?.let { visitArray(it, depth + 1) }
+                            }
+                        }
                     }
                 }
             }
         }
-        visitObject(root, 0)
+        Walker(result, seen, jsonTextKeys).visitObject(root, 0)
         return result
     }
 
