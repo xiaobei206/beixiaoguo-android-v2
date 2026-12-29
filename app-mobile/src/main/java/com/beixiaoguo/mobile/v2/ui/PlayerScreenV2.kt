@@ -261,8 +261,11 @@ fun FullscreenPlayerScreenV2(
     }
     LaunchedEffect(playbackLabVisible) {
         if (playbackLabVisible) {
-            playbackLabRuntimeStatus = runCatching { onBuildDiagnostics() }
-                .getOrElse { "读取 Core V2 状态失败：" + it.javaClass.simpleName }
+            while (true) {
+                playbackLabRuntimeStatus = runCatching { onBuildDiagnostics() }
+                    .getOrElse { "读取 Core V2 状态失败：" + it.javaClass.simpleName }
+                delay(1_500L)
+            }
         }
     }
     BackHandler(enabled = episodesVisible && isTablet) { episodesVisible = false }
@@ -323,7 +326,7 @@ fun FullscreenPlayerScreenV2(
         controlsVisible = !(feedState.lastTransitionWasAuto && playbackSettings.suppressControlsOnAutoNext)
     }
     val activity = context as? Activity
-    var fullscreenTexture by remember(session.media.streamId) { mutableStateOf<TextureView?>(null) }
+    var fullscreenTexture by remember { mutableStateOf<TextureView?>(null) }
     val useUnderlyingFeedSurface = session.seamlessFromFeed && !isLandscape && !isTablet
     val hideSystemBars = isLandscape || (isTablet && !episodesVisible)
     val episodeSwipeOffset = remember(session.media.streamId) { Animatable(0f) }
@@ -426,7 +429,7 @@ fun FullscreenPlayerScreenV2(
     PlayerTheme {
     Box(Modifier.fillMaxSize().background(if (useUnderlyingFeedSurface) Color.Transparent else Color.Black)) {
         Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { translationY = episodeSwipeOffset.value }) {
+        Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { translationY = if (useUnderlyingFeedSurface) 0f else episodeSwipeOffset.value }) {
         val vw = feedState.playerSnapshot.activeVideoWidth.takeIf { it > 0 }
             ?: playerState.videoWidth.takeIf { it > 0 } ?: session.media.width
         val vh = feedState.playerSnapshot.activeVideoHeight.takeIf { it > 0 }
@@ -509,13 +512,17 @@ fun FullscreenPlayerScreenV2(
                                         .firstOrNull { session.detail.episodes[it].playable }
                                 }
                                 if (target != null) {
-                                    scope.launch {
-                                        episodeSwipeOffset.animateTo(
-                                            targetValue = if (totalY < 0f) -size.height.toFloat() else size.height.toFloat(),
-                                            animationSpec = tween(150),
-                                        )
+                                    if (useUnderlyingFeedSurface) {
                                         onPlayEpisode(target)
-                                        episodeSwipeOffset.snapTo(0f)
+                                    } else {
+                                        scope.launch {
+                                            episodeSwipeOffset.animateTo(
+                                                targetValue = if (totalY < 0f) -size.height.toFloat() else size.height.toFloat(),
+                                                animationSpec = tween(150),
+                                            )
+                                            onPlayEpisode(target)
+                                            episodeSwipeOffset.snapTo(0f)
+                                        }
                                     }
                                     controlsVisible = true
                                     gestureLabel = if (totalY < 0f) "下一集" else "上一集"
@@ -911,7 +918,8 @@ fun FullscreenPlayerScreenV2(
                 }
             }
             Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .then(if (isLandscape || isTablet) Modifier.navigationBarsPadding() else Modifier)
                     .background(Color.Black.copy(alpha = 0.62f)).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {

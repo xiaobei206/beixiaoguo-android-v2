@@ -696,7 +696,7 @@ class FeedViewModel(
         }
     }
 
-    fun closeFullscreenPlayback() {
+    fun closeFullscreenPlayback(allowHandBackToFeed: Boolean = false) {
         fullscreenJob?.cancel()
         loadDetailJob?.cancel()
         loadDetailJob = null
@@ -708,15 +708,17 @@ class FeedViewModel(
             player.currentPositionMs()
         } else 0L
         val currentFeedCard = mutableState.value.cards.getOrNull(mutableState.value.currentIndex)
-        val canHandBackToFeed = session.seamlessFromFeed &&
-            feedVisible &&
+        val sharedFeedTexture = textureByKey[session.feedCardKey]
+        val canHandBackToFeed = allowHandBackToFeed &&
+            session.seamlessFromFeed &&
+            sharedFeedTexture != null &&
             currentFeedCard?.hardKey == session.feedCardKey &&
             player.isActiveBinding(session.logicalKey, session.media.streamId) &&
             player.rebindActiveKey(session.logicalKey, session.feedCardKey)
         if (canHandBackToFeed) {
             // If the player was rotated into the temporary fullscreen TextureView, restore
             // the still-mounted Feed TextureView before that temporary view is disposed.
-            textureByKey[session.feedCardKey]?.let { player.bindTextureForKey(session.feedCardKey, it) }
+            player.bindTextureForKey(session.feedCardKey, requireNotNull(sharedFeedTexture))
         }
         mutableFullscreenPlayback.value = null
         if (canHandBackToFeed) {
@@ -971,8 +973,11 @@ class FeedViewModel(
         }
         onProgress("4/6 检查搜索联想…")
         step("search_suggestions") {
-            val raw = catalog.searchSuggestionsJson("")
-            "suggestions=${CatalogPayloadParserV2.parseHotTerms(raw, "suggestions").size}"
+            val probe = sampleCard?.title?.trim()?.take(2).orEmpty().ifBlank { "总裁" }
+            val raw = catalog.searchSuggestionsJson(probe)
+            val count = CatalogPayloadParserV2.parseHotTerms(raw, "suggestions").size
+            if (count > 0) "probe=$probe; suggestions=$count"
+            else "probe=$probe; suggestions=0; schema=${CatalogPayloadParserV2.summarizePayloadSchema(raw)}"
         }
         onProgress("5/6 检查详情分集解析…")
         step("series_detail") {

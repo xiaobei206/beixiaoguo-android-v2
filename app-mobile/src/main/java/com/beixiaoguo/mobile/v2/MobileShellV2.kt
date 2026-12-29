@@ -146,7 +146,9 @@ fun MobileShellV2(
 
     BackHandler(enabled = fullscreenSession != null || router.canGoBack) {
         when {
-            fullscreenSession != null -> viewModel.closeFullscreenPlayback()
+            fullscreenSession != null -> viewModel.closeFullscreenPlayback(
+                allowHandBackToFeed = selectedCard == null && tab == MobileTabV2.FEED,
+            )
             else -> router.back()
         }
     }
@@ -317,7 +319,11 @@ fun MobileShellV2(
                 playbackSettings = playbackSettings,
                 danmakuEnabled = playbackSettings.danmakuEnabled,
                 danmaku = feedState.danmaku,
-                onClose = viewModel::closeFullscreenPlayback,
+                onClose = {
+                    viewModel.closeFullscreenPlayback(
+                        allowHandBackToFeed = selectedCard == null && tab == MobileTabV2.FEED,
+                    )
+                },
                 onToggleDanmaku = viewModel::toggleDanmaku,
                 onToggleAutoplay = viewModel::toggleFullscreenAutoplay,
                 onCycleQuality = viewModel::cycleFullscreenQuality,
@@ -329,7 +335,7 @@ fun MobileShellV2(
                 onToggleFavorite = { viewModel.toggleFavorite(activeSession.card) },
                 onOpenSeries = {
                     router.openSeries(activeSession.card)
-                    viewModel.closeFullscreenPlayback()
+                    viewModel.closeFullscreenPlayback(allowHandBackToFeed = false)
                 },
                 onCheckUpdate = onCheckUpdate,
                 onUpdatePlaybackSettings = { updated -> uiScope.launch { libraryStore.updatePlaybackSettings(updated) } },

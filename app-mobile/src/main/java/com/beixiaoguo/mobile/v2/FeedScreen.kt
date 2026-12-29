@@ -148,6 +148,7 @@ fun FeedScreen(
                 VerticalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
+                    userScrollEnabled = seamlessFullscreenCardKey == null,
                     beyondViewportPageCount = 1,
                     key = { page -> state.cards.getOrNull(page)?.hardKey ?: "stale-$page" },
                 ) { page ->
@@ -306,7 +307,7 @@ private fun FeedVideoPage(
                 },
             )
         }
-        if (coverUrl.isNotBlank() && !firstFrameRendered) {
+        if (coverUrl.isNotBlank() && !firstFrameRendered && !hideFeedChrome) {
             AsyncImage(
                 model = coverUrl,
                 contentDescription = card.title,

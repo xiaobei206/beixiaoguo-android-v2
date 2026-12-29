@@ -402,7 +402,8 @@ class DualPlayerPool(
         slot.boundKey = key
         slot.boundStreamId = media.streamId
         slot.boundEpisodeId = media.episodeId
-        slot.firstFrameRendered = false
+        // Keep the active first-frame state across same-player playlist transitions.
+        // Media3 does not guarantee another onRenderedFirstFrame callback for every item advance.
         slot.errorClass = ""
         slot.errorCode = 0
         slot.videoWidth = media.width

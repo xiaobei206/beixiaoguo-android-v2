@@ -44,14 +44,14 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun DiagnosticsCenterDialogV2(
     report: String,
-    onCopy: () -> Unit,
-    onExport: () -> Unit,
-    onShare: () -> Unit,
+    onCopy: (String) -> Unit,
+    onExport: (String) -> Unit,
+    onShare: (String) -> Unit,
     onShowDecoders: () -> Unit,
     onDismiss: () -> Unit,
     targets: List<HandoffDeviceV2> = emptyList(),
     sendStatus: String = "",
-    onSendToPhone: (HandoffDeviceV2) -> Unit = {},
+    onSendToPhone: (HandoffDeviceV2, String) -> Unit = { _, _ -> },
     onRunSelfCheck: (suspend ((String) -> Unit) -> String)? = null,
 ) {
     val scope = rememberCoroutineScope()
@@ -70,12 +70,14 @@ internal fun DiagnosticsCenterDialogV2(
             "解码器" to root?.optString("decoder").orEmpty().ifBlank { "暂无数据" }.take(48),
         )
     }
-    val prettyReport = remember(report, selfCheckResult, detailedLog) {
+    val fullReport = remember(report, selfCheckResult) {
         val formatted = runCatching { org.json.JSONObject(report).toString(2) }.getOrDefault(report)
-        val full = if (selfCheckResult.isBlank()) formatted
-            else "[ACTIVE_SELF_CHECK]\n$selfCheckResult\n\n[CORE_V2_SNAPSHOT]\n$formatted"
-        if (detailedLog) full else {
-            val lines = full.lines()
+        if (selfCheckResult.isBlank()) formatted
+        else "[ACTIVE_SELF_CHECK]\n$selfCheckResult\n\n[CORE_V2_SNAPSHOT]\n$formatted"
+    }
+    val prettyReport = remember(fullReport, detailedLog) {
+        if (detailedLog) fullReport else {
+            val lines = fullReport.lines()
             lines.take(32).joinToString("\n") + if (lines.size > 32) "\n… 精简模式隐藏了其余 ${lines.size - 32} 行，请切换详尽模式。" else ""
         }
     }
@@ -148,9 +150,9 @@ internal fun DiagnosticsCenterDialogV2(
                             }
                         },
                     ) { Text(if (checkBusy) "体检中…" else "一键全面体检") }
-                    OutlinedButton(onClick = onCopy) { Text("复制报告") }
-                    OutlinedButton(onClick = onExport) { Text("导出 TXT") }
-                    OutlinedButton(onClick = onShare) { Text("系统分享") }
+                    OutlinedButton(onClick = { onCopy(fullReport) }) { Text("复制报告") }
+                    OutlinedButton(onClick = { onExport(fullReport) }) { Text("导出 TXT") }
+                    OutlinedButton(onClick = { onShare(fullReport) }) { Text("系统分享") }
                     OutlinedButton(onClick = onShowDecoders) { Text("解码器详情") }
                     OutlinedButton(onClick = { detailedLog = !detailedLog }) {
                         Text(if (detailedLog) "切换精简模式" else "切换详尽模式")
@@ -174,7 +176,7 @@ internal fun DiagnosticsCenterDialogV2(
                             color = Color(0xFFB7B7B7), fontSize = 11.sp,
                         ) else LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(targets, key = { it.deviceId }) { target ->
-                                OutlinedButton(onClick = { onSendToPhone(target) }) {
+                                OutlinedButton(onClick = { onSendToPhone(target, fullReport) }) {
                                     Text("发送到 ${target.displayName}", maxLines = 1)
                                 }
                             }
