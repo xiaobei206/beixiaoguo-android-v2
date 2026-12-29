@@ -1,25 +1,46 @@
 package com.beixiaoguo.mobile.v2.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.beixiaoguo.player.v2.HandoffDeviceV2
+import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DiagnosticsCenterDialogV2(
     report: String,
@@ -31,48 +52,115 @@ internal fun DiagnosticsCenterDialogV2(
     targets: List<HandoffDeviceV2> = emptyList(),
     sendStatus: String = "",
     onSendToPhone: (HandoffDeviceV2) -> Unit = {},
+    onRunSelfCheck: (suspend ((String) -> Unit) -> String)? = null,
 ) {
-    AlertDialog(
+    val scope = rememberCoroutineScope()
+    var showLanPeers by remember { mutableStateOf(false) }
+    var checkBusy by remember { mutableStateOf(false) }
+    var checkStatus by remember { mutableStateOf("") }
+    var selfCheckResult by remember { mutableStateOf("") }
+    val prettyReport = remember(report, selfCheckResult) {
+        val formatted = runCatching { org.json.JSONObject(report).toString(2) }.getOrDefault(report)
+        if (selfCheckResult.isBlank()) formatted
+        else "[ACTIVE_SELF_CHECK]\n$selfCheckResult\n\n[CORE_V2_SNAPSHOT]\n$formatted"
+    }
+
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("诊断与日志中心") },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.94f).padding(8.dp),
+            shape = RoundedCornerShape(20.dp),
+            color = Color(0xFF101010),
+            contentColor = Color(0xFFF4F0E7),
+        ) {
             Column(
-                Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                Modifier.fillMaxSize().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    report,
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 250.dp).verticalScroll(rememberScrollState()),
-                    fontSize = 10.sp,
-                )
-                HorizontalDivider()
-                Text("发送到手机诊断收件箱")
-                if (targets.isEmpty()) {
-                    Text("暂未发现已开启诊断接收的手机。请保持同一局域网，并确认接收端已打开诊断接收。", fontSize = 11.sp)
-                } else {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(targets, key = { it.deviceId }) { target ->
-                            TextButton(onClick = { onSendToPhone(target) }) {
-                                Text("发送到 ${target.displayName}", maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "贝小果 V2 诊断与日志中心",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFE1BF72),
+                        )
+                        Text(
+                            "Core V2 ABI v2 · 日志来自已脱敏诊断报告",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFB7B7B7),
+                        )
+                    }
+                    TextButton(onClick = onDismiss) { Text("关闭", color = Color(0xFFE1BF72)) }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (onRunSelfCheck != null) Button(
+                        enabled = !checkBusy,
+                        onClick = {
+                            checkBusy = true
+                            checkStatus = "正在执行只读全面体检…"
+                            scope.launch {
+                                val result = runCatching { onRunSelfCheck { progress -> checkStatus = progress } }
+                                checkBusy = false
+                                result.fold(
+                                    onSuccess = {
+                                        selfCheckResult = it
+                                        checkStatus = "全面体检完成"
+                                    },
+                                    onFailure = { checkStatus = "体检失败：${it.javaClass.simpleName}" },
+                                )
+                            }
+                        },
+                    ) { Text(if (checkBusy) "体检中…" else "一键全面体检") }
+                    OutlinedButton(onClick = onCopy) { Text("复制报告") }
+                    OutlinedButton(onClick = onExport) { Text("导出 TXT") }
+                    OutlinedButton(onClick = onShare) { Text("系统分享") }
+                    OutlinedButton(onClick = onShowDecoders) { Text("解码器详情") }
+                    OutlinedButton(onClick = { showLanPeers = !showLanPeers }) {
+                        Text(if (showLanPeers) "收起局域网" else "局域网发送")
+                    }
+                }
+                if (checkStatus.isNotBlank()) Text(checkStatus, color = Color(0xFFE1BF72), fontSize = 11.sp)
+                if (sendStatus.isNotBlank()) Text(sendStatus, color = Color(0xFFE1BF72), fontSize = 11.sp)
+
+                if (showLanPeers) Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF1B1B1B),
+                ) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("局域网诊断接收端（${targets.size}）", color = Color(0xFFE1BF72), fontWeight = FontWeight.SemiBold)
+                        if (targets.isEmpty()) Text(
+                            "暂未发现已开启「接收诊断」的手机，请确认接收端已开启且处于同一局域网。",
+                            color = Color(0xFFB7B7B7), fontSize = 11.sp,
+                        ) else LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(targets, key = { it.deviceId }) { target ->
+                                OutlinedButton(onClick = { onSendToPhone(target) }) {
+                                    Text("发送到 ${target.displayName}", maxLines = 1)
+                                }
                             }
                         }
                     }
                 }
-                if (sendStatus.isNotBlank()) Text(sendStatus, fontSize = 11.sp)
+
+                HorizontalDivider(color = Color(0xFF39332A))
+                Text(
+                    prettyReport,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                        .background(Color(0xFF0B0D10), RoundedCornerShape(10.dp))
+                        .verticalScroll(rememberScrollState())
+                        .padding(10.dp),
+                    color = Color(0xFFD7E2D9),
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                )
             }
-        },
-        confirmButton = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = onCopy) { Text("复制") }
-                    TextButton(onClick = onExport) { Text("导出 TXT") }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = onShare) { Text("分享") }
-                    TextButton(onClick = onShowDecoders) { Text("解码器") }
-                }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
-    )
+        }
+    }
 }
