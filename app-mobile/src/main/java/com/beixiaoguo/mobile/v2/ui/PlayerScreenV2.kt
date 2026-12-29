@@ -266,7 +266,7 @@ fun FullscreenPlayerScreenV2(
             handoffSending = true
             handoffMessage = "正在接力到 ${target.displayName}…"
             scope.launch {
-                val wasPlayingBeforeHandoff = playerState.isPlaying
+                val wasPlayingBeforeHandoff = viewModel.isFullscreenPlaying()
                 if (wasPlayingBeforeHandoff) viewModel.pauseFullscreenPlayback()
                 val result = runCatching {
                     network.sendPlay(
@@ -281,7 +281,7 @@ fun FullscreenPlayerScreenV2(
                     handoffDialogVisible = false
                     "已接力到 ${target.displayName}"
                 } else {
-                    if (wasPlayingBeforeHandoff) viewModel.toggleFullscreenPlayback()
+                    if (wasPlayingBeforeHandoff) viewModel.resumeFullscreenPlayback()
                     "接力失败：${result?.message ?: "网络不可用"}"
                 }
                 handoffSending = false
@@ -830,12 +830,12 @@ fun FullscreenPlayerScreenV2(
                         viewModel.setScrubbingSeekMode(scrubbing)
                     },
                     onPauseForScrub = {
-                        val wasPlaying = playerState.isPlaying
+                        val wasPlaying = viewModel.isFullscreenPlaying()
                         if (wasPlaying) viewModel.pauseFullscreenPlayback()
                         wasPlaying
                     },
                     onResumeAfterScrub = { shouldResume ->
-                        if (shouldResume) viewModel.toggleFullscreenPlayback()
+                        if (shouldResume) viewModel.resumeFullscreenPlayback()
                     },
                     onReplay = { viewModel.seekFullscreenBy(-10_000L) },
                     onForward = { viewModel.seekFullscreenBy(10_000L) },
@@ -1107,23 +1107,33 @@ private fun FullscreenFineSeekBarV2(
 ) {
     if (durationMs <= 0L) return
     val scope = rememberCoroutineScope()
+    val latestPositionMs by androidx.compose.runtime.rememberUpdatedState(currentPositionMs)
+    val latestTextureView by androidx.compose.runtime.rememberUpdatedState(textureView)
+    val latestOnSeek by androidx.compose.runtime.rememberUpdatedState(onSeek)
+    val latestOnScrubbing by androidx.compose.runtime.rememberUpdatedState(onScrubbing)
+    val latestOnPauseForScrub by androidx.compose.runtime.rememberUpdatedState(onPauseForScrub)
+    val latestOnResumeAfterScrub by androidx.compose.runtime.rememberUpdatedState(onResumeAfterScrub)
     var dragging by remember(durationMs) { mutableStateOf(false) }
     var resumeAfterDrag by remember(durationMs) { mutableStateOf(false) }
     var dragStartMs by remember(durationMs) { mutableStateOf(currentPositionMs.coerceIn(0L, durationMs)) }
     var previewPositionMs by remember(durationMs) { mutableStateOf(currentPositionMs.coerceIn(0L, durationMs)) }
     var lastSeekElapsedMs by remember { mutableStateOf(0L) }
     var lastFrameElapsedMs by remember { mutableStateOf(0L) }
-    var previewBitmap by remember(textureView, durationMs) { mutableStateOf<Bitmap?>(null) }
-    var previewJob by remember(textureView, durationMs) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var previewBitmap by remember(durationMs) { mutableStateOf<Bitmap?>(null) }
+    var previewJob by remember(durationMs) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val latestDragging by androidx.compose.runtime.rememberUpdatedState(dragging)
+    val latestResumeAfterDrag by androidx.compose.runtime.rememberUpdatedState(resumeAfterDrag)
     val portrait = videoAspectRatio?.let { it in 0.05f..0.99f } ?: true
     val captureWidthPx = if (portrait) 144 else 192
     val captureHeightPx = if (portrait) 256 else 108
+    val latestCaptureSize by androidx.compose.runtime.rememberUpdatedState(captureWidthPx to captureHeightPx)
 
-    DisposableEffect(textureView, durationMs) {
+    DisposableEffect(durationMs) {
         onDispose {
             previewJob?.cancel()
             previewBitmap = null
-            if (dragging) onScrubbing(false)
+            if (latestDragging) latestOnScrubbing(false)
+            if (latestResumeAfterDrag) latestOnResumeAfterScrub(true)
         }
     }
 
@@ -1137,15 +1147,16 @@ private fun FullscreenFineSeekBarV2(
             lastSeekElapsedMs = now
             onSeek(target)
         }
-        val activeTexture = textureView
+        val activeTexture = latestTextureView
         if (dragging && activeTexture != null && activeTexture.isAvailable &&
             (force || now - lastFrameElapsedMs >= 140L)
         ) {
             lastFrameElapsedMs = now
             previewJob?.cancel()
+            val (capW, capH) = latestCaptureSize
             previewJob = scope.launch {
                 delay(75L)
-                val bitmap = runCatching { activeTexture.getBitmap(192, 108) }.getOrNull()
+                val bitmap = runCatching { activeTexture.getBitmap(capW, capH) }.getOrNull()
                 if (dragging && bitmap != null) {
                     previewBitmap = bitmap
                 } else bitmap?.recycle()
@@ -1169,31 +1180,31 @@ private fun FullscreenFineSeekBarV2(
                     detectDragGestures(
                         onDragStart = { offset ->
                             dragging = true
-                            dragStartMs = currentPositionMs.coerceIn(0L, durationMs)
+                            dragStartMs = latestPositionMs.coerceIn(0L, durationMs)
                             previewPositionMs = dragStartMs
                             lastSeekElapsedMs = 0L
                             lastFrameElapsedMs = 0L
-                            resumeAfterDrag = onPauseForScrub()
-                            onScrubbing(true)
+                            resumeAfterDrag = latestOnPauseForScrub()
+                            latestOnScrubbing(true)
                             seekAt(offset.x, size.width.toFloat(), force = true)
                         },
                         onDragEnd = {
-                            onSeek(previewPositionMs)
+                            latestOnSeek(previewPositionMs)
                             dragging = false
-                            onScrubbing(false)
+                            latestOnScrubbing(false)
                             previewJob?.cancel()
                             previewBitmap = null
-                            onResumeAfterScrub(resumeAfterDrag)
+                            latestOnResumeAfterScrub(resumeAfterDrag)
                             resumeAfterDrag = false
                         },
                         onDragCancel = {
-                            onSeek(dragStartMs)
+                            latestOnSeek(dragStartMs)
                             previewPositionMs = dragStartMs
                             dragging = false
-                            onScrubbing(false)
+                            latestOnScrubbing(false)
                             previewJob?.cancel()
                             previewBitmap = null
-                            onResumeAfterScrub(resumeAfterDrag)
+                            latestOnResumeAfterScrub(resumeAfterDrag)
                             resumeAfterDrag = false
                         },
                     ) { change, _ ->
