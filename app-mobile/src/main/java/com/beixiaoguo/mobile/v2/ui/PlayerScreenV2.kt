@@ -632,7 +632,7 @@ fun FullscreenPlayerScreenV2(
                     androidx.compose.material3.IconButton(onClick = onClose) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBackIos, contentDescription = "返回", tint = Color.White)
                     }
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f).padding(end = if (isLandscape) 180.dp else if (showClock) 84.dp else 0.dp)) {
                         Text("第 ${session.episodeIndex + 1} 集", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1)
                         Text(session.card.title, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -1137,7 +1137,7 @@ internal fun formatSpeedV2(speed: Float): String {
     }
 }
 
-/** Only this overlay subscribes to the 250 ms player position flow. *//** Only this overlay subscribes to the 250 ms player position flow. */
+/** Only this overlay subscribes to the 250 ms player position flow. */
 @Composable
 private fun FullscreenSeekBarOverlay(
     positionFlow: StateFlow<PlaybackPosition>,
