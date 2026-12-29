@@ -131,6 +131,7 @@ import coil.compose.AsyncImage
 import com.beixiaoguo.domain.v2.CatalogPageV2
 import com.beixiaoguo.domain.v2.CoreCatalogV2
 import com.beixiaoguo.domain.v2.LibraryPlaybackSettingsV2
+import com.beixiaoguo.domain.v2.PlaybackLabProfileV2
 import com.beixiaoguo.domain.v2.LibraryRecord
 import com.beixiaoguo.domain.v2.EpisodeV2
 import com.beixiaoguo.domain.v2.LibraryStoreV2
@@ -197,6 +198,7 @@ fun FullscreenPlayerScreenV2(
     onOpenSeries: () -> Unit = {},
     onCheckUpdate: () -> Unit = {},
     onUpdatePlaybackSettings: (LibraryPlaybackSettingsV2) -> Unit = {},
+    onApplyNetworkProfile: ((Boolean, PlaybackLabProfileV2) -> Unit)? = null,
     watchedEpisodeIndices: Set<Int> = emptySet(),
 ) {
     val context = LocalContext.current
@@ -957,6 +959,15 @@ fun FullscreenPlayerScreenV2(
             settings = playbackSettings,
             runtimeStatus = playbackLabRuntimeStatus,
             onUpdateSettings = onUpdatePlaybackSettings,
+            onApplyNetworkProfile = onApplyNetworkProfile,
+            onClearCatalogCache = { catalog.clearMemoryCaches() },
+            onClearPreparedResources = { viewModel.clearPrewarmedResources() },
+            onResetNetworkPool = {
+                scope.launch {
+                    runCatching { viewModel.resetNetworkPool() }
+                        .onFailure { Toast.makeText(context, "重置网络池失败：${it.javaClass.simpleName}", Toast.LENGTH_SHORT).show() }
+                }
+            },
             onRefreshRuntimeStatus = {
                 scope.launch {
                     playbackLabRuntimeStatus = runCatching { onBuildDiagnostics() }
