@@ -155,7 +155,12 @@ class SeamlessEpisodeQueueController(
                                 pool.isWarmupFirstFrameRendered(nextLogicalKey)))
                     ) {
                         val speed = activePlayer.playbackParameters.speed.coerceIn(0.5f, 5f)
-                        val promoted = pool.promoteWarmupIfMatches(nextLogicalKey, speed)
+                        val promoted = pool.promoteWarmupIfMatches(
+                            nextLogicalKey,
+                            speed,
+                            requireReady = true,
+                            requireFirstFrame = pool.playbackLabStore.activeConfig.relayPrerenderFirstFrame,
+                        )
                         if (!promoted) {
                             if (!ended) {
                                 delay(20L)

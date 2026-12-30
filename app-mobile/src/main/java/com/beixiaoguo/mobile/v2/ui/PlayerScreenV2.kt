@@ -548,19 +548,26 @@ fun FullscreenPlayerScreenV2(
             if (warmupSlotId.isNotBlank()) {
                 Box(Modifier.fillMaxSize()) {
                     listOf("slot-A", "slot-B").forEach { slotId ->
-                        AndroidView(
-                            factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
-                            modifier = videoModifier.zIndex(if (slotId == activeSlotId) 1f else 0f),
-                            update = { texture ->
-                                if (slotId == activeSlotId) fullscreenTexture = texture
-                                texture.keepScreenOn = playerState.isPlaying
-                                viewModel.attachFullscreenSlotTexture(slotId, texture)
-                            },
-                            onRelease = { released ->
-                                if (fullscreenTexture === released) fullscreenTexture = null
-                                viewModel.detachFullscreenTexture(released)
-                            },
-                        )
+                        val isActiveSlot = slotId == activeSlotId
+                        Box(
+                            modifier = videoModifier
+                                .zIndex(if (isActiveSlot) 1f else 0f)
+                                .background(if (isActiveSlot) Color.Black else Color.Transparent),
+                        ) {
+                            AndroidView(
+                                factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
+                                modifier = Modifier.fillMaxSize(),
+                                update = { texture ->
+                                    if (isActiveSlot) fullscreenTexture = texture
+                                    texture.keepScreenOn = playerState.isPlaying
+                                    viewModel.attachFullscreenSlotTexture(slotId, texture)
+                                },
+                                onRelease = { released ->
+                                    if (fullscreenTexture === released) fullscreenTexture = null
+                                    viewModel.detachFullscreenTexture(released)
+                                },
+                            )
+                        }
                     }
                 }
             } else {
@@ -1394,30 +1401,14 @@ private fun EpisodePickerContentsV2(
         ) {
             gridItemsIndexed(visibleEpisodes, key = { _, episode -> episode.id }) { localIndex, episode ->
                 val index = segmentStart + localIndex
-                val watched = index in watchedEpisodeIndices
-                Box(
-                    Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(6.dp))
-                        .background(if (index == currentEpisodeIndex) Color(0xFF30452C) else Color(0xFF24242A))
-                        .clickable(enabled = episode.playable) { onPlayEpisode(index) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        (index + 1).toString(),
-                        color = if (index == currentEpisodeIndex) Color(0xFFB8E5C5) else if (watched) Color(0xFF9BD66E) else if (episode.playable) Color.White else Color(0xFFECA6A6),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                    )
-                    if (!episode.playable) {
-                        Icon(Icons.Filled.Lock, contentDescription = "不可播放", tint = Color(0xFFECA6A6),
-                            modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(12.dp))
-                    } else if (index == currentEpisodeIndex) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = "当前集", tint = Color(0xFFB8E5C5),
-                            modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(12.dp))
-                    } else if (watched) {
-                        Icon(Icons.Filled.Check, contentDescription = "已观看", tint = Color(0xFF9BD66E),
-                            modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(10.dp))
-                    }
-                }
+                EpisodeChipV2(
+                    number = index + 1,
+                    playable = episode.playable,
+                    current = index == currentEpisodeIndex,
+                    watched = index in watchedEpisodeIndices,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = { onPlayEpisode(index) },
+                )
             }
         }
     }

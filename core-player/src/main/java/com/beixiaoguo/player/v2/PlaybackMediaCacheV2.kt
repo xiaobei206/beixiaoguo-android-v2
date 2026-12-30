@@ -115,7 +115,7 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     override fun onTrimMemory(level: Int) {
         val allocated=ramCache.snapshot().allocatedBytes
         when(level){
-            ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE->ramCache.trimToBudget(allocated*3L/4L)
+            ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN, ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE -> Unit
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,ComponentCallbacks2.TRIM_MEMORY_BACKGROUND,ComponentCallbacks2.TRIM_MEMORY_MODERATE->ramCache.trimToBudget(allocated/2L)
             ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL,ComponentCallbacks2.TRIM_MEMORY_COMPLETE->ramCache.trimToBudget(0L)
             else->Unit
@@ -208,8 +208,8 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
         val upstreamFactory = DefaultDataSource.Factory(
             appContext,
             DefaultHttpDataSource.Factory()
-                .setConnectTimeoutMs(3_000)
-                .setReadTimeoutMs(4_000)
+                .setConnectTimeoutMs(8_000)
+                .setReadTimeoutMs(15_000)
                 .setAllowCrossProtocolRedirects(false)
                 .setDefaultRequestProperties(headers),
         )
@@ -597,6 +597,9 @@ internal fun playbackResourceKey(
 internal fun computeEffectiveRamBudgetBytes(targetBytes:Long,totalMemBytes:Long,availMemBytes:Long,enabled:Boolean):Long{
     if(!enabled||targetBytes<=0L||totalMemBytes<=0L||availMemBytes<=0L)return 0L
     val sixGiB=6L*1024L*1024L*1024L
-    return if(totalMemBytes<=sixGiB) minOf(targetBytes,totalMemBytes*12L/100L,availMemBytes/4L,384L*1024L*1024L).coerceAtLeast(0L)
-    else minOf(targetBytes,totalMemBytes/4L,availMemBytes/2L).coerceAtLeast(0L)
+    return if(totalMemBytes<=sixGiB) {
+        minOf(targetBytes,totalMemBytes*12L/100L,availMemBytes/4L,384L*1024L*1024L).coerceAtLeast(0L)
+    } else {
+        minOf(targetBytes,totalMemBytes*35L/100L,availMemBytes*60L/100L).coerceAtLeast(0L)
+    }
 }

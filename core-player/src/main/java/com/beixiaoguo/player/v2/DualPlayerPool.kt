@@ -222,8 +222,8 @@ class DualPlayerPool(
             .forceEnableMediaCodecAsynchronousQueueing()
             .setEnableDecoderFallback(true)
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 60_000, 250, 1_000)
-            .setBackBuffer(15_000, true)
+            .setBufferDurationsMs(30_000, 180_000, 250, 1_000)
+            .setBackBuffer(60_000, true)
             .build()
         val player = ExoPlayer.Builder(appContext, renderers)
             .setLoadControl(loadControl)
@@ -518,10 +518,17 @@ class DualPlayerPool(
         publishSnapshot()
     }
 
-    fun promoteWarmupIfMatches(expectedKey: String, speed: Float = 1f): Boolean {
+    fun promoteWarmupIfMatches(
+        expectedKey: String,
+        speed: Float = 1f,
+        requireReady: Boolean = false,
+        requireFirstFrame: Boolean = false,
+    ): Boolean {
         val warm = warmupSlot ?: return false
-        if (warm.boundKey != expectedKey || warm.player.playbackState != Player.STATE_READY) return false
-        if (playbackLabStore.activeConfig.relayPrerenderFirstFrame && !warm.firstFrameRendered) return false
+        if (warm.boundKey != expectedKey) return false
+        if (requireReady && warm.player.playbackState != Player.STATE_READY) return false
+        if (requireFirstFrame && !warm.firstFrameRendered) return false
+        val switchStartedNanos = System.nanoTime()
         val oldActive = activeSlot
         val previousKey = oldActive.boundKey
         oldActive.player.playWhenReady = false
@@ -534,7 +541,7 @@ class DualPlayerPool(
         activeSlot = warm
         warmupSlot = oldActive
         mediaCache.setActiveEpisode(warm.cacheWorkId, warm.cacheEpisodeIndex, playbackLabStore.activeConfig.backCacheEpisodes)
-        lastSwitchLatencyMs = (SystemClock.elapsedRealtime() - warm.preparedAtElapsedMs).coerceAtLeast(0L)
+        if (warm.player.currentPosition > 250L) warm.player.seekTo(0L)
         LivePlaybackMetricsV2.beginEpisode(warm.boundEpisodeId, warm.videoWidth, warm.videoHeight)
         (texturesBySlotId[activeSlot.id] ?: activeSlot.texture ?: texturesByKey[expectedKey])
             ?.let { attachExclusively(activeSlot, it) }
@@ -543,6 +550,7 @@ class DualPlayerPool(
         activeSlot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.5f, 5f)))
         activeSlot.player.playWhenReady = true
         activeSlot.player.play()
+        lastSwitchLatencyMs = ((System.nanoTime() - switchStartedNanos) / 1_000_000L).coerceAtLeast(0L)
         cacheScope.launch(Dispatchers.Main) {
             delay(80L)
             if (warmupSlot === oldActive && oldActive.boundKey == previousKey) {

@@ -22,6 +22,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,9 +74,10 @@ fun PlaybackStatsOverlayV2(
 
     LaunchedEffect(Unit) {
         while (true) {
+            val writeIndex = sampleIndex
             val current = LivePlaybackMetricsV2.snapshot()
             snapshot = current
-            if (sampleIndex % 4 == 0) {
+            if (writeIndex % 4 == 0) {
                 labStats = runCatching { onReadPlaybackLabStats() }.getOrNull() ?: labStats
             }
             val buffered = if (position.bufferedPositionMs >= position.positionMs && position.bufferedPositionMs >= 0L) {
@@ -88,12 +90,19 @@ fun PlaybackStatsOverlayV2(
                 else -> (smoothedSpeed * 0.62).toLong()
             }
             val networkBytes = current.networkSamples.takeLast(2).sum()
-            samples = samples.toMutableList().also { it[sampleIndex] =
+            samples = samples.toMutableList().also { it[writeIndex] =
                 PlaybackGraphSampleV2(smoothedSpeed, networkBytes, buffered)
             }
-            sampleIndex = (sampleIndex + 1) % samples.size
-            sweepPosition = sampleIndex.toFloat()
-            delay(500L)
+            val nextIndex = (writeIndex + 1) % samples.size
+            sampleIndex = nextIndex
+            var frameStartMs: Long? = null
+            while (true) {
+                val frameMs = withFrameMillis { it }
+                val start = frameStartMs ?: frameMs.also { frameStartMs = it }
+                val progress = ((frameMs - start).toFloat() / 500f).coerceIn(0f, 1f)
+                sweepPosition = (nextIndex + progress) % samples.size.toFloat()
+                if (progress >= 1f) break
+            }
         }
     }
 
