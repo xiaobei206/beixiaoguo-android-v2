@@ -434,7 +434,8 @@ fun FullscreenPlayerScreenV2(
     val rotationPolicy = remember(activity) { activity?.let(::PlayerRotationV2) }
     DisposableEffect(rotationPolicy) { onDispose { rotationPolicy?.close() } }
     var fullscreenTexture by remember { mutableStateOf<TextureView?>(null) }
-    val useUnderlyingFeedSurface = session.seamlessFromFeed && !isLandscape && !isTablet
+    val useUnderlyingFeedSurface = session.seamlessFromFeed && !isLandscape && !isTablet &&
+        viewModel.playbackLabStore.activeConfig.transitionModeId != com.beixiaoguo.player.v2.EpisodeTransitionMode.DUAL_RELAY.id
     val hideSystemBars = isLandscape || (isTablet && !episodesVisible)
     var episodeSwipeOffset by remember(session.media.streamId) { mutableStateOf(0f) }
     androidx.compose.runtime.DisposableEffect(activity) {
