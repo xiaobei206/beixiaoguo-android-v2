@@ -1279,6 +1279,9 @@ class FeedViewModel(
             return
         }
         if (!libraryStore.playbackSettings.value.autoplay) return
+        if (playbackLabStore.activeConfig.transitionModeId == EpisodeTransitionMode.DUAL_RELAY.id &&
+            mobileQueueLazy.isInitialized() && mobileQueue.hasPendingRelayFor(activeKey)
+        ) return
         endedFullscreenKey = activeKey
         mutableState.value = mutableState.value.copy(lastTransitionWasAuto = true)
         viewModelScope.launch {
