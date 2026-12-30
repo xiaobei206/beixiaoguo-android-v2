@@ -89,6 +89,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -269,6 +270,7 @@ fun FullscreenPlayerScreenV2(
     var diagnosticsVisible by remember { mutableStateOf(false) }
     var statsVisible by remember { mutableStateOf(false) }
     var sleepMinutes by rememberSaveable { mutableIntStateOf(0) }
+    var sleepEndClock by rememberSaveable { mutableStateOf("") }
     var temporarilyFast by remember { mutableStateOf(false) }
     var gestureActive by remember { mutableStateOf(false) }
     var doubleSpeedGestureLocked by rememberSaveable { mutableStateOf(false) }
@@ -489,6 +491,7 @@ fun FullscreenPlayerScreenV2(
             delay(sleepMinutes * 60_000L)
             viewModel.pauseFullscreenPlayback()
             sleepMinutes = 0
+            sleepEndClock = ""
             controlsVisible = true
             Toast.makeText(context, "定时关闭已暂停播放", Toast.LENGTH_SHORT).show()
         }
@@ -1029,45 +1032,57 @@ fun FullscreenPlayerScreenV2(
                             Icon(Icons.Filled.MoreHoriz, contentDescription = "更多", tint = Color.White)
                         }
                         DropdownMenu(
-                            modifier = Modifier.widthIn(min = 176.dp, max = 264.dp).heightIn(max = 440.dp),
+                            modifier = Modifier.widthIn(min = 200.dp, max = 280.dp).heightIn(max = 480.dp),
                             expanded = moreMenuExpanded,
                             onDismissRequest = { moreMenuExpanded = false; morePage = PlayerMorePageV2.MAIN },
                         ) {
                             when (morePage) {
                                 PlayerMorePageV2.MAIN -> {
+                                    val sleepSummary = when {
+                                        feedState.stopAtEndOfEpisode -> "播完本集"
+                                        sleepMinutes > 0 -> sleepEndClock.ifBlank { "${sleepMinutes} 分钟" } + if (sleepEndClock.isBlank()) "" else " 停止"
+                                        else -> "未开启"
+                                    }
                                     DropdownMenuItem(
                                         text = { Text("倍速") },
                                         leadingIcon = { Icon(Icons.Filled.Speed, contentDescription = null) },
-                                        trailingIcon = { Text("${formatSpeedV2(playbackSettings.speed)}×") },
+                                        trailingIcon = { Text(if (abs(playbackSettings.speed - 1f) < 0.01f) "正常" else "${formatSpeedV2(playbackSettings.speed)}×", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                                         onClick = { morePage = PlayerMorePageV2.SPEED },
                                     )
                                     if (session.media.variants.isNotEmpty()) DropdownMenuItem(
                                         text = { Text("清晰度") },
                                         leadingIcon = { Icon(Icons.Filled.HighQuality, contentDescription = null) },
-                                        trailingIcon = { Text(session.media.variantLabel.ifBlank { "自动" }) },
+                                        trailingIcon = { Text(session.media.shortVariantLabel, color = MaterialTheme.colorScheme.onSurfaceVariant) },
                                         onClick = { morePage = PlayerMorePageV2.QUALITY },
                                     )
                                     DropdownMenuItem(
                                         text = { Text("定时关闭") },
                                         leadingIcon = { Icon(Icons.Filled.Bedtime, contentDescription = null) },
-                                        trailingIcon = { Text(if (sleepMinutes == 0) "不开启" else "${sleepMinutes} 分钟") },
+                                        trailingIcon = { Text(sleepSummary, color = MaterialTheme.colorScheme.onSurfaceVariant) },
                                         onClick = { morePage = PlayerMorePageV2.SLEEP },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("播放诊断信息") },
+                                        leadingIcon = { Icon(Icons.Filled.Leaderboard, contentDescription = null) },
+                                        trailingIcon = { Switch(checked = statsVisible, onCheckedChange = null) },
+                                        onClick = { statsVisible = !statsVisible; moreMenuExpanded = false },
                                     )
                                     DropdownMenuItem(
                                         text = { Text("自动连播") },
                                         leadingIcon = { Icon(Icons.Filled.SkipNext, contentDescription = null) },
-                                        trailingIcon = { androidx.compose.material3.Switch(checked = playbackSettings.autoplay, onCheckedChange = { onToggleAutoplay() }) },
+                                        trailingIcon = { Switch(checked = playbackSettings.autoplay, onCheckedChange = null) },
                                         onClick = onToggleAutoplay,
                                     )
                                     DropdownMenuItem(
                                         text = { Text("弹幕") },
                                         leadingIcon = { Icon(Icons.Filled.Subtitles, contentDescription = null) },
-                                        trailingIcon = { androidx.compose.material3.Switch(checked = danmakuEnabled, onCheckedChange = { onToggleDanmaku() }) },
+                                        trailingIcon = { Switch(checked = danmakuEnabled, onCheckedChange = null) },
                                         onClick = onToggleDanmaku,
                                     )
+                                    androidx.compose.material3.HorizontalDivider()
                                     DropdownMenuItem(
-                                        text = { Text(if (isFavorite) "取消收藏" else "收藏") },
-                                        leadingIcon = { Icon(Icons.Filled.Star, contentDescription = null) },
+                                        text = { Text(if (isFavorite) "取消收藏这部剧" else "收藏这部剧") },
+                                        leadingIcon = { Icon(if (isFavorite) Icons.Outlined.StarOutline else Icons.Filled.Star, contentDescription = null) },
                                         onClick = { moreMenuExpanded = false; onToggleFavorite() },
                                     )
                                     DropdownMenuItem(
@@ -1075,34 +1090,33 @@ fun FullscreenPlayerScreenV2(
                                         leadingIcon = { Icon(Icons.Filled.Info, contentDescription = null) },
                                         onClick = { moreMenuExpanded = false; onOpenSeries() },
                                     )
+                                    androidx.compose.material3.HorizontalDivider()
                                     DropdownMenuItem(
-                                        text = { Text(if (statsVisible) "关闭 Stats for nerds" else "Stats for nerds") },
-                                        leadingIcon = { Icon(Icons.Filled.Leaderboard, contentDescription = null) },
-                                        onClick = { statsVisible = !statsVisible; moreMenuExpanded = false },
+                                        text = { Text("检查更新") },
+                                        leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
+                                        onClick = { moreMenuExpanded = false; onCheckUpdate() },
                                     )
                                 }
                                 PlayerMorePageV2.SPEED -> {
-                                    DropdownMenuItem(
-                                        text = { Text("返回更多") },
-                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBackIos, contentDescription = null) },
-                                        onClick = { morePage = PlayerMorePageV2.MAIN },
-                                    )
+                                    PlayerMenuHeadingV2("倍速") { morePage = PlayerMorePageV2.MAIN }
                                     SpeedItemsV2(
                                         speed = playbackSettings.speed,
                                         onChoose = ::choosePlaybackSpeed,
-                                        onSelected = {},
+                                        onSelected = { moreMenuExpanded = false; morePage = PlayerMorePageV2.MAIN },
                                         modifier = Modifier.width(260.dp),
                                     )
                                 }
                                 PlayerMorePageV2.QUALITY -> {
-                                    DropdownMenuItem(
-                                        text = { Text("返回更多") },
-                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBackIos, contentDescription = null) },
-                                        onClick = { morePage = PlayerMorePageV2.MAIN },
-                                    )
+                                    PlayerMenuHeadingV2("清晰度") { morePage = PlayerMorePageV2.MAIN }
                                     session.media.variants.forEach { variant ->
                                         DropdownMenuItem(
-                                            text = { Text(variant.label) },
+                                            text = {
+                                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                                    Text(variant.shortLabel, fontWeight = FontWeight.SemiBold)
+                                                    val details = variant.label.substringAfter(" · ", "").trim()
+                                                    if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            },
                                             trailingIcon = { if (variant.label == session.media.variantLabel) Icon(Icons.Filled.Check, contentDescription = "当前清晰度") },
                                             onClick = {
                                                 viewModel.selectFullscreenVariant(variant.label)
@@ -1113,23 +1127,32 @@ fun FullscreenPlayerScreenV2(
                                     }
                                 }
                                 PlayerMorePageV2.SLEEP -> {
+                                    PlayerMenuHeadingV2("定时关闭") { morePage = PlayerMorePageV2.MAIN }
                                     DropdownMenuItem(
-                                        text = { Text("返回更多") },
-                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBackIos, contentDescription = null) },
-                                        onClick = { morePage = PlayerMorePageV2.MAIN },
+                                        text = { Text("不开启") },
+                                        trailingIcon = { if (!feedState.stopAtEndOfEpisode && sleepMinutes == 0) Icon(Icons.Filled.Check, contentDescription = null) },
+                                        onClick = { sleepMinutes = 0; sleepEndClock = ""; viewModel.setStopAtEndOfEpisode(false); moreMenuExpanded = false; morePage = PlayerMorePageV2.MAIN },
                                     )
-                                    listOf(0, 15, 30, 60, 90).forEach { minutes ->
+                                    DropdownMenuItem(
+                                        text = { Text("播完本集") },
+                                        trailingIcon = { if (feedState.stopAtEndOfEpisode) Icon(Icons.Filled.Check, contentDescription = null) },
+                                        onClick = { sleepMinutes = 0; sleepEndClock = ""; viewModel.setStopAtEndOfEpisode(true); moreMenuExpanded = false; morePage = PlayerMorePageV2.MAIN },
+                                    )
+                                    listOf(15, 30, 60, 90).forEach { minutes ->
                                         DropdownMenuItem(
-                                            text = { Text(if (minutes == 0) "不开启" else "$minutes 分钟") },
-                                            trailingIcon = { if (sleepMinutes == minutes) Icon(Icons.Filled.Check, contentDescription = "当前定时") },
-                                            onClick = { sleepMinutes = minutes; moreMenuExpanded = false; morePage = PlayerMorePageV2.MAIN },
+                                            text = { Text("$minutes 分钟") },
+                                            trailingIcon = { if (!feedState.stopAtEndOfEpisode && sleepMinutes == minutes) Icon(Icons.Filled.Check, contentDescription = null) },
+                                            onClick = {
+                                                viewModel.setStopAtEndOfEpisode(false)
+                                                sleepMinutes = minutes
+                                                val end = System.currentTimeMillis() + minutes * 60_000L
+                                                val calendar = java.util.Calendar.getInstance().apply { timeInMillis = end }
+                                                sleepEndClock = String.format(java.util.Locale.ROOT, "%02d:%02d", calendar.get(java.util.Calendar.HOUR_OF_DAY), calendar.get(java.util.Calendar.MINUTE))
+                                                moreMenuExpanded = false
+                                                morePage = PlayerMorePageV2.MAIN
+                                            },
                                         )
                                     }
-                                    androidx.compose.material3.HorizontalDivider()
-                                    DropdownMenuItem(
-                                        text = { Text(if (feedState.stopAtEndOfEpisode) "播完本集后停止：开" else "播完本集后停止：关") },
-                                        onClick = { viewModel.setStopAtEndOfEpisode(!feedState.stopAtEndOfEpisode) },
-                                    )
                                 }
                             }
                         }
@@ -1799,4 +1822,15 @@ private fun BatteryGlyphV2(percent: Int, charging: Boolean) {
             drawPath(bolt, Color(0xFF202020))
         }
     }
+}
+
+
+@Composable
+private fun PlayerMenuHeadingV2(title: String, onBack: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(title, fontWeight = FontWeight.SemiBold) },
+        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBackIos, contentDescription = "返回", modifier = Modifier.size(16.dp)) },
+        onClick = onBack,
+    )
+    androidx.compose.material3.HorizontalDivider()
 }
