@@ -154,6 +154,18 @@ class PreparedMediaStream internal constructor(
                 (it.height == 0 || height == 0 || it.height == height)
         }?.label ?: definition.ifBlank { "自动" }
 
+    val shortVariantLabel: String
+        get() = variants.firstOrNull {
+            it.definition == definition && it.codec == codec &&
+                (it.width == 0 || width == 0 || it.width == width) &&
+                (it.height == 0 || height == 0 || it.height == height)
+        }?.shortLabel ?: run {
+            val raw = definition.trim()
+            val dimension = Regex("""(\\d{3,4})""").find(raw)?.groupValues?.get(1)?.toIntOrNull()
+                ?: maxOf(width, height).takeIf { it > 0 }
+            dimension?.let { "${it}P" } ?: raw.takeIf { it.isNotBlank() }?.uppercase(java.util.Locale.ROOT) ?: "自动"
+        }
+
     override fun toString(): String =
         "PreparedMediaStream(episodeId=$episodeId, streamId=$streamId, playbackUrl=[REDACTED], protected=$isProtected, definition=$definition, codec=$codec, size=" +
             width + "x" + height + ", durationMs=$durationMs, variants=${variants.size})"
