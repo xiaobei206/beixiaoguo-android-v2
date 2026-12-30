@@ -333,7 +333,6 @@ fun FullscreenPlayerScreenV2(
         onDispose { active?.close() }
     }
     BackHandler(enabled = episodesVisible && isTablet) { episodesVisible = false }
-    BackHandler(enabled = searchDialogVisible) { closePlayerSearch() }
 
     val sendHandoff: (HandoffDeviceV2) -> Unit = { target ->
         val network = activeHandoffNetwork
