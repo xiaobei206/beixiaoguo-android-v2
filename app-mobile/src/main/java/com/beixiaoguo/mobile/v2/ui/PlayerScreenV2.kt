@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -178,7 +179,7 @@ import com.beixiaoguo.mobile.v2.*
 import com.beixiaoguo.mobile.v2.secureArtworkUrl
 import com.beixiaoguo.player.v2.PlaybackStatus
 
-private enum class PlayerMorePageV2 { MAIN, SPEED, QUALITY, SLEEP }
+private enum class PlayerMorePageV2 { MAIN, TOOLS, SPEED, QUALITY, SLEEP }
 
 private sealed interface PlayerTouchOutcomeV2 {
     data object Up : PlayerTouchOutcomeV2
@@ -858,7 +859,9 @@ fun FullscreenPlayerScreenV2(
         }
         if (controlsVisible) {
             Column(
-                Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().background(Color.Black.copy(alpha = 0.58f)).padding(12.dp),
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding()
+                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.58f), Color.Transparent)))
+                    .padding(horizontal = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val showClock = isLandscape || (isTablet && !episodesVisible)
@@ -971,6 +974,7 @@ fun FullscreenPlayerScreenV2(
                             Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Color.White)
                         }
                         DropdownMenu(
+                            modifier = Modifier.widthIn(min = 176.dp, max = 264.dp).heightIn(max = 440.dp),
                             expanded = moreMenuExpanded,
                             onDismissRequest = { moreMenuExpanded = false; morePage = PlayerMorePageV2.MAIN },
                         ) {
@@ -992,6 +996,34 @@ fun FullscreenPlayerScreenV2(
                                         onClick = { morePage = PlayerMorePageV2.SLEEP },
                                     )
                                     DropdownMenuItem(
+                                        text = { Text("自动连播") },
+                                        trailingIcon = { androidx.compose.material3.Switch(checked = playbackSettings.autoplay, onCheckedChange = { onToggleAutoplay() }) },
+                                        onClick = onToggleAutoplay,
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("弹幕") },
+                                        trailingIcon = { androidx.compose.material3.Switch(checked = danmakuEnabled, onCheckedChange = { onToggleDanmaku() }) },
+                                        onClick = onToggleDanmaku,
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (isFavorite) "取消收藏" else "收藏") },
+                                        onClick = { moreMenuExpanded = false; onToggleFavorite() },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("剧集详情") },
+                                        onClick = { moreMenuExpanded = false; onOpenSeries() },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("更多工具…") },
+                                        onClick = { morePage = PlayerMorePageV2.TOOLS },
+                                    )
+                                }
+                                PlayerMorePageV2.TOOLS -> {
+                                    DropdownMenuItem(
+                                        text = { Text("‹ 返回更多") },
+                                        onClick = { morePage = PlayerMorePageV2.MAIN },
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text("播中搜索") },
                                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                                         onClick = { moreMenuExpanded = false; searchDialogVisible = true },
@@ -1002,19 +1034,13 @@ fun FullscreenPlayerScreenV2(
                                         onClick = { moreMenuExpanded = false; handoffDialogVisible = true },
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("自动连播") },
-                                        trailingIcon = { androidx.compose.material3.Switch(checked = playbackSettings.autoplay, onCheckedChange = { onToggleAutoplay() }) },
-                                        onClick = onToggleAutoplay,
+                                        text = { Text("播放实验室") },
+                                        onClick = { moreMenuExpanded = false; playbackLabVisible = true },
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("弹幕") },
-                                        trailingIcon = { androidx.compose.material3.Switch(checked = danmakuEnabled, onCheckedChange = { onToggleDanmaku() }) },
-                                        onClick = onToggleDanmaku,
+                                        text = { Text("检查更新") },
+                                        onClick = { moreMenuExpanded = false; onCheckUpdate() },
                                     )
-                                    DropdownMenuItem(text = { Text(if (isFavorite) "取消收藏" else "收藏") }, onClick = { moreMenuExpanded = false; onToggleFavorite() })
-                                    DropdownMenuItem(text = { Text("剧集详情") }, onClick = { moreMenuExpanded = false; onOpenSeries() })
-                                    DropdownMenuItem(text = { Text("播放实验室") }, onClick = { moreMenuExpanded = false; playbackLabVisible = true })
-                                    DropdownMenuItem(text = { Text("检查更新") }, onClick = { moreMenuExpanded = false; onCheckUpdate() })
                                     androidx.compose.material3.HorizontalDivider()
                                     DropdownMenuItem(
                                         text = { Text(if (statsVisible) "关闭 Stats for nerds" else "Stats for nerds") },
@@ -1133,7 +1159,8 @@ fun FullscreenPlayerScreenV2(
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .then(if (isLandscape || isTablet) Modifier.navigationBarsPadding() else Modifier)
-                    .background(Color.Black.copy(alpha = 0.62f)).padding(12.dp),
+                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.70f))))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FullscreenSeekBarOverlay(

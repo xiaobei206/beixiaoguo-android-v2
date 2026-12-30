@@ -76,12 +76,14 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.beixiaoguo.domain.v2.DanmakuMessageV2
 import com.beixiaoguo.domain.v2.WorkCardV2
 import com.beixiaoguo.player.v2.PlaybackPosition
@@ -251,6 +253,13 @@ fun FeedScreen(
     }
 }
 
+internal fun shouldShowFeedCoverV2(
+    coverAvailable: Boolean,
+    firstFrameRendered: Boolean,
+    hasEverRenderedFirstFrame: Boolean,
+    hideFeedChrome: Boolean,
+): Boolean = coverAvailable && !firstFrameRendered && !hasEverRenderedFirstFrame && !hideFeedChrome
+
 @Composable
 private fun FeedVideoPage(
     card: WorkCardV2,
@@ -283,6 +292,14 @@ private fun FeedVideoPage(
     onPositionNow: () -> Long,
 ) {
     val coverUrl = remember(card.coverUrl) { secureArtworkUrl(card.coverUrl) }
+    val context = LocalContext.current
+    val coverRequest = remember(card.hardKey, coverUrl) {
+        ImageRequest.Builder(context).data(coverUrl).crossfade(false).build()
+    }
+    var hasEverRenderedFirstFrame by remember(card.hardKey) { mutableStateOf(firstFrameRendered) }
+    LaunchedEffect(card.hardKey, firstFrameRendered) {
+        if (firstFrameRendered) hasEverRenderedFirstFrame = true
+    }
     var activeTextureView by remember(card.hardKey) { mutableStateOf<TextureView?>(null) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (isCurrent || isNext) {
@@ -307,9 +324,14 @@ private fun FeedVideoPage(
                 },
             )
         }
-        if (coverUrl.isNotBlank() && !firstFrameRendered && !hideFeedChrome) {
+        if (shouldShowFeedCoverV2(
+                coverAvailable = coverUrl.isNotBlank(),
+                firstFrameRendered = firstFrameRendered,
+                hasEverRenderedFirstFrame = hasEverRenderedFirstFrame,
+                hideFeedChrome = hideFeedChrome,
+            )) {
             AsyncImage(
-                model = coverUrl,
+                model = coverRequest,
                 contentDescription = card.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
