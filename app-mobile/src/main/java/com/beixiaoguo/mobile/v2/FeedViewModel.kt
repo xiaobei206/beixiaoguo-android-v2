@@ -1532,14 +1532,14 @@ class FeedViewModel(
                 val latest = mutableState.value
                 if (latest.cards.getOrNull(latest.currentIndex)?.hardKey != currentKey) break
                 requestPrepared(card)
-                var prepared: PreparedFeedEpisode? = null
-                repeat(100) {
-                    if (!isActive) return@launch
-                    prepared = preparedByKey[card.hardKey]
-                    if (prepared != null) return@repeat
-                    delay(100L)
-                }
-                val item = prepared ?: continue
+                val item = withTimeoutOrNull(10_000L) {
+                    var found: PreparedFeedEpisode? = null
+                    while (found == null && isActive) {
+                        found = preparedByKey[card.hardKey]
+                        if (found == null) delay(100L)
+                    }
+                    found
+                } ?: continue
                 if (item.media.streamId.isNotBlank() && isActive) {
                     runCatching { player.prefetchMediaPrefix(item.media, maxBytes) }
                 }
