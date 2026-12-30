@@ -79,6 +79,8 @@ data class PlaybackLabConfig(
     val profileId: String = PlaybackLabPreset.DEFAULT.id,
     /** Core V2 native Range cache cap per stream; 0 disables and 8 MiB is the maximum. */
     val coreRangeCacheLimitMiB: Int = 4,
+    /** Per-network preferred quality; blank means automatic best available. */
+    val preferredVariantLabel: String = "",
     /** Set after the legacy library profile has been migrated into PlaybackLabStore. */
     val settingsMigrationComplete: Boolean = false,
     val prewarmEnabled: Boolean = true,
@@ -115,6 +117,7 @@ data class PlaybackLabConfig(
     fun normalized(): PlaybackLabConfig = copy(
         profileId = if (PlaybackLabPreset.values().any { it.id == profileId }) profileId else PlaybackLabPreset.CUSTOM.id,
         coreRangeCacheLimitMiB = coreRangeCacheLimitMiB.coerceIn(0, 8),
+        preferredVariantLabel = preferredVariantLabel.trim().take(80),
         delaySeconds = delaySeconds.coerceIn(0, 60),
         // Keep persisted/model range compatible with old configs; FeedViewModel caps actual prewarm depth at 3.
         resourceDepth = resourceDepth.coerceIn(1, 20),
@@ -143,6 +146,7 @@ data class PlaybackLabConfig(
         .put("schemaVersion", 10)
         .put("profileId", profileId)
         .put("coreRangeCacheLimitMiB", coreRangeCacheLimitMiB)
+        .put("preferredVariantLabel", preferredVariantLabel)
         .put("settingsMigrationComplete", settingsMigrationComplete)
         .put("prewarmEnabled", prewarmEnabled)
         .put("delaySeconds", delaySeconds)
@@ -240,6 +244,7 @@ data class PlaybackLabConfig(
             return base.copy(
                 profileId = id,
                 coreRangeCacheLimitMiB = json.optInt("coreRangeCacheLimitMiB", base.coreRangeCacheLimitMiB),
+                preferredVariantLabel = json.optString("preferredVariantLabel", base.preferredVariantLabel),
                 settingsMigrationComplete = json.optBoolean("settingsMigrationComplete", base.settingsMigrationComplete),
                 prewarmEnabled = json.optBoolean("prewarmEnabled", base.prewarmEnabled),
                 delaySeconds = json.optInt("delaySeconds", base.delaySeconds),
