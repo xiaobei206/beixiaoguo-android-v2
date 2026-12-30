@@ -71,6 +71,8 @@ class PlayerViewModel(
                         activePlaying -> PlaybackStatus.PLAYING
                         snapshot.activePlayWhenReady &&
                             snapshot.activeState == androidx.media3.common.Player.STATE_BUFFERING -> PlaybackStatus.BUFFERING
+                        snapshot.activePlayWhenReady &&
+                            snapshot.activeState == androidx.media3.common.Player.STATE_READY -> PlaybackStatus.PLAYING
                         else -> PlaybackStatus.PAUSED
                     }
                     val currentState = uiState.value
@@ -261,6 +263,7 @@ class PlayerViewModel(
                 runCatching { releaseMediaStream(replacement.streamId) }
                 return@launch
             }
+            replacement.inheritCacheScopeFrom(current)
             fallbackAttemptedKey = null
             pool.stopActiveIfBound(key)
             startActive(key, replacement, resumePosition)
@@ -305,6 +308,7 @@ class PlayerViewModel(
                     playback.updateUiState { it.copy(errorMessage = "Core 未提供可用的 AVC 降级变体。") }
                     return@launch
                 }
+                fallback.inheritCacheScopeFrom(previous)
                 pool.stopActiveIfBound(key)
                 startActive(key, fallback, resumePosition, resetFallbackBudget = false)
                 onActiveMediaReplaced?.invoke(key, fallback)

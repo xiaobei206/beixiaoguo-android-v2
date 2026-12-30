@@ -235,7 +235,20 @@ private fun buildHumanRuntimeSummaryV2(context: Context, raw: String): List<Pair
         }
         return if (found) sum else null
     }
-    // Streams are the per-stream counters; summing them avoids showing only the last stream.
+    fun maxStreamLong(key: String): Long? {
+        if (streams == null || streams.length() == 0) return null
+        var maximum = Long.MIN_VALUE
+        var found = false
+        for (i in 0 until streams.length()) {
+            val value = streams.optJSONObject(i)?.optLong(key, -1L) ?: -1L
+            if (value >= 0L) {
+                maximum = maxOf(maximum, value)
+                found = true
+            }
+        }
+        return if (found) maximum else null
+    }
+    // Byte counters are aggregate totals; Range limit is a per-stream cap, never a sum.
     val cachedBytes = sumStreamLong("range_cache_bytes")
         ?: range?.optLong("cached_bytes", -1L)?.takeIf { it >= 0L }
         ?: proxy?.optLong("range_cache_bytes", -1L)?.takeIf { it >= 0L }
@@ -245,8 +258,8 @@ private fun buildHumanRuntimeSummaryV2(context: Context, raw: String): List<Pair
     val rangeMisses = sumStreamLong("range_cache_misses")
         ?: range?.optLong("misses", -1L)?.takeIf { it >= 0L }
         ?: proxy?.optLong("range_cache_misses", -1L)?.takeIf { it >= 0L }
-    val actualRangeLimitBytes = sumStreamLong("range_cache_limit_bytes")
-        ?: proxy?.optLong("range_cache_per_stream_limit_bytes", -1L)?.takeIf { it >= 0L }
+    val actualRangeLimitBytes = proxy?.optLong("range_cache_per_stream_limit_bytes", -1L)?.takeIf { it >= 0L }
+        ?: maxStreamLong("range_cache_limit_bytes")
         ?: proxy?.optLong("range_cache_limit_bytes", -1L)?.takeIf { it >= 0L }
     val configuredRangeLimitBytes = root.optLong("coreRangeCacheLimitConfiguredBytes", -1L).takeIf { it >= 0L }
     val globalCacheUsedBytes = proxy?.optLong("range_cache_total_bytes", -1L)?.takeIf { it >= 0L }

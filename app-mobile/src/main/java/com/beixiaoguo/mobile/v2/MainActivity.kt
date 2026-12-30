@@ -211,8 +211,19 @@ class MainActivity : ComponentActivity() {
         val app = application as BeixiaoguoMobileApp
 
         var lastNetworkHandle: Long? = manager.activeNetwork?.networkHandle
+        var lastPublishedProfile: Pair<Boolean, Long?>? = null
+        val publishLock = Any()
 
         fun publish(isWifi: Boolean, networkHandle: Long?) {
+            val profile = isWifi to networkHandle
+            val isNewProfile = synchronized(publishLock) {
+                if (profile == lastPublishedProfile) false
+                else {
+                    lastPublishedProfile = profile
+                    true
+                }
+            }
+            if (!isNewProfile) return
             val sequence = networkProfileSequence.incrementAndGet()
             lifecycleScope.launch {
                 runCatching { app.awaitLibraryReady() }

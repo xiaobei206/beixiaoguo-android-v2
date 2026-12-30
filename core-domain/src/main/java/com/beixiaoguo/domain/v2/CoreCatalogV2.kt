@@ -36,10 +36,8 @@ class CoreCatalogV2(
         require(normalized.length <= 256) { "Search text is too long." }
         require(cursor.length <= 1024) { "Search cursor is too long." }
 
-        // Use the stable SearchCatalog ABI. The pinned Android AAR sends the
-        // SearchCatalogWithOptions argument as "optionsJSON", while ABI v2 reads
-        // "options_json"; that casing mismatch makes every options-based search fail
-        // before the request reaches the catalog backend.
+        // Keep default paged search on SearchCatalog. The Rust client also maps
+        // documented camelCase argument aliases (including optionsJSON) to snake_case.
         return CatalogPayloadParserV2.parseCatalogPage(
             gateway.searchCatalog(normalized, cursor, pageSize.coerceIn(1, 50))
         )

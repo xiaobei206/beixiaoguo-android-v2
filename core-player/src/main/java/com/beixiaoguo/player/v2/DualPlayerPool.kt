@@ -540,13 +540,22 @@ class DualPlayerPool(
         if (requireFirstFrame && !warm.firstFrameRendered) return false
         val switchStartedNanos = System.nanoTime()
         val oldActive = activeSlot
-        val previousKey = oldActive.boundKey
         oldActive.player.playWhenReady = false
         oldActive.player.pause()
         oldActive.player.volume = 0f
         oldActive.player.setAudioAttributes(mediaAudioAttributes, false)
         oldActive.isActiveRole = false
         oldActive.firstFrameRendered = false
+        // Retire the old binding before the delayed stop so rapid swipe-back cannot promote it.
+        oldActive.boundKey = ""
+        oldActive.boundStreamId = ""
+        oldActive.boundEpisodeId = ""
+        oldActive.cacheWorkId = ""
+        oldActive.cacheEpisodeIndex = 0
+        oldActive.errorClass = ""
+        oldActive.errorCode = 0
+        oldActive.videoWidth = 0
+        oldActive.videoHeight = 0
         warm.isActiveRole = true
         activeSlot = warm
         warmupSlot = oldActive
@@ -565,18 +574,10 @@ class DualPlayerPool(
         lastSwitchLatencyMs = ((System.nanoTime() - switchStartedNanos) / 1_000_000L).coerceAtLeast(0L)
         cacheScope.launch(Dispatchers.Main) {
             delay(80L)
-            if (warmupSlot === oldActive && oldActive.boundKey == previousKey) {
+            // Never clear a slot that was rebound for a newer warmup during this grace period.
+            if (warmupSlot === oldActive && oldActive.boundKey.isBlank()) {
                 oldActive.player.stop()
                 oldActive.player.clearMediaItems()
-                oldActive.boundKey = ""
-                oldActive.boundStreamId = ""
-                oldActive.boundEpisodeId = ""
-                oldActive.cacheWorkId = ""
-                oldActive.cacheEpisodeIndex = 0
-                oldActive.errorClass = ""
-                oldActive.errorCode = 0
-                oldActive.videoWidth = 0
-                oldActive.videoHeight = 0
                 publishSnapshot()
             }
         }

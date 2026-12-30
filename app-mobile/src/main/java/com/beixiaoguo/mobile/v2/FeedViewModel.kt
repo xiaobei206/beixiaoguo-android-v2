@@ -568,12 +568,7 @@ class FeedViewModel(
 
     /** Clears pre-resolved feed streams but leaves the active playback stream untouched. */
     fun clearPrewarmedResources() {
-        resourcePrewarmJob?.cancel()
-        resourcePrewarmJob = null
-        resourcePrewarmTargetKey = ""
-        homeFeedBodyPrefetchJob?.cancel()
-        homeFeedBodyPrefetchJob = null
-        homeFeedBodyPrefetchTargetKey = ""
+        cancelFeedPrefetchJobs()
         mediaPrefetchJobs.values.forEach { it.cancel() }
         mediaPrefetchJobs.clear()
         starterPersistJobs.values.forEach { it.cancel() }
@@ -648,9 +643,7 @@ class FeedViewModel(
             player.isActiveBinding(previous.logicalKey, previous.media.streamId)
         ) player.currentPositionMs() else 0L
         player.pauseForBackground()
-        resourcePrewarmJob?.cancel()
-        resourcePrewarmJob = null
-        resourcePrewarmTargetKey = ""
+        cancelFeedPrefetchJobs()
         if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
         fullscreenJob?.cancel()
         val generation = ++fullscreenGeneration
@@ -749,14 +742,9 @@ class FeedViewModel(
     /** Stop the home feed whenever another tab or the detail/player surface owns the UI. */
     fun onFeedVisibilityChanged(visible: Boolean) {
         feedVisible = visible
+        if (!visible) cancelFeedPrefetchJobs()
         if (mutableFullscreenPlayback.value != null) return
         if (!visible) {
-            resourcePrewarmJob?.cancel()
-            resourcePrewarmJob = null
-            resourcePrewarmTargetKey = ""
-            homeFeedBodyPrefetchJob?.cancel()
-            homeFeedBodyPrefetchJob = null
-            homeFeedBodyPrefetchTargetKey = ""
             feedWasPlayingBeforeHidden = player.uiState.value.isPlaying
             player.pauseForBackground()
         } else {
@@ -987,6 +975,7 @@ class FeedViewModel(
     fun loadDetailAndStartFullscreen(card: WorkCardV2) {
         // Preserve the active prepared stream when the tapped card is already playing in the feed.
         loadDetailJob?.cancel()
+        cancelFeedPrefetchJobs()
         val initialPrepared = preparedByKey[card.hardKey]
         val canHandoffWithoutRestart = initialPrepared != null &&
             player.isActiveBinding(card.hardKey, initialPrepared.media.streamId)
@@ -1523,7 +1512,7 @@ class FeedViewModel(
         ) lab.homeFeedBodyDepth.coerceIn(0, 8) else 0
         val capMiB = lab.homeFeedBodyCapMiB.coerceIn(0, 128)
         val upcoming = cards.drop(currentIndex + 1).take(depth)
-        if (depth == 0 || capMiB == 0 || upcoming.isEmpty()) {
+        if (depth == 0 || upcoming.isEmpty()) {
             homeFeedBodyPrefetchJob?.cancel()
             homeFeedBodyPrefetchJob = null
             homeFeedBodyPrefetchTargetKey = ""
@@ -1743,11 +1732,30 @@ class FeedViewModel(
     }
 
     private fun isWithinWindow(key: String): Boolean {
+        if (mutableFullscreenPlayback.value != null || !feedVisible) return false
         val snapshot = mutableState.value
         val current = snapshot.cards.getOrNull(snapshot.currentIndex)?.hardKey
-        val depth = effectiveFeedResourceDepth()
+        val depth = retainedFeedForwardDepth()
         val upcomingKeys = snapshot.cards.drop(snapshot.currentIndex + 1).take(depth).map { it.hardKey }.toSet()
         return key == current || key in upcomingKeys
+    }
+
+    private fun retainedFeedForwardDepth(): Int {
+        val lab = playbackLabStore.activeConfig.normalized()
+        val bodyDepth = if (
+            lab.cacheEngine == com.beixiaoguo.player.v2.CacheEngineMode.DIRECT_RAM &&
+            lab.ramCacheEnabled
+        ) lab.homeFeedBodyDepth.coerceIn(0, 8) else 0
+        return maxOf(effectiveFeedResourceDepth(), bodyDepth)
+    }
+
+    private fun cancelFeedPrefetchJobs() {
+        resourcePrewarmJob?.cancel()
+        resourcePrewarmJob = null
+        resourcePrewarmTargetKey = ""
+        homeFeedBodyPrefetchJob?.cancel()
+        homeFeedBodyPrefetchJob = null
+        homeFeedBodyPrefetchTargetKey = ""
     }
 
     private fun maybeLoadMore() {
@@ -1788,7 +1796,7 @@ class FeedViewModel(
     private fun cleanupOutsideWindow() {
         val snapshot = mutableState.value
         val currentKey = snapshot.cards.getOrNull(snapshot.currentIndex)?.hardKey
-        val depth = effectiveFeedResourceDepth()
+        val depth = retainedFeedForwardDepth()
         val upcomingKeys = snapshot.cards.drop(snapshot.currentIndex + 1).take(depth).map { it.hardKey }
         releaseEverythingExcept(setOfNotNull(currentKey) + upcomingKeys)
     }

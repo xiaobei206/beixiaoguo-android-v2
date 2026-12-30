@@ -1,5 +1,7 @@
 package com.beixiaoguo.mobile.v2
 
+import androidx.media3.common.Player
+import com.beixiaoguo.player.v2.PlaybackStatus
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -86,5 +88,14 @@ class FeedScreenV2Test {
                 hideFeedChrome = true,
             ),
         )
+    }
+
+    @Test
+    fun pausedPlayButtonOnlyShowsForTheActiveExplicitlyPausedCard() {
+        assertTrue(shouldShowFeedPausedPlayButtonV2(true, false, PlaybackStatus.PAUSED, Player.STATE_READY, true, false))
+        assertFalse(shouldShowFeedPausedPlayButtonV2(false, false, PlaybackStatus.PAUSED, Player.STATE_READY, true, false))
+        assertFalse(shouldShowFeedPausedPlayButtonV2(true, true, PlaybackStatus.PAUSED, Player.STATE_READY, true, false))
+        assertFalse(shouldShowFeedPausedPlayButtonV2(true, false, PlaybackStatus.PLAYING, Player.STATE_READY, true, false))
+        assertFalse(shouldShowFeedPausedPlayButtonV2(true, false, PlaybackStatus.PAUSED, Player.STATE_READY, true, true))
     }
 }

@@ -496,6 +496,7 @@ class TvViewModel(
                 }
                 val workCard = snapshot.selectedCard ?: detail.card
                 val cardKey = workCard.hardKey
+                media.setCacheScope(cardKey, episode.index)
                 val key = "tv:" + cardKey + "#" + episode.id
                 val oldKey = currentPlayerKey
                 if (oldKey.isNotBlank()) pool.stopActiveIfBound(oldKey)
@@ -635,6 +636,7 @@ class TvViewModel(
                     resolved = null
                     return@launch
                 }
+                replacement.inheritCacheScopeFrom(oldMedia)
                 pool.stopActiveIfBound(key)
                 currentMedia = replacement
                 activeTextureView?.let { pool.bindTextureForKey(key, it) }
@@ -718,6 +720,7 @@ class TvViewModel(
                     resolved = null
                     return@launch
                 }
+                fallback.inheritCacheScopeFrom(oldMedia)
                 pool.stopActiveIfBound(key)
                 currentMedia = fallback
                 activeTextureView?.let { pool.bindTextureForKey(key, it) }

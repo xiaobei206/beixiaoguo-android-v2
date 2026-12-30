@@ -113,6 +113,7 @@ fun FeedScreen(
     )
     var pagerRestored by remember { mutableStateOf(false) }
     var resumeAfterFeedScrub by remember { mutableStateOf(false) }
+    var feedScrubbing by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.selectedChannel, state.cards.firstOrNull()?.hardKey) {
         pagerRestored = false
@@ -186,6 +187,14 @@ fun FeedScreen(
                     }
                     val playingCard = ownsActiveSlot &&
                         (playbackState.isPlaying || playbackState.status == PlaybackStatus.BUFFERING)
+                    val showPausedPlayButton = shouldShowFeedPausedPlayButtonV2(
+                        ownsActiveSlot = ownsActiveSlot,
+                        activePlayWhenReady = snapshot.activePlayWhenReady,
+                        playbackStatus = playbackState.status,
+                        activeState = snapshot.activeState,
+                        firstFrameRendered = firstFrameRendered,
+                        isFeedScrubbing = feedScrubbing,
+                    )
                     FeedVideoPage(
                         card = card,
                         isCurrent = isCurrent,
@@ -204,6 +213,7 @@ fun FeedScreen(
                         danmakuEnabled = state.playbackSettings.danmakuEnabled,
                         positionFlow = viewModel.position,
                         isPlaying = playingCard,
+                        showPausedPlayButton = showPausedPlayButton,
                         onSwitchQuality = viewModel::cycleQuality,
                         onToggleFavorite = { viewModel.toggleFavorite(card) },
                         onToggleFollowing = { viewModel.toggleFollowing(card) },
@@ -212,6 +222,7 @@ fun FeedScreen(
                         onNotInterested = { viewModel.markNotInterested(card) },
                         onSeek = viewModel::seekFeed,
                         onScrubbing = { scrubbing ->
+                            feedScrubbing = scrubbing
                              if (scrubbing) {
                                  resumeAfterFeedScrub = viewModel.playbackUiState.value.isPlaying
                                  viewModel.setFeedScrubbing(true)
@@ -273,6 +284,20 @@ internal fun shouldShowFeedCoverV2(
 ): Boolean = coverAvailable && !firstFrameRendered && !hasEverRenderedFirstFrame &&
     !hideFeedChrome && (!isMediaReady || mediaReadyGraceElapsed)
 
+internal fun shouldShowFeedPausedPlayButtonV2(
+    ownsActiveSlot: Boolean,
+    activePlayWhenReady: Boolean,
+    playbackStatus: PlaybackStatus,
+    activeState: Int,
+    firstFrameRendered: Boolean,
+    isFeedScrubbing: Boolean,
+): Boolean = ownsActiveSlot &&
+    !activePlayWhenReady &&
+    playbackStatus == PlaybackStatus.PAUSED &&
+    activeState != Player.STATE_IDLE &&
+    firstFrameRendered &&
+    !isFeedScrubbing
+
 @Composable
 private fun FeedVideoPage(
     card: WorkCardV2,
@@ -292,6 +317,7 @@ private fun FeedVideoPage(
     danmakuEnabled: Boolean,
     positionFlow: StateFlow<PlaybackPosition>,
     isPlaying: Boolean,
+    showPausedPlayButton: Boolean,
     onSwitchQuality: () -> Unit,
     onToggleFavorite: () -> Unit,
     onToggleFollowing: () -> Unit,
@@ -376,7 +402,7 @@ private fun FeedVideoPage(
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(Modifier.fillMaxSize()) {
-            if (isCurrent && !isPlaying && firstFrameRendered) {
+            if (showPausedPlayButton) {
                 Surface(
                     onClick = onTogglePlayback,
                     modifier = Modifier.align(Alignment.Center).size(72.dp),

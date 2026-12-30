@@ -143,6 +143,11 @@ class PreparedMediaStream internal constructor(
         cacheEpisodeIndex = episodeIndex.coerceAtLeast(0)
     }
 
+    /** Copies the non-secret eviction identity when Core resolves a replacement for the same episode. */
+    fun inheritCacheScopeFrom(previous: PreparedMediaStream) {
+        setCacheScope(previous.cacheWorkId, previous.cacheEpisodeIndex)
+    }
+
     /** Stable, non-secret cache scope shared by playback, prefetch and cold-start import/export. */
     val cacheScopeKey: String
         get() = "${cacheWorkId}#${cacheEpisodeIndex}|${variantLabel.take(80).ifBlank { "auto" }}"
