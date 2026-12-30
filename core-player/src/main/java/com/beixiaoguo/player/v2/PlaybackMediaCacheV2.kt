@@ -463,9 +463,15 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
 
     fun snapshot(resourceEntries: Int, resourceBytesEstimate: Long): PlaybackLabStats {
         refreshRamBudget()
-        val diskUsed = synchronized(diskCacheLock) {
-            if (cacheDelegate.isInitialized()) runCatching { cacheDelegate.value.cacheSpace }.getOrDefault(0L) else 0L
+        val diskStats = synchronized(diskCacheLock) {
+            val initialized = cacheDelegate.isInitialized()
+            val usedBytes = if (initialized) {
+                runCatching { cacheDelegate.value.cacheSpace }.getOrDefault(0L)
+            } else 0L
+            initialized to usedBytes
         }
+        val initialized = diskStats.first
+        val diskUsed = diskStats.second
         val status = when {
             diskError.isNotBlank() -> "缓存异常：已回退直读 HTTPS"
             config.diskLimitMiB <= 0 -> "容量为 0：磁盘缓存已停用"
