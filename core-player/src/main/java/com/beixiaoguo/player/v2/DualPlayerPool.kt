@@ -456,14 +456,8 @@ class DualPlayerPool(
         }
         if (slot.isActiveRole) LivePlaybackMetricsV2.beginEpisode(media.episodeId)
         val upstreamFactory = DefaultDataSource.Factory(appContext, httpFactory)
-        val dataSource = mediaCache.wrap(
-            upstream = upstreamFactory,
-            sourceUrl = media.playbackUrl,
-            protected = media.isProtected,
-            headers = emptyMap(),
-            episodeScopeKey = media.cacheScopeKey,
-        )
-        val source: MediaSource = DefaultMediaSourceFactory(dataSource).createMediaSource(item)
+        // Core V2 owns per-stream Range caching; do not wrap the loopback proxy in a Kotlin byte cache.
+        val source: MediaSource = DefaultMediaSourceFactory(upstreamFactory).createMediaSource(item)
         slot.player.setMediaSource(source)
         texturesByKey[key]?.let { attachExclusively(slot, it) }
     }
@@ -472,14 +466,8 @@ class DualPlayerPool(
         val item = MediaItem.Builder().setMediaId(mediaIdTag).setUri(media.playbackUrl).build()
         val httpFactory = OkHttpDataSource.Factory(httpClient).setTransferListener(LivePlaybackMetricsV2)
         val upstreamFactory = DefaultDataSource.Factory(appContext, httpFactory)
-        val dataSource = mediaCache.wrap(
-            upstream = upstreamFactory,
-            sourceUrl = media.playbackUrl,
-            protected = media.isProtected,
-            headers = emptyMap(),
-            episodeScopeKey = media.cacheScopeKey,
-        )
-        val source = DefaultMediaSourceFactory(dataSource).createMediaSource(item)
+        // Core V2 owns per-stream Range caching; do not wrap the loopback proxy in a Kotlin byte cache.
+        val source = DefaultMediaSourceFactory(upstreamFactory).createMediaSource(item)
         activeSlot.player.addMediaSource(source)
     }
 
