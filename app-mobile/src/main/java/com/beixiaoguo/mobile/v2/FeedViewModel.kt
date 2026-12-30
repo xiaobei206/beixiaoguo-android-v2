@@ -284,7 +284,7 @@ class FeedViewModel(
         }
     }
 
-    fun refresh() {
+    fun refresh(resetPool: Boolean = false) {
         if (refreshInProgress) return
         refreshInProgress = true
         if (mutableState.value.cards.isEmpty()) restoreCachedSnapshot(selectedChannel)
@@ -292,6 +292,7 @@ class FeedViewModel(
             mutableState.value = mutableState.value.copy(loading = true, error = "", playbackError = "")
             try {
                 awaitLibraryReady()
+                if (resetPool) runCatching { gateway.resetNetworkPool() }
                 val page = catalog.discoverPage(selectedChannel)
                 val visibleItems = page.items.filter { it.hardKey !in libraryStore.notInterestedWorkIds.value }
                 persistHomeSnapshot(selectedChannel, visibleItems, 0)
@@ -314,7 +315,7 @@ class FeedViewModel(
             } catch (error: Exception) {
                 mutableState.value = mutableState.value.copy(
                     loading = false,
-                    error = "目录加载失败（" + error.javaClass.simpleName + "）",
+                    error = "目录加载失败（" + safeCatalogFailureSummary(error) + "）",
                 )
             } finally {
                 refreshInProgress = false
@@ -1085,7 +1086,9 @@ class FeedViewModel(
         onProgress("3/6 检查热搜榜与搜索词解析…")
         step("hot_search") {
             val raw = catalog.hotSearchJson()
-            val boards = CatalogPayloadParserV2.parseHotBoards(raw).size
+            val parsedBoards = CatalogPayloadParserV2.parseHotBoards(raw)
+            if (sampleCard == null) sampleCard = parsedBoards.firstOrNull()?.items?.firstOrNull()?.card
+            val boards = parsedBoards.size
             val terms = CatalogPayloadParserV2.parseHotTerms(raw).size
             val schema = CatalogPayloadParserV2.summarizePayloadSchema(raw)
             if (boards == 0 || terms == 0) {

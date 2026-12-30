@@ -144,7 +144,7 @@ fun FeedScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(state.error.ifBlank { "暂时没有内容" }, color = Color.White)
-                Button(onClick = viewModel::refresh) { Text("重试") }
+                Button(onClick = { viewModel.refresh(resetPool = true) }) { Text("重置网络并重试") }
             }
             else -> {
                 VerticalPager(

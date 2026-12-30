@@ -215,7 +215,9 @@ class MainActivity : ComponentActivity() {
             lifecycleScope.launch {
                 runCatching { app.awaitLibraryReady() }
                 if (sequence == networkProfileSequence.get()) {
+                    val changed = app.libraryStore.playbackSettings.value.activeNetworkIsWifi != isWifi
                     runCatching { app.libraryStore.setCurrentNetworkIsWifi(isWifi) }
+                    if (changed) runCatching { app.coreGateway.resetNetworkPool() }
                 }
             }
         }
