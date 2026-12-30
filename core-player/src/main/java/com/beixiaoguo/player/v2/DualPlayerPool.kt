@@ -207,9 +207,8 @@ class DualPlayerPool(
     fun updateFeedCacheWindow(keepWorkIds: Set<String>, unlimitedBack: Boolean) =
         mediaCache.setFeedWindow(keepWorkIds, unlimitedBack)
 
-    suspend fun prefetchMediaPrefix(media: PreparedMediaStream, maxBytes: Long): Long {
-        val upstreamFactory = DefaultDataSource.Factory(appContext, OkHttpDataSource.Factory(httpClient))
-        return mediaCache.prefetchRamPrefix(
+    suspend fun prefetchMediaPrefix(media: PreparedMediaStream, maxBytes: Long): Long =
+        mediaCache.prefetchRamPrefix(
             sourceUrl = media.playbackUrl,
             scopeKey = media.cacheScopeKey,
             maxBytes = maxBytes,
