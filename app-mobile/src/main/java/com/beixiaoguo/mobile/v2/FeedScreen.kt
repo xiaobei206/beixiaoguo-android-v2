@@ -54,7 +54,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.media3.common.Player
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -163,17 +165,23 @@ fun FeedScreen(
                         snapshot.activeKey == card.hardKey ||
                             (seamlessActiveForCard && snapshot.activeKey.startsWith("mobile:${card.hardKey}#"))
                     )
+                    val ownsWarmupSlot = snapshot.warmupKey == card.hardKey
                     val firstFrameRendered =
                         (ownsActiveSlot && snapshot.activeFirstFrameRendered) ||
-                        (isNext && snapshot.warmupKey == card.hardKey && snapshot.warmupFirstFrameRendered)
+                        (ownsWarmupSlot && snapshot.warmupFirstFrameRendered)
+                    val isMediaReady =
+                        (ownsActiveSlot && snapshot.activeState == Player.STATE_READY) ||
+                        (ownsWarmupSlot && snapshot.warmupState == Player.STATE_READY) ||
+                        viewModel.hasCachedFeedStartBytes(card.hardKey)
+                    val shouldMountTexture = kotlin.math.abs(page - pagerState.settledPage) <= 1
                     val videoWidth = when {
                         ownsActiveSlot -> snapshot.activeVideoWidth
-                        isNext && snapshot.warmupKey == card.hardKey -> snapshot.warmupVideoWidth
+                        ownsWarmupSlot -> snapshot.warmupVideoWidth
                         else -> 0
                     }
                     val videoHeight = when {
                         ownsActiveSlot -> snapshot.activeVideoHeight
-                        isNext && snapshot.warmupKey == card.hardKey -> snapshot.warmupVideoHeight
+                        ownsWarmupSlot -> snapshot.warmupVideoHeight
                         else -> 0
                     }
                     val playingCard = ownsActiveSlot &&
@@ -184,6 +192,8 @@ fun FeedScreen(
                         isNext = isNext,
                         hideFeedChrome = seamlessActiveForCard,
                         firstFrameRendered = firstFrameRendered,
+                        isMediaReady = isMediaReady,
+                        shouldMountTexture = shouldMountTexture,
                         videoAspectRatio = if (videoWidth > 0 && videoHeight > 0) videoWidth.toFloat() / videoHeight.toFloat() else null,
                         playbackError = if (isCurrent) state.playbackError.ifBlank { snapshot.activeErrorClass } else "",
                         isFavorite = card.hardKey in state.favoriteKeys,
@@ -258,7 +268,10 @@ internal fun shouldShowFeedCoverV2(
     firstFrameRendered: Boolean,
     hasEverRenderedFirstFrame: Boolean,
     hideFeedChrome: Boolean,
-): Boolean = coverAvailable && !firstFrameRendered && !hasEverRenderedFirstFrame && !hideFeedChrome
+    isMediaReady: Boolean = false,
+    mediaReadyGraceElapsed: Boolean = true,
+): Boolean = coverAvailable && !firstFrameRendered && !hasEverRenderedFirstFrame &&
+    !hideFeedChrome && (!isMediaReady || mediaReadyGraceElapsed)
 
 @Composable
 private fun FeedVideoPage(
@@ -267,6 +280,8 @@ private fun FeedVideoPage(
     isNext: Boolean,
     hideFeedChrome: Boolean,
     firstFrameRendered: Boolean,
+    isMediaReady: Boolean,
+    shouldMountTexture: Boolean,
     videoAspectRatio: Float?,
     playbackError: String,
     isFavorite: Boolean,
@@ -297,12 +312,22 @@ private fun FeedVideoPage(
         ImageRequest.Builder(context).data(coverUrl).crossfade(false).build()
     }
     var hasEverRenderedFirstFrame by remember(card.hardKey) { mutableStateOf(firstFrameRendered) }
-    LaunchedEffect(card.hardKey, firstFrameRendered) {
+    SideEffect {
         if (firstFrameRendered) hasEverRenderedFirstFrame = true
+    }
+    var mediaReadyGraceElapsed by remember(card.hardKey) { mutableStateOf(false) }
+    LaunchedEffect(card.hardKey, isMediaReady, firstFrameRendered) {
+        if (!isMediaReady || firstFrameRendered) {
+            mediaReadyGraceElapsed = true
+        } else {
+            mediaReadyGraceElapsed = false
+            delay(180L)
+            mediaReadyGraceElapsed = true
+        }
     }
     var activeTextureView by remember(card.hardKey) { mutableStateOf<TextureView?>(null) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (isCurrent || isNext) {
+        if (shouldMountTexture) {
             val videoModifier = if (videoAspectRatio != null && videoAspectRatio > 0f) {
                 Modifier.align(Alignment.Center).aspectRatio(
                     videoAspectRatio,
@@ -329,6 +354,8 @@ private fun FeedVideoPage(
                 firstFrameRendered = firstFrameRendered,
                 hasEverRenderedFirstFrame = hasEverRenderedFirstFrame,
                 hideFeedChrome = hideFeedChrome,
+                isMediaReady = isMediaReady,
+                mediaReadyGraceElapsed = mediaReadyGraceElapsed,
             )) {
             AsyncImage(
                 model = coverRequest,
