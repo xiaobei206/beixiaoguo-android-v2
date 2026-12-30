@@ -154,6 +154,8 @@ class DualPlayerPool(
             internal set
         var preparedAtElapsedMs: Long = 0L
             internal set
+        var requestedStartPositionMs: Long = 0L
+            internal set
         var isActiveRole: Boolean = false
             internal set
         var errorClass: String = ""
@@ -207,6 +209,9 @@ class DualPlayerPool(
 
     fun updateFeedCacheWindow(keepWorkIds: Set<String>, unlimitedBack: Boolean) =
         mediaCache.setFeedWindow(keepWorkIds, unlimitedBack)
+
+    fun isEpisodeFullyCachedInRam(workId: String, episodeIndex: Int): Boolean =
+        mediaCache.isEpisodeFullyCached(workId, episodeIndex)
 
     suspend fun prefetchMediaPrefix(media: PreparedMediaStream, maxBytes: Long): Long =
         mediaCache.prefetchRamPrefix(
@@ -407,6 +412,7 @@ class DualPlayerPool(
     ): Boolean {
         val slot = activeSlot
         mediaCache.setActiveEpisode(media.cacheWorkId, media.cacheEpisodeIndex, playbackLabStore.activeConfig.backCacheEpisodes)
+        slot.requestedStartPositionMs = startPositionMs.coerceAtLeast(0L)
         // Core Range cache remains in Core; optional bounded Kotlin cache obeys Playback Lab policy.
         if (slot.boundKey == key && slot.boundStreamId == media.streamId) {
             texturesByKey[key]?.let { attachExclusively(slot, it) }
@@ -433,6 +439,7 @@ class DualPlayerPool(
     /** Prepares silently without play() or requesting audio focus from the active slot. */
     fun prepareWarmup(key: String, media: PreparedMediaStream, startPositionMs: Long = 0L): Boolean {
         val slot = warmupSlot ?: return false
+        slot.requestedStartPositionMs = startPositionMs.coerceAtLeast(0L)
         if (slot.boundKey == key && slot.boundStreamId == media.streamId) {
             (texturesBySlotId[slot.id] ?: texturesByKey[key])?.let { attachExclusively(slot, it) }
             return true
@@ -541,7 +548,9 @@ class DualPlayerPool(
         activeSlot = warm
         warmupSlot = oldActive
         mediaCache.setActiveEpisode(warm.cacheWorkId, warm.cacheEpisodeIndex, playbackLabStore.activeConfig.backCacheEpisodes)
-        if (warm.player.currentPosition > 250L) warm.player.seekTo(0L)
+        if (warm.requestedStartPositionMs == 0L && warm.player.currentPosition > 250L) {
+            warm.player.seekTo(0L)
+        }
         LivePlaybackMetricsV2.beginEpisode(warm.boundEpisodeId, warm.videoWidth, warm.videoHeight)
         (texturesBySlotId[activeSlot.id] ?: activeSlot.texture ?: texturesByKey[expectedKey])
             ?.let { attachExclusively(activeSlot, it) }
