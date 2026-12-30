@@ -30,4 +30,15 @@ class RamByteCacheTest{
   c.put("r","w3#0|1080p",0,byteArrayOf(7,8,9),0,3)
   assertEquals(2,c.countWorksWithStartBytes(setOf("w1","w2","w3")))
  }
+ @Test fun fullyCachedEpisodeRequiresCompleteKnownCoverage() {
+  val c=RamByteCache(4);c.configure(64)
+  val scope="work#3|1080p"
+  c.setResourceLength("episode-resource",scope,6L)
+  c.put("episode-resource",scope,0,byteArrayOf(1,2,3,4),0,4)
+  assertFalse(c.isEpisodeFullyCached("work",3))
+  c.put("episode-resource",scope,4,byteArrayOf(5,6),0,2)
+  assertTrue(c.isEpisodeFullyCached("work",3))
+  assertFalse(c.isEpisodeFullyCached("work",4))
+ }
+
 }
