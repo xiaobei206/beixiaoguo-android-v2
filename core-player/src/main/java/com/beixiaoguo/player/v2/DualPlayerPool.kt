@@ -370,6 +370,26 @@ class DualPlayerPool(
 
     fun attachWarmupTexture(key: String, view: TextureView) = bindTextureForKey(key, view)
 
+    /**
+     * Forget transient slot-level TextureViews before a fullscreen surface is released.
+     * If a slot has already been rebound to the shared feed surface, leave that new view attached.
+     */
+    fun clearSlotTextures() {
+        val staleBySlot = texturesBySlotId.toMap()
+        texturesBySlotId.clear()
+        val slots = listOfNotNull(activeSlot, warmupSlot)
+        staleBySlot.forEach { (slotId, staleView) ->
+            val slot = slots.firstOrNull { it.id == slotId }
+            if (slot != null && slot.texture === staleView) detachSlotTexture(slot)
+        }
+        val staleViews = staleBySlot.values.toList()
+        texturesByKey.entries.removeIf { entry ->
+            staleViews.any { it === entry.value } &&
+                slots.none { it.texture === entry.value }
+        }
+        publishSnapshot()
+    }
+
     /** Bind one persistent TextureView to a physical slot; slot roles may swap during relay. */
     fun bindTextureForSlot(slotId: String, view: TextureView) {
         val slot = listOfNotNull(activeSlot, warmupSlot).firstOrNull { it.id == slotId } ?: return

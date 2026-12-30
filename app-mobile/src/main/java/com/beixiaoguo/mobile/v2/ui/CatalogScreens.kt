@@ -449,7 +449,13 @@ fun SearchScreenV2(
             suggestions = emptyList()
         } else {
             delay(250L)
-            suggestions = runCatching { parseSuggestionTermsV2(catalog.searchSuggestionsJson(query)) }.getOrDefault(emptyList())
+            suggestions = try {
+                parseSuggestionTermsV2(catalog.searchSuggestionsJson(query))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
         }
     }
     fun submitSearch(term: String = query) {

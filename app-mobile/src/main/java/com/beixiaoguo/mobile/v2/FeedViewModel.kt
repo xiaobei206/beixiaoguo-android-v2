@@ -154,7 +154,9 @@ class FeedViewModel(
     fun playbackLabStats(): PlaybackLabStats = player.playbackLabStats()
     fun clearMediaRamCache() = player.clearMediaRamCache()
     fun clearMediaDiskCache() = player.clearMediaDiskCache()
-    fun clearHomeFeedCache() = homeFeedSnapshotCache.clear()
+    fun clearHomeFeedCache() {
+        viewModelScope.launch(Dispatchers.IO) { homeFeedSnapshotCache.clear() }
+    }
 
     internal fun effectiveCoreRangeCacheBytes(config: com.beixiaoguo.player.v2.PlaybackLabConfig): Long =
         config.normalized().effectiveCoreRangeCacheLimitBytes
@@ -364,6 +366,11 @@ class FeedViewModel(
         }
     }
 
+    private fun fullscreenOwnsPlaybackSurface(): Boolean =
+        mutableFullscreenPlayback.value != null ||
+            fullscreenJob?.isActive == true ||
+            loadDetailJob?.isActive == true
+
     fun refresh(resetPool: Boolean = false) {
         feedRefreshJob?.cancel()
         val generation = ++feedRefreshGeneration
@@ -373,8 +380,12 @@ class FeedViewModel(
         loadMoreInProgress = false
         if (mutableState.value.cards.isEmpty()) restoreCachedSnapshot(requestedChannel)
         feedRefreshJob = viewModelScope.launch {
+            val inFullscreenBefore = fullscreenOwnsPlaybackSurface()
             mutableState.value = mutableState.value.copy(
-                loading = true, error = "", playbackError = "", danmaku = emptyList(),
+                loading = true,
+                error = "",
+                playbackError = if (inFullscreenBefore) mutableState.value.playbackError else "",
+                danmaku = if (inFullscreenBefore) mutableState.value.danmaku else emptyList(),
             )
             try {
                 awaitLibraryReady()
@@ -383,8 +394,11 @@ class FeedViewModel(
                 if (generation != feedRefreshGeneration || requestedChannel != selectedChannel) return@launch
                 val visibleItems = page.items.filter { it.hardKey !in libraryStore.notInterestedWorkIds.value }
                 persistHomeSnapshot(requestedChannel, visibleItems, 0)
-                val activeKey = player.activeKey()
-                if (activeKey.isNotBlank()) player.stopActiveIfBound(activeKey)
+                val inFullscreen = fullscreenOwnsPlaybackSurface()
+                if (!inFullscreen) {
+                    val activeKey = player.activeKey()
+                    if (activeKey.isNotBlank()) player.stopActiveIfBound(activeKey)
+                }
                 releaseEverythingExcept(emptySet())
                 mutableState.value = mutableState.value.copy(
                     cards = visibleItems,
@@ -393,8 +407,8 @@ class FeedViewModel(
                     listRevision = mutableState.value.listRevision + 1L,
                     loading = false,
                     error = if (visibleItems.isEmpty()) "当前频道暂无可展示的短剧。" else "",
-                    playbackError = "",
-                    danmaku = emptyList(),
+                    playbackError = if (inFullscreen) mutableState.value.playbackError else "",
+                    danmaku = if (inFullscreen) mutableState.value.danmaku else emptyList(),
                     cursor = page.cursor,
                     hasMore = page.hasMore && page.cursor.isNotBlank(),
                 )
@@ -450,15 +464,23 @@ class FeedViewModel(
         ++loadMoreGeneration
         loadMoreInProgress = false
         feedRefreshJob = viewModelScope.launch {
-            mutableState.value = mutableState.value.copy(loading = true, error = "", danmaku = emptyList())
+            val inFullscreenBefore = fullscreenOwnsPlaybackSurface()
+            mutableState.value = mutableState.value.copy(
+                loading = true,
+                error = "",
+                danmaku = if (inFullscreenBefore) mutableState.value.danmaku else emptyList(),
+            )
             try {
                 awaitLibraryReady()
                 val page = catalog.discoverPage(requestedChannel, cursor)
                 if (generation != feedRefreshGeneration || requestedChannel != selectedChannel) return@launch
                 val visibleItems = page.items.filter { it.hardKey !in libraryStore.notInterestedWorkIds.value }
                 persistHomeSnapshot(requestedChannel, visibleItems, 0)
-                val activeKey = player.activeKey()
-                if (activeKey.isNotBlank()) player.stopActiveIfBound(activeKey)
+                val inFullscreen = fullscreenOwnsPlaybackSurface()
+                if (!inFullscreen) {
+                    val activeKey = player.activeKey()
+                    if (activeKey.isNotBlank()) player.stopActiveIfBound(activeKey)
+                }
                 releaseEverythingExcept(emptySet())
                 mutableState.value = mutableState.value.copy(
                     cards = visibleItems,
@@ -466,8 +488,8 @@ class FeedViewModel(
                     listRevision = mutableState.value.listRevision + 1L,
                     loading = false,
                     error = if (visibleItems.isEmpty()) "没有更多内容，刷新试试。" else "",
-                    playbackError = "",
-                    danmaku = emptyList(),
+                    playbackError = if (inFullscreen) mutableState.value.playbackError else "",
+                    danmaku = if (inFullscreen) mutableState.value.danmaku else emptyList(),
                     cursor = page.cursor,
                     hasMore = page.hasMore && page.cursor.isNotBlank(),
                 )
@@ -703,7 +725,13 @@ class FeedViewModel(
         }
     }
 
-    fun startFullscreenPlayback(card: WorkCardV2, detail: WorkDetailV2, episodeIndex: Int, resumePositionMs: Long = 0L) {
+    fun startFullscreenPlayback(
+        card: WorkCardV2,
+        detail: WorkDetailV2,
+        episodeIndex: Int,
+        resumePositionMs: Long = 0L,
+        cancelDetailLoad: Boolean = true,
+    ) {
         homeFeedSnapshotDetails[card.hardKey] = detail
         val episode = detail.episodes.getOrNull(episodeIndex) ?: return
         if (!episode.playable) return
@@ -715,6 +743,10 @@ class FeedViewModel(
         cancelFeedPrefetchJobs()
         if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
         fullscreenJob?.cancel()
+        if (cancelDetailLoad) {
+            loadDetailJob?.cancel()
+            loadDetailJob = null
+        }
         val generation = ++fullscreenGeneration
         mutableState.value = mutableState.value.copy(
             stopAtEndOfEpisode = false,
@@ -844,6 +876,11 @@ class FeedViewModel(
     /** Receives protocol-v1 handoff; replies success only after the requested episode is actually playing. */
     suspend fun acceptHandoff(request: HandoffPlayRequestV2): HandoffPlayReplyV2 {
         return try {
+            // A handoff supersedes an earlier catalog detail request before network waits.
+            withContext(Dispatchers.Main.immediate) {
+                loadDetailJob?.cancel()
+                loadDetailJob = null
+            }
             awaitLibraryReady()
             val record = libraryStore.records.value.values.firstOrNull { it.workId.endsWith(":" + request.seriesId) }
             val sourceId = record?.workId?.substringBefore(':')?.takeIf { it.isNotBlank() } ?: "beixiaoguo-core"
@@ -888,6 +925,8 @@ class FeedViewModel(
             HandoffPlayReplyV2(false, "failed", "手机未能在时限内进入实际播放态")
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             HandoffPlayReplyV2(false, "failed", "接力失败：" + safeCatalogFailureSummary(error))
         }
@@ -905,7 +944,11 @@ class FeedViewModel(
             failedFullscreenEpisodeIndex = null,
             danmaku = emptyList(),
         )
-        val session = mutableFullscreenPlayback.value ?: return
+        val session = mutableFullscreenPlayback.value
+        if (session == null) {
+            player.clearSlotTextures()
+            return
+        }
         val lastPositionMs = if (player.isActiveBinding(session.logicalKey, session.media.streamId)) {
             player.currentPositionMs()
         } else 0L
@@ -922,6 +965,8 @@ class FeedViewModel(
             // the still-mounted Feed TextureView before that temporary view is disposed.
             player.bindTextureForKey(session.feedCardKey, requireNotNull(sharedFeedTexture))
         }
+        // Drop slot references before Compose releases the temporary fullscreen view.
+        player.clearSlotTextures()
         mutableFullscreenPlayback.value = null
         if (canHandBackToFeed) {
             val feedCard = requireNotNull(currentFeedCard)
@@ -1147,7 +1192,7 @@ class FeedViewModel(
                             (position - 3_000L).coerceAtLeast(0L)
                         else -> 0L
                     }
-                    startFullscreenPlayback(card, detail, index, resume)
+                    startFullscreenPlayback(card, detail, index, resume, cancelDetailLoad = false)
                 } else {
                     val summary = "该短剧暂时没有可播放分集。"
                     mutableState.value = mutableState.value.copy(playbackError = summary)
@@ -1570,7 +1615,7 @@ class FeedViewModel(
     }
 
     private fun ensureWindow() {
-        if (mutableFullscreenPlayback.value != null || !feedVisible) return
+        if (fullscreenOwnsPlaybackSurface() || !feedVisible) return
         val snapshot = mutableState.value
         val current = snapshot.cards.getOrNull(snapshot.currentIndex) ?: return
         val settings = libraryStore.playbackSettings.value
@@ -1611,7 +1656,7 @@ class FeedViewModel(
                         }
                         val latest = mutableState.value
                         if (
-                            mutableFullscreenPlayback.value == null &&
+                            !fullscreenOwnsPlaybackSurface() &&
                             feedVisible &&
                             latest.cards.getOrNull(latest.currentIndex)?.hardKey == current.hardKey &&
                             latest.cards.getOrNull(latest.currentIndex + 1)?.hardKey == adjacent.hardKey
@@ -1625,7 +1670,7 @@ class FeedViewModel(
                     val latest = mutableState.value
                     val latestSettings = libraryStore.playbackSettings.value
                     if (
-                        mutableFullscreenPlayback.value == null &&
+                        !fullscreenOwnsPlaybackSurface() &&
                         feedVisible &&
                         latest.cards.getOrNull(latest.currentIndex)?.hardKey == current.hardKey &&
                         effectiveFeedResourceDepth(latestSettings) > 1

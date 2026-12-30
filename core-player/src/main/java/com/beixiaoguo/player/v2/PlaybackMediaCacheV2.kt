@@ -97,10 +97,13 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     @Volatile private var activeScopeIndex = -1
     @Volatile private var feedWindowWorkIds: Set<String> = emptySet()
     private val evictor = AdaptiveCacheEvictor(config.diskLimitMiB.toLong() * MIB)
-    // All initialization and direct directory cleanup are serialized by diskCacheLock.
+    // Initialization and direct directory cleanup are serialized by diskCacheLock.
+    // Stats readers use a volatile reference and never wait on this lock, which can be held
+    // during SimpleCache directory scans or deletion.
+    @Volatile private var initializedDiskCache: SimpleCache? = null
     private val cacheDelegate = lazy(LazyThreadSafetyMode.NONE) {
         directory.mkdirs()
-        SimpleCache(directory, evictor)
+        SimpleCache(directory, evictor).also { initializedDiskCache = it }
     }
 
     init {
@@ -463,15 +466,11 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
 
     fun snapshot(resourceEntries: Int, resourceBytesEstimate: Long): PlaybackLabStats {
         refreshRamBudget()
-        val diskStats = synchronized(diskCacheLock) {
-            val initialized = cacheDelegate.isInitialized()
-            val usedBytes = if (initialized) {
-                runCatching { cacheDelegate.value.cacheSpace }.getOrDefault(0L)
-            } else 0L
-            initialized to usedBytes
-        }
-        val initialized = diskStats.first
-        val diskUsed = diskStats.second
+        val diskCache = initializedDiskCache
+        val initialized = diskCache != null
+        val diskUsed = if (diskCache != null) {
+            runCatching { diskCache.cacheSpace }.getOrDefault(0L)
+        } else 0L
         val status = when {
             diskError.isNotBlank() -> "缓存异常：已回退直读 HTTPS"
             config.diskLimitMiB <= 0 -> "容量为 0：磁盘缓存已停用"
@@ -532,7 +531,9 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     fun release() {
         runCatching { appContext.unregisterComponentCallbacks(this) }
         synchronized(diskCacheLock) {
-            if (cacheDelegate.isInitialized()) runCatching { cacheDelegate.value.release() }
+            val cache = initializedDiskCache
+            initializedDiskCache = null
+            if (cache != null) runCatching { cache.release() }
         }
         ramCache.clear()
         prefetchedBytes.set(0L)

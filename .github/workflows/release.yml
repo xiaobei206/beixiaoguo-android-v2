@@ -90,7 +90,7 @@ jobs:
           version="${tag#v}"
           echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
           echo "RELEASE_VERSION_NAME=$version" >> "$GITHUB_ENV"
-          # Keep release versionCode above the alpha.32 development build (32)
+          # Keep release versionCode above the alpha.33 development build (33)
           # and monotonically increasing for future signed releases.
           release_version_code=$((100000 + GITHUB_RUN_NUMBER))
           echo "RELEASE_VERSION_CODE=$release_version_code" >> "$GITHUB_ENV"

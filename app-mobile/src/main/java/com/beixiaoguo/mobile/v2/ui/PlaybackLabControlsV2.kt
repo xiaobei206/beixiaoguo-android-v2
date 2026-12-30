@@ -443,7 +443,11 @@ internal fun PlaybackLabControlsV2(
                 onValueChange = { raw -> change { it.copy(prefetchLimitMiB = raw.roundToInt().coerceIn(0, 1024)) } },
             )
             Text("闪存缓存（只缓存明文媒体）", color = AdvancedLabText, fontWeight = FontWeight.Medium)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 listOf(DiskCacheMode.OFF, DiskCacheMode.ON_DEMAND, DiskCacheMode.ACTIVE).forEach { mode ->
                     FilterChip(
                         selected = draft.diskModeId == mode.id,
@@ -466,7 +470,11 @@ internal fun PlaybackLabControlsV2(
             HorizontalDivider(color = AdvancedLabDivider)
             Text("首页重启秒开（唯一配置区）", color = AdvancedLabText, fontWeight = FontWeight.Medium)
             if (draft.cacheEngine == CacheEngineMode.DIRECT_RAM) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     listOf("off" to "关闭", "metadata_only" to "仅剧单封面", "metadata_and_starter" to "剧单 + 明文片头").forEach { (id, title) ->
                         FilterChip(
                             selected = draft.homeColdStartCacheModeId == id,
@@ -485,7 +493,11 @@ internal fun PlaybackLabControlsV2(
                     onValueChange = { raw -> change { it.copy(homeColdStartStarterLimitMiB = raw.roundToInt().coerceIn(8, 256)) } },
                 )
             } else {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     listOf("off" to "关闭", "metadata_only" to "仅剧单封面").forEach { (id, title) ->
                         FilterChip(
                             selected = draft.homeColdStartCacheModeId == id,

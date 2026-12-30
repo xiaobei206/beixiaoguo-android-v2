@@ -97,6 +97,8 @@ class TvViewModel(
     private var fallbackInProgressStreamId: String? = null
     private var queryCursor = ""
     private var searchCursor = ""
+    private var refreshJob: Job? = null
+    private var refreshGeneration: Long = 0L
     private var searchSuggestionJob: Job? = null
     private var searchJob: Job? = null
     private var searchGeneration: Long = 0L
@@ -250,20 +252,32 @@ class TvViewModel(
     }
 
     fun refresh() {
-        queryCursor = ""
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        val generation = ++refreshGeneration
+        val requestedQuery = mutableState.value.query.trim()
+        if (requestedQuery.isEmpty()) queryCursor = ""
+        refreshJob = viewModelScope.launch {
             mutableState.value = mutableState.value.copy(loading = true, error = "")
             try {
                 awaitLibraryReady()
                 val page = catalog.discoverPage("推荐")
+                if (generation != refreshGeneration) return@launch
+                if (mutableState.value.query.trim() != requestedQuery) {
+                    mutableState.value = mutableState.value.copy(loading = false)
+                    return@launch
+                }
                 applyPage(page, append = false)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.value = mutableState.value.copy(
-                    loading = false,
-                    error = "推荐加载失败（" + error.javaClass.simpleName + "）",
-                )
+                if (generation == refreshGeneration) {
+                    mutableState.value = mutableState.value.copy(
+                        loading = false,
+                        error = if (mutableState.value.query.trim() == requestedQuery)
+                            "推荐加载失败（" + error.javaClass.simpleName + "）"
+                        else mutableState.value.error,
+                    )
+                }
             }
         }
     }
@@ -289,15 +303,21 @@ class TvViewModel(
         val normalized = prefix.trim().take(128)
         searchSuggestionJob = viewModelScope.launch {
             if (normalized.isNotBlank()) delay(180L)
-            val raw = runCatching {
+            val raw = try {
                 if (normalized.isBlank()) catalog.hotSearchJson() else catalog.searchSuggestionsJson(normalized)
-            }.getOrDefault("")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                ""
+            }
             val terms = com.beixiaoguo.domain.v2.CatalogPayloadParserV2.parseHotTerms(
                 raw,
                 preferred = if (normalized.isBlank()) null else "suggestions",
             )
             if (normalized.isBlank()) {
-                mutableState.value = mutableState.value.copy(hotSearchTerms = terms, searchSuggestions = emptyList())
+                if (mutableState.value.query.trim().isEmpty()) {
+                    mutableState.value = mutableState.value.copy(hotSearchTerms = terms, searchSuggestions = emptyList())
+                }
             } else if (mutableState.value.query.trim() == normalized) {
                 mutableState.value = mutableState.value.copy(searchSuggestions = terms)
             }
@@ -421,27 +441,38 @@ class TvViewModel(
             val known = old.cards.mapTo(HashSet()) { it.hardKey }
             old.cards + visibleItems.filter { known.add(it.hardKey) }
         }
+        val keepSelection = append ||
+            old.playing ||
+            currentPlayerKey.isNotBlank() ||
+            detailJob?.isActive == true ||
+            mediaChangeJob?.isActive == true ||
+            (old.selectedCard != null && (old.detail != null || old.selectedEpisodeIndex >= 0))
         queryCursor = page.cursor.takeIf { it.isNotBlank() && it != queryCursor }.orEmpty()
         mutableState.value = old.copy(
             cards = cards,
             loading = false,
             error = "",
-            selectedCard = if (append) old.selectedCard else null,
-            detail = if (append) old.detail else null,
-            selectedEpisodeIndex = if (append) old.selectedEpisodeIndex else -1,
+            selectedCard = if (keepSelection) old.selectedCard else null,
+            detail = if (keepSelection) old.detail else null,
+            selectedEpisodeIndex = if (keepSelection) old.selectedEpisodeIndex else -1,
             hasMore = page.hasMore && queryCursor.isNotBlank(),
         )
     }
 
     fun selectWork(card: WorkCardV2, autoplay: Boolean = false) {
-        seamlessQueue.cancelPendingQueue()
+        if (seamlessQueueHolder.isInitialized()) seamlessQueue.cancelPendingQueue()
         detailJob?.cancel()
+        if (autoplay) {
+            mediaChangeJob?.cancel()
+            playGeneration += 1L
+        }
         mutableState.value = mutableState.value.copy(
             selectedCard = card,
             detail = null,
             selectedEpisodeIndex = -1,
             error = "",
             playbackError = if (autoplay) "" else mutableState.value.playbackError,
+            playbackNotice = "",
         )
         detailJob = viewModelScope.launch {
             try {
@@ -500,6 +531,7 @@ class TvViewModel(
                 mutableState.value = mutableState.value.copy(
                     selectedEpisodeIndex = index,
                     playbackError = "",
+                    playbackNotice = "",
                     danmaku = emptyList(),
                 )
                 val intendedPositionMs = resumePositionMs.coerceAtLeast(0L)
@@ -1075,6 +1107,7 @@ class TvViewModel(
             selectedEpisodeIndex = index,
             playing = true,
             playbackError = "",
+            playbackNotice = "",
             danmaku = emptyList(),
             availableVariants = media.variants.map { it.label },
             selectedVariantLabel = media.variantLabel,
@@ -1127,6 +1160,8 @@ class TvViewModel(
     fun pauseForBackground() = pool.pauseAll()
 
     override fun onCleared() {
+        refreshJob?.cancel()
+        searchSuggestionJob?.cancel()
         searchJob?.cancel()
         detailJob?.cancel()
         mediaChangeJob?.cancel()

@@ -156,6 +156,7 @@ class PlayerViewModel(
     fun attachActiveTexture(key: String, texture: TextureView) = pool.attachActiveTexture(key, texture)
     fun attachWarmupTexture(key: String, texture: TextureView) = pool.attachWarmupTexture(key, texture)
     fun detachTexture(texture: TextureView) = pool.detachTexture(texture)
+    fun clearSlotTextures() = pool.clearSlotTextures()
     fun pauseForBackground() {
         pool.pauseAll()
         playback.updateUiState { it.copy(status = PlaybackStatus.PAUSED, isPlaying = false) }
