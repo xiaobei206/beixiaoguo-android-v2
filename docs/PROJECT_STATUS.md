@@ -1,6 +1,6 @@
 # 项目状态与完成度
 
-检查日期：2026-12-30。当前 `main` 已集成 Core V2 正式 Release `v1.0.3`；手机与 TV 开发版本升至 `2.0.0-alpha.27` / versionCode `27`。Core v1.0.3 为无请求体的 GET/HEAD 提供一次有界的新 HTTP/1.1 连接恢复，并区分发送/重试/响应体错误阶段；Android 端不再叠加通用重试，改为切网和手动重试前重置 Core 网络池，首页展示脱敏后的细分失败原因，自检热搜可作为详情检查的备用样本。播放器修复包括双槽交接的 READY/首帧门槛可选化、`System.nanoTime()` 切槽耗时、180 秒前缓冲/60 秒回看缓冲、下一集预取索引修复、DirectByteBuffer 预算上限调整及预取 8s/15s 超时、活跃槽黑底和统一选集控件、Stats 高频扫频与按引擎精简状态。播放实验室现在按移动数据/Wi-Fi 分别持久化两种互斥缓存引擎：Rust 核心直驱使用 0–8 MiB/流原生 Range 缓存并关闭 Kotlin RAM/视频闪存；DirectRAM 自动关闭 Core Range，使用 64–8192 MiB 目标的堆外内存配置，旗舰预设为 6144 MiB、双核接力、正文 0 写盘、预取 20 集与首页明文片头。源码、CI、真机结果仍分开记录：最新主线的 [Android V2 CI](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/workflows/android-ci.yml) 必须精确匹配待验收 SHA；设备播放、切网、内存压力、TV 遥控器焦点和签名 Release 尚未因这些提交自动获得 PASS。
+检查日期：2026-12-30。当前 `main` 已集成 Core V2 正式 Release `v1.0.3`；手机与 TV 开发版本升至 `2.0.0-alpha.28` / versionCode `28`。Core v1.0.3 为无请求体的 GET/HEAD 提供一次有界的新 HTTP/1.1 连接恢复，并区分发送/重试/响应体错误阶段；Android 端不再叠加通用重试，改为切网和手动重试前重置 Core 网络池，首页展示脱敏后的细分失败原因，自检热搜可作为详情检查的备用样本。播放器修复包括双槽交接的 READY/首帧门槛可选化、`System.nanoTime()` 切槽耗时、180 秒前缓冲/60 秒回看缓冲、下一集预取索引修复、DirectByteBuffer 预算上限调整及预取 8s/15s 超时、活跃槽黑底和统一选集控件、Stats 高频扫频与按引擎精简状态。播放实验室现在按移动数据/Wi-Fi 分别持久化两种互斥缓存引擎：Rust 核心直驱使用 0–8 MiB/流原生 Range 缓存并关闭 Kotlin RAM/视频闪存；DirectRAM 自动关闭 Core Range，使用 64–8192 MiB 目标的堆外内存配置，旗舰预设为 6144 MiB、双核接力、正文 0 写盘、预取 20 集与首页明文片头。源码、CI、真机结果仍分开记录：最新主线的 [Android V2 CI](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/workflows/android-ci.yml) 必须精确匹配待验收 SHA；设备播放、切网、内存压力、TV 遥控器焦点和签名 Release 尚未因这些提交自动获得 PASS。
 
 ## 历史审计快照（2026-12-29；以下 alpha.9/alpha.7 记录不代表当前 HEAD）
 
@@ -95,3 +95,11 @@ V2 的工程结构、Core V2 接入、单测和 APK 自动构建已有可用基�
 - 手机/TV 型号、系统版本和 ABI（涉及实机时）；
 - 失败时的脱敏日志与复现步骤；
 - 未覆盖的边界和后续动作。
+
+
+## 14. alpha.28 审计收口（2026-12-30）
+
+- [ ] 当前源码包含 Feed 断点续播保护、DirectRAM 已缓存剧集跳过、未知长度预取上限、切槽诊断字段、实际 Core Range 上限、全屏双槽遮罩、网络句柄切换重置及统一目录错误脱敏。
+- [ ] 播放实验室引擎选择固定在网络模式选择之后，设置区独立滚动，反馈/恢复默认/应用栏固定；DirectRAM 档位采用 15 个离散值，切集策略按需展开。
+- [ ] 新增 RamByteCache 整集覆盖、CatalogErrorSummary 脱敏及 DirectRAM 离散档位映射单测；必须以最终 commit 对应的 Android V2 CI 结果确认测试与 debug/release/TV 构建。
+- [ ] alpha.28 的手机/TV 真机画面、连续切集、Feed 断点、无 Content-Length 预取、切网、内存压力和运行时诊断仍需设备验收；CI 通过不等于真机 PASS。
