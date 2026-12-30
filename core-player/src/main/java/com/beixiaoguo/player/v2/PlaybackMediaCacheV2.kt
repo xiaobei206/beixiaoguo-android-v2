@@ -57,6 +57,10 @@ internal fun shouldDeferProtectedProxy(
     transitionModeId: String,
 ): Boolean = hasCachedStartBytes && ramCacheEnabled && transitionModeId == "instant_ram"
 
+/** Protected/CENC bytes are never eligible for persistent cache, regardless of transport or mode. */
+internal fun canWriteMediaToDisk(isProtected: Boolean, diskCachingEnabled: Boolean): Boolean =
+    !isProtected && diskCachingEnabled
+
 internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     private val appContext = context.applicationContext
     private val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -389,7 +393,7 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
         }
 
         // Never permit protected loopback bytes, or its headers, into disk/SimpleCache.
-        if (protected || ramOnly) return ramAwareUpstream
+        if (!canWriteMediaToDisk(protected, !ramOnly)) return ramAwareUpstream
 
         return object : DataSource.Factory {
             override fun createDataSource(): DataSource {
