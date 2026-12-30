@@ -4,8 +4,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -18,6 +21,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,7 +39,22 @@ import com.beixiaoguo.player.v2.PlaybackLabConfig
 import com.beixiaoguo.player.v2.PlaybackLabPreset
 import com.beixiaoguo.player.v2.PlaybackLabStats
 import kotlin.math.roundToInt
+import kotlin.math.abs
+import java.util.Locale
 
+internal val DIRECT_RAM_LIMIT_OPTIONS_MIB = listOf(
+    64, 128, 256, 384, 512, 768, 1024, 1536, 2048, 3072, 4096, 5120, 6144, 7168, 8192,
+)
+
+internal fun directRamLimitIndexFor(valueMiB: Int): Int =
+    DIRECT_RAM_LIMIT_OPTIONS_MIB.indices.minByOrNull { index ->
+        abs(DIRECT_RAM_LIMIT_OPTIONS_MIB[index] - valueMiB)
+    } ?: 0
+
+internal fun directRamLimitLabel(valueMiB: Int): String {
+    val normalizedMiB = DIRECT_RAM_LIMIT_OPTIONS_MIB[directRamLimitIndexFor(valueMiB)]
+    return String.format(Locale.ROOT, "%.1f GiB (%d MiB)", normalizedMiB / 1024.0, normalizedMiB)
+}
 private val AdvancedLabGold = Color(0xFFE1BF72)
 private val AdvancedLabText = Color(0xFFF4F0E7)
 private val AdvancedLabMuted = Color(0xFFB7B7B7)
@@ -60,9 +79,12 @@ internal fun PlaybackLabControlsV2(
     onResetNetworkPool: () -> Unit,
     onClearPreparedResources: () -> Unit,
     onClearHomeSnapshot: () -> Unit,
+    networkConfigIsWifi: Boolean,
+    modifier: Modifier = Modifier,
 ) {
     var draft by remember(config) { mutableStateOf(config.normalized()) }
     var note by remember { mutableStateOf("") }
+    LaunchedEffect(networkConfigIsWifi) { note = "" }
     val dirty = draft.normalized() != config.normalized()
 
     fun change(transform: (PlaybackLabConfig) -> PlaybackLabConfig) {
@@ -76,12 +98,12 @@ internal fun PlaybackLabControlsV2(
     }
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().fillMaxHeight(),
         color = AdvancedLabPanel,
         shape = RoundedCornerShape(14.dp),
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(12.dp),
+            Modifier.fillMaxWidth().fillMaxHeight().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text("播放与缓存设置", color = AdvancedLabGold, fontWeight = FontWeight.SemiBold)
@@ -133,6 +155,10 @@ internal fun PlaybackLabControlsV2(
                     "Rust Core 直驱仅使用原生 Range 内存滑窗；Kotlin RAM 与视频闪存缓存关闭。",
                 color = AdvancedLabMuted, fontSize = 10.sp,
             )
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             Text("一键方案", color = AdvancedLabText, fontWeight = FontWeight.Medium)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 PlaybackLabPreset.oneTap.forEach { preset ->
@@ -152,14 +178,14 @@ internal fun PlaybackLabControlsV2(
                     val presetDetail = if (draft.cacheEngine == CacheEngineMode.CORE_DIRECT) {
                         "${presetConfig.coreRangeCacheLimitMiB} MiB Range / 流 · 预热 ${presetConfig.resourceDepth} 集"
                     } else {
-                        "${presetConfig.ramLimitMiB} MiB DirectRAM · ${if (presetConfig.diskMode == DiskCacheMode.OFF) "0 写盘" else "闪存按需"}"
+                        "${presetConfig.ramLimitMiB} MiB DirectRAM · ${DiskCacheMode.fromId(presetConfig.diskModeId).title}"
                     }
                     val selected = draft.profileId == preset.id && draft.cacheEngine == presetConfig.cacheEngine && !dirty
                     Surface(
                         modifier = Modifier.weight(1f).clickable {
                             draft = presetConfig
                             onApply(presetConfig)
-                            note = "已应用「${preset.title}」"
+                            note = "已应用「${presetTitle}」"
                         },
                         shape = RoundedCornerShape(12.dp),
                         color = if (selected) Color(0xFF292315) else AdvancedLabPanel,
@@ -237,11 +263,9 @@ internal fun PlaybackLabControlsV2(
                 checked = draft.homeFeedPrewarmEnabled,
                 onCheckedChange = { enabled -> change { it.copy(homeFeedPrewarmEnabled = enabled) } },
             )
-            SettingSwitchV2(
-                title = "首页双播放器预渲染首帧",
-                description = "上滑下一部时先准备好画面，尽量做到滑过去就能播放。",
-                checked = draft.relayPrerenderFirstFrame,
-                onCheckedChange = { enabled -> change { it.copy(relayPrerenderFirstFrame = enabled) } },
+            Text(
+                "首页刷剧加速保留独立的资源预热配置；正片是否等待下一集首帧，仅由下方方案 B 控制。",
+                color = AdvancedLabMuted, fontSize = 10.sp,
             )
             SliderLineV2(
                 title = "记住首页剧单数量",
@@ -271,56 +295,51 @@ internal fun PlaybackLabControlsV2(
                 )
             }
             Text(EpisodeTransitionMode.fromId(draft.transitionModeId).summary, color = AdvancedLabMuted, fontSize = 11.sp)
-            SliderLineV2(
-                title = "方案 B：副播放器提前准备",
-                valueText = "${draft.relayLeadSeconds.coerceIn(3, 60)} 秒",
-                value = draft.relayLeadSeconds.coerceIn(3, 60).toFloat(),
-                range = 3f..60f,
-                steps = 56,
-                enabled = draft.transitionModeId == EpisodeTransitionMode.DUAL_RELAY.id,
-                onValueChange = { raw -> change { it.copy(relayLeadSeconds = raw.roundToInt().coerceIn(3, 60)) } },
-            )
-            SettingSwitchV2(
-                title = "方案 B：预渲染下一集首帧",
-                description = "副播放器先解码出画面；未就绪时不会强行切换。",
-                checked = draft.relayPrerenderFirstFrame,
-                onCheckedChange = { enabled -> change { it.copy(relayPrerenderFirstFrame = enabled) } },
-            )
-            SliderLineV2(
-                title = "方案 B：提前交接",
-                valueText = "${draft.relayHandoffLeadMs.coerceIn(0, 300)} ms",
-                value = draft.relayHandoffLeadMs.coerceIn(0, 300).toFloat(),
-                range = 0f..300f,
-                steps = 29,
-                enabled = draft.transitionModeId == EpisodeTransitionMode.DUAL_RELAY.id,
-                onValueChange = { raw -> change { it.copy(relayHandoffLeadMs = raw.roundToInt().coerceIn(0, 300)) } },
-            )
-            Text("目前自动接力只在当前季内进行；不会假装已支持跨季自动跳转。", color = AdvancedLabMuted, fontSize = 10.sp)
-            SliderLineV2(
-                title = "提前排队时机",
-                valueText = if (draft.queueLeadSeconds == 0) "资源就绪即入队" else "${draft.queueLeadSeconds} 秒",
-                value = draft.queueLeadSeconds.coerceIn(0, 120).toFloat(),
-                range = 0f..120f,
-                steps = 119,
-                enabled = draft.transitionModeId == EpisodeTransitionMode.QUEUE.id,
-                onValueChange = { raw -> change { it.copy(queueLeadSeconds = raw.roundToInt().coerceIn(0, 120)) } },
-            )
+            when (draft.transitionModeId) {
+                EpisodeTransitionMode.CLASSIC.id -> Unit
+                EpisodeTransitionMode.QUEUE.id -> {
+                    SliderLineV2(
+                        title = "提前排队时机",
+                        valueText = if (draft.queueLeadSeconds == 0) "资源就绪即入队" else "${draft.queueLeadSeconds} 秒",
+                        value = draft.queueLeadSeconds.coerceIn(0, 120).toFloat(),
+                        range = 0f..120f,
+                        steps = 119,
+                        onValueChange = { raw -> change { it.copy(queueLeadSeconds = raw.roundToInt().coerceIn(0, 120)) } },
+                    )
+                }
+                EpisodeTransitionMode.DUAL_RELAY.id -> {
+                    SliderLineV2(
+                        title = "副播放器提前准备",
+                        valueText = "${draft.relayLeadSeconds.coerceIn(3, 60)} 秒",
+                        value = draft.relayLeadSeconds.coerceIn(3, 60).toFloat(),
+                        range = 3f..60f,
+                        steps = 56,
+                        onValueChange = { raw -> change { it.copy(relayLeadSeconds = raw.roundToInt().coerceIn(3, 60)) } },
+                    )
+                    SettingSwitchV2(
+                        title = "预渲染下一集首帧",
+                        description = "副播放器先解码出画面；未就绪时不会强行切换。",
+                        checked = draft.relayPrerenderFirstFrame,
+                        onCheckedChange = { enabled -> change { it.copy(relayPrerenderFirstFrame = enabled) } },
+                    )
+                    SliderLineV2(
+                        title = "提前交接",
+                        valueText = "${draft.relayHandoffLeadMs.coerceIn(0, 300)} ms",
+                        value = draft.relayHandoffLeadMs.coerceIn(0, 300).toFloat(),
+                        range = 0f..300f,
+                        steps = 29,
+                        onValueChange = { raw -> change { it.copy(relayHandoffLeadMs = raw.roundToInt().coerceIn(0, 300)) } },
+                    )
+                    Text("目前自动接力只在当前季内进行；不会假装已支持跨季自动跳转。", color = AdvancedLabMuted, fontSize = 10.sp)
+                }
+                else -> Unit
+            }
             SettingSwitchV2(
                 title = "自动连播不弹出控制栏",
                 description = "下一集开始时减少界面打扰。",
                 checked = draft.suppressControlsOnAutoNext,
                 onCheckedChange = { enabled -> change { it.copy(suppressControlsOnAutoNext = enabled) } },
             )
-            if (note.isNotBlank()) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = Color(0xFF292315),
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, AdvancedLabGold.copy(alpha = 0.55f)),
-                ) {
-                    Text(note, color = AdvancedLabGold, fontSize = 11.sp, modifier = Modifier.padding(10.dp))
-                }
-            }
             if (draft.cacheEngine == CacheEngineMode.DIRECT_RAM) {
             HorizontalDivider(color = AdvancedLabDivider)
             Text("堆外物理内存池（DirectByteBuffer）", color = AdvancedLabText, fontWeight = FontWeight.Medium)
@@ -333,14 +352,14 @@ internal fun PlaybackLabControlsV2(
             )
             SliderLineV2(
                 title = "内存目标上限",
-                valueText = "${draft.ramLimitMiB} MiB（64–8192）",
-                value = draft.ramLimitMiB.coerceIn(64, 8192).toFloat(),
-                range = 64f..8192f,
-                steps = 62,
+                valueText = directRamLimitLabel(draft.ramLimitMiB),
+                value = directRamLimitIndexFor(draft.ramLimitMiB).toFloat(),
+                range = 0f..14f,
+                steps = 13,
                 enabled = draft.ramCacheEnabled,
                 onValueChange = { raw ->
-                    val snapped = (((raw.roundToInt() - 64) / 128.0).roundToInt() * 128 + 64).coerceIn(64, 8192)
-                    change { it.copy(ramLimitMiB = if (raw >= 8192f) 8192 else snapped) }
+                    val index = raw.roundToInt().coerceIn(0, DIRECT_RAM_LIMIT_OPTIONS_MIB.lastIndex)
+                    change { it.copy(ramLimitMiB = DIRECT_RAM_LIMIT_OPTIONS_MIB[index]) }
                 },
             )
             SliderLineV2(
@@ -400,26 +419,35 @@ internal fun PlaybackLabControlsV2(
             HorizontalDivider(color = AdvancedLabDivider)
             Text("首页重启秒开（唯一配置区）", color = AdvancedLabText, fontWeight = FontWeight.Medium)
             if (draft.cacheEngine == CacheEngineMode.DIRECT_RAM) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                listOf("off" to "关闭", "metadata_only" to "仅剧单封面", "metadata_and_starter" to "剧单 + 明文片头").forEach { (id, title) ->
-                    FilterChip(
-                        selected = draft.homeColdStartCacheModeId == id,
-                        onClick = { change { it.copy(homeColdStartCacheModeId = id) } },
-                        label = { Text(title, fontSize = 9.sp) },
-                    )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    listOf("off" to "关闭", "metadata_only" to "仅剧单封面", "metadata_and_starter" to "剧单 + 明文片头").forEach { (id, title) ->
+                        FilterChip(
+                            selected = draft.homeColdStartCacheModeId == id,
+                            onClick = { change { it.copy(homeColdStartCacheModeId = id) } },
+                            label = { Text(title, fontSize = 9.sp) },
+                        )
+                    }
                 }
-            }
-            SliderLineV2(
-                title = "明文片头缓存上限",
-                valueText = "${draft.homeColdStartStarterLimitMiB} MiB",
-                value = draft.homeColdStartStarterLimitMiB.toFloat(),
-                range = 8f..256f,
-                steps = 30,
-                enabled = draft.homeColdStartCacheModeId == "metadata_and_starter",
-                onValueChange = { raw -> change { it.copy(homeColdStartStarterLimitMiB = raw.roundToInt().coerceIn(8, 256)) } },
-            )
+                SliderLineV2(
+                    title = "明文片头缓存上限",
+                    valueText = "${draft.homeColdStartStarterLimitMiB} MiB",
+                    value = draft.homeColdStartStarterLimitMiB.toFloat(),
+                    range = 8f..256f,
+                    steps = 30,
+                    enabled = draft.homeColdStartCacheModeId == "metadata_and_starter",
+                    onValueChange = { raw -> change { it.copy(homeColdStartStarterLimitMiB = raw.roundToInt().coerceIn(8, 256)) } },
+                )
             } else {
-                Text("Rust 核心直驱只保留剧单元数据，不缓存明文视频片头到闪存。", color = AdvancedLabMuted, fontSize = 10.sp)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    listOf("off" to "关闭", "metadata_only" to "仅剧单封面").forEach { (id, title) ->
+                        FilterChip(
+                            selected = draft.homeColdStartCacheModeId == id,
+                            onClick = { change { it.copy(homeColdStartCacheModeId = id) } },
+                            label = { Text(title, fontSize = 10.sp) },
+                        )
+                    }
+                }
+                Text("Rust 核心直驱仅支持关闭或保留剧单元数据；视频片头不写入闪存。", color = AdvancedLabMuted, fontSize = 10.sp)
             }
             HorizontalDivider(color = AdvancedLabDivider)
             Text("实时运行状态", color = AdvancedLabGold, fontWeight = FontWeight.SemiBold)
@@ -429,7 +457,6 @@ internal fun PlaybackLabControlsV2(
                     "已准备的播放资源" to "${stats.resourceCacheEntries} 条",
                     "切集策略" to EpisodeTransitionMode.fromId(draft.transitionModeId).shortTitle,
                     "资源预解析" to if (draft.prewarmEnabled) "${draft.resourceDepth.coerceIn(1, 3)} 集 · 延时 ${draft.delaySeconds}s" else "关闭",
-                    "物理内存" to "${bytes(stats.deviceAvailableMemoryBytes)} 可用 / ${bytes(stats.deviceTotalMemoryBytes)} 总计",
                 )
             } else {
                 listOf(
@@ -452,7 +479,7 @@ internal fun PlaybackLabControlsV2(
                 if (draft.cacheEngine == CacheEngineMode.CORE_DIRECT) {
                     label.contains("RAM", ignoreCase = true) || label.contains("闪存") || label.contains("正文预取")
                 } else {
-                    label.contains("Core Range", ignoreCase = true)
+                    label.contains("Core Range", ignoreCase = true) || label.contains("Range 缓存")
                 }
             }.forEach { (label, value) ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -504,6 +531,17 @@ internal fun PlaybackLabControlsV2(
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292315), contentColor = AdvancedLabGold),
                     modifier = Modifier.weight(1f),
                 ) { Text("清首页缓存", fontSize = 10.sp) }
+            }
+            }
+            if (note.isNotBlank()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Color(0xFF292315),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, AdvancedLabGold.copy(alpha = 0.55f)),
+                ) {
+                    Text(note, color = AdvancedLabGold, fontSize = 11.sp, modifier = Modifier.padding(10.dp))
+                }
             }
             Row(
                 Modifier.fillMaxWidth(),
