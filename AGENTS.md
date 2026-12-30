@@ -8,7 +8,7 @@
 ## Non-negotiable invariants
 - Read the actual `BeixiaoguoClient.kt` and C header at the exact Core tag/source SHA recorded in `.build/CORE_V2_PROVENANCE.txt` before changing calls or signatures. Android CI defaults to the latest stable release but verifies its SHA-256 assets; signed release builds must reuse the Core tag/source SHA from the successful exact-source CI artifact.
 - Never invent JNI methods. If Core lacks an operation, document it in `CORE_V2_GAPS.md`; do not reintroduce a V1 mutex/single-slot workaround.
-- Do not add blocking `Thread.sleep` lock polling, JVM HTTP callbacks, or a second Kotlin byte cache around Core proxy streams.
+- Do not add blocking `Thread.sleep` lock polling or JVM HTTP callbacks. Explicitly configured, bounded Kotlin RAM caching and clear-media-only disk caching are permitted through Playback Lab; protected CENC media and keys must never touch disk or logs.
 - Do not persist/log CENC media, DRM keys, proxy capability URLs, cookies, signing values or sensitive headers.
 - Playback progress and low-frequency playback UI state remain separate flows. The app root must not collect a 250 ms progress flow.
 - Cache and disk operations must be bounded, asynchronous and cancellable. Tests may not be deleted or weakened to make CI green.
