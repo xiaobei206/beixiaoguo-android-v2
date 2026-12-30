@@ -100,14 +100,24 @@ class CoreV2Gateway(
     suspend fun mediaProxyStatusJson(): String =
         runOnIo { clients.getClient().mediaProxyStatus() }
 
-    /**
-     * Configure the native Core Range-cache budget for each registered media stream.
-     * 0 clears/disables the cache; the Core clamps values to 8 MiB per stream.
-     */
+    /** Configure the native per-stream Range cache (0..64 MiB); 0 disables it. */
     suspend fun setMediaProxyCacheLimitBytes(maxBytes: Long): String {
-        val bounded = maxBytes.coerceIn(0L, 8L * 1024L * 1024L)
+        val bounded = maxBytes.coerceIn(0L, 64L * 1024L * 1024L)
         return runOnIo { clients.getClient().setMediaProxyCacheLimitBytes(bounded) }
     }
+
+    /** Apply per-stream and aggregate native Range-cache limits; the aggregate cap reaches 1 GiB. */
+    suspend fun setMediaProxyCacheLimits(maxBytes: Long, maxTotalBytes: Long): String {
+        val bounded = maxBytes.coerceIn(0L, 64L * 1024L * 1024L)
+        val boundedTotal = maxTotalBytes.coerceIn(0L, 1024L * 1024L * 1024L)
+        return runOnIo {
+            clients.getClient().setMediaProxyCacheLimitBytes(bounded, boundedTotal)
+        }
+    }
+
+    /** Set the resident proxy stream limit (4..64; default 16). */
+    suspend fun setMediaProxyStreamLimit(maxStreams: Int): String =
+        runOnIo { clients.getClient().setMediaProxyStreamLimit(maxStreams.coerceIn(4, 64)) }
 
     suspend fun resetNetworkPool() {
         runOnIo { clients.getClient().resetNetworkPool() }
