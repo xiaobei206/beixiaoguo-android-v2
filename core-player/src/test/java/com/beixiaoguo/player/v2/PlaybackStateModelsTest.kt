@@ -15,6 +15,12 @@ class PlaybackStateModelsTest {
     }
 
     @Test
+    fun automaticPlaybackOptionsDoNotForce1080p() {
+        val options = org.json.JSONObject(Media3CodecCapabilitiesV2.playbackOptionsJson())
+        assertEquals("", options.optString("quality"))
+    }
+
+    @Test
     fun playbackDefaultsAreSafe() {
         val ui = PlaybackUiState()
         val position = PlaybackPosition(positionMs = -1L, bufferedPositionMs = -1L)

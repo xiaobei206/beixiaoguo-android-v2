@@ -15,7 +15,7 @@ class CoreV2Gateway(
         runOnIo { clients.getClient().discoverCatalog(channel, cursor) }
 
     suspend fun searchCatalog(query: String, cursor: String = "", pageSize: Int = 20): String =
-        runOnIo { clients.getClient().searchCatalog(query, cursor, pageSize.coerceIn(1, 100)) }
+        runOnIo { clients.getClient().searchCatalog(query, cursor, pageSize.coerceIn(1, 50)) }
 
     suspend fun searchCatalogWithOptions(optionsJson: String): String =
         runOnIo { clients.getClient().searchCatalogWithOptions(optionsJson) }
@@ -66,12 +66,13 @@ class CoreV2Gateway(
         episodeId: String,
         cursor: String = "",
         startMs: Long = 0L,
-        pageSize: Int = 200,
+        pageSize: Int = 90,
         durationMs: Long = 0L,
     ): String = runOnIo {
+        // Rust Core V2 enforces MAX_PAGE_SIZE = 200 for danmaku queries.
         clients.getClient().listDanmaku(
             seriesId, episodeId, cursor, startMs.coerceAtLeast(0L),
-            pageSize.coerceIn(1, 1000), durationMs.coerceAtLeast(0L),
+            pageSize.coerceIn(1, 200), durationMs.coerceAtLeast(0L),
         )
     }
 
@@ -129,7 +130,7 @@ class CoreV2Gateway(
     }
 
     suspend fun setOperationTimeoutMillis(milliseconds: Long) {
-        require(milliseconds in 500L..300_000L) { "timeout must be between 500 and 300000 ms." }
+        require(milliseconds in 1_000L..300_000L) { "timeout must be between 1000 and 300000 ms." }
         runOnIo { clients.getClient().setOperationTimeoutMillis(milliseconds) }
     }
 

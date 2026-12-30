@@ -100,6 +100,7 @@ class LanHandoffNetworkV2(
         ?: UUID.randomUUID().toString().also { preferences.edit().putString("device_id", it).apply() }
 
     private val mutableDevices = MutableStateFlow<List<HandoffDeviceV2>>(emptyList())
+    private val devicesLock = Any()
     val devices: StateFlow<List<HandoffDeviceV2>> = mutableDevices.asStateFlow()
     private val started = AtomicBoolean(false)
     private val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -298,7 +299,7 @@ class LanHandoffNetworkV2(
         workerScope.cancel()
         runCatching { multicastLock?.let { if (it.isHeld) it.release() } }
         multicastLock = null
-        mutableDevices.value = emptyList()
+        synchronized(devicesLock) { mutableDevices.value = emptyList() }
     }
 
     private fun trackSocket(socket: Socket): Boolean = synchronized(socketLock) {
@@ -343,8 +344,10 @@ class LanHandoffNetworkV2(
                     val lostType = normalizeType(serviceInfo.serviceType.orEmpty())
                     val lostName = serviceInfo.serviceName.orEmpty()
                     if (lostName.isNotBlank()) {
-                        mutableDevices.value = mutableDevices.value.filterNot {
-                            normalizeType(it.serviceType) == lostType && it.serviceName == lostName
+                        synchronized(devicesLock) {
+                            mutableDevices.value = mutableDevices.value.filterNot {
+                                normalizeType(it.serviceType) == lostType && it.serviceName == lostName
+                            }
                         }
                     }
                 }
@@ -455,9 +458,12 @@ class LanHandoffNetworkV2(
     }
 
     private fun updateDevice(device: HandoffDeviceV2) {
-        mutableDevices.value = (mutableDevices.value.filterNot {
-            it.deviceId == device.deviceId || (it.host == device.host && it.port == device.port)
-        } + device).takeLast(32)
+        synchronized(devicesLock) {
+            if (!started.get()) return
+            mutableDevices.value = (mutableDevices.value.filterNot {
+                it.deviceId == device.deviceId || (it.host == device.host && it.port == device.port)
+            } + device).takeLast(32)
+        }
     }
 
     private fun registerNsd(port: Int) {

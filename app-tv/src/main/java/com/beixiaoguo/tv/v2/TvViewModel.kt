@@ -119,12 +119,15 @@ class TvViewModel(
 
     private val playerListener = object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState != androidx.media3.common.Player.STATE_ENDED) return
                 val snapshot = mutableState.value
                 val card = snapshot.selectedCard ?: return
                 val detail = snapshot.detail ?: return
                 val episode = detail.episodes.getOrNull(snapshot.selectedEpisodeIndex) ?: return
                 val handled = card.hardKey + "#" + episode.id
+                if (playbackState != androidx.media3.common.Player.STATE_ENDED) {
+                    if (autoNextHandledKey == handled) autoNextHandledKey = ""
+                    return
+                }
                 if (!snapshot.autoPlayNext || autoNextHandledKey == handled) return
                 autoNextHandledKey = handled
                 viewModelScope.launch {
@@ -484,9 +487,11 @@ class TvViewModel(
                         durationMs = episode.durationMs.coerceAtLeast(0L),
                     )
                 )
+                val preferred = libraryStore.playbackSettings.value.preferredVariantLabel.trim()
+                val requestedQuality = preferred.substringBefore(" · ").trim()
                 val media = playback.prepareEpisode(
                     episode.id,
-                    Media3CodecCapabilitiesV2.playbackOptionsJson(),
+                    Media3CodecCapabilitiesV2.playbackOptionsJson(quality = requestedQuality),
                     updateForegroundState = false,
                 )
                 resolved = media
@@ -610,7 +615,7 @@ class TvViewModel(
             var resolved: PreparedMediaStream? = null
             try {
                 val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
-                val quality = target.definition.ifBlank { target.quality }.ifBlank { "1080p" }
+                val quality = target.definition.ifBlank { target.quality }
                 val codecs = target.codec.takeIf { it.isNotBlank() }?.let(::listOf)
                 val replacement = playback.prepareEpisode(
                     oldMedia.episodeId,
@@ -700,7 +705,7 @@ class TvViewModel(
             var resolved: PreparedMediaStream? = null
             try {
                 val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
-                val quality = oldMedia.definition.ifBlank { "1080p" }
+                val quality = oldMedia.definition
                 val fallback = playback.prepareEpisode(
                     oldMedia.episodeId,
                     Media3CodecCapabilitiesV2.playbackOptionsJson(quality, listOf("h264")),
@@ -771,7 +776,7 @@ class TvViewModel(
 
     private suspend fun loadDanmaku(media: PreparedMediaStream, seriesId: String) {
         val raw = runCatching {
-            gateway.listDanmaku(seriesId, media.episodeId, pageSize = 500, durationMs = media.durationMs)
+            gateway.listDanmaku(seriesId, media.episodeId, pageSize = 200, durationMs = media.durationMs)
         }.getOrNull() ?: return
         if (currentMedia?.streamId != media.streamId) return
         val parsed = DanmakuPayloadParserV2.parse(raw)
@@ -855,25 +860,29 @@ class TvViewModel(
             if (!episode.playable) return HandoffPlayReplyV2(false, "failed", "目标剧集暂不可播放")
             var expectedGeneration = 0L
             withContext(Dispatchers.Main.immediate) {
-                mutableState.value = mutableState.value.copy(selectedCard = card, detail = detail, selectedEpisodeIndex = index)
+                mutableState.value = mutableState.value.copy(selectedCard = card, detail = detail, selectedEpisodeIndex = index, playbackError = "")
                 playEpisode(index, request.positionMs)
                 expectedGeneration = playGeneration
             }
             repeat(150) {
                 delay(200L)
-                if (playGeneration != expectedGeneration) {
-                    return HandoffPlayReplyV2(false, "failed", "接力播放已被新操作替代")
+                val outcome = withContext(Dispatchers.Main.immediate) {
+                    if (playGeneration != expectedGeneration) {
+                        return@withContext HandoffPlayReplyV2(false, "failed", "接力播放已被新操作替代")
+                    }
+                    val media = currentMedia
+                    if (currentMediaWorkCard?.id == card.id && media?.episodeId == episode.id &&
+                        currentPlayerKey.isNotBlank() && pool.activeSlot.boundKey == currentPlayerKey &&
+                        pool.activeSlot.player.isPlaying &&
+                        (pool.snapshot.value.activeFirstFrameRendered || media.width <= 0 || media.height <= 0)
+                    ) return@withContext HandoffPlayReplyV2(true, "playing", "已在 TV 开始播放")
+                    val errorText = mutableState.value.playbackError
+                    if (mutableState.value.selectedCard?.id == card.id && errorText.isNotBlank()) {
+                        return@withContext HandoffPlayReplyV2(false, "failed", errorText.take(200))
+                    }
+                    null
                 }
-                val media = currentMedia
-                if (currentMediaWorkCard?.id == card.id && media?.episodeId == episode.id &&
-                    currentPlayerKey.isNotBlank() && pool.activeSlot.boundKey == currentPlayerKey &&
-                    pool.activeSlot.player.isPlaying &&
-                    (pool.snapshot.value.activeFirstFrameRendered || media.width <= 0 || media.height <= 0)
-                ) return HandoffPlayReplyV2(true, "playing", "已在 TV 开始播放")
-                val errorText = mutableState.value.playbackError
-                if (mutableState.value.selectedCard?.id == card.id && errorText.isNotBlank()) {
-                    return HandoffPlayReplyV2(false, "failed", errorText.take(200))
-                }
+                if (outcome != null) return outcome
             }
             HandoffPlayReplyV2(false, "failed", "TV 未能在时限内进入实际播放态")
         } catch (cancelled: CancellationException) {
@@ -1036,6 +1045,16 @@ class TvViewModel(
             availableVariants = media.variants.map { it.label },
             selectedVariantLabel = media.variantLabel,
         )
+        viewModelScope.launch {
+            val existing = libraryStore.records.value[card.hardKey]
+            libraryStore.upsert(
+                (existing ?: LibraryRecord(workId = card.hardKey, title = card.title))
+                    .withPlaybackProgress(
+                        title = card.title, episodeId = episode.id, episodeNumber = index + 1,
+                        positionMs = 0L, coverUrl = card.coverUrl, episodeCount = card.episodeCount,
+                    )
+            )
+        }
         playback.updateUiState {
             it.copy(
                 status = PlaybackStatus.PLAYING,

@@ -40,8 +40,8 @@ internal class PlayerRotationV2(private val activity: Activity) : AutoCloseable 
         activity.requestedOrientation = requestedOrientationForManualTurnV2(landscape, locked)
     }
 
-    fun toggleLock(): Boolean {
-        if (locked) {
+    fun setLocked(nextLocked: Boolean): Boolean {
+        if (!nextLocked) {
             locked = false
             held = null
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -51,6 +51,8 @@ internal class PlayerRotationV2(private val activity: Activity) : AutoCloseable 
         }
         return locked
     }
+
+    fun toggleLock(): Boolean = setLocked(!locked)
 
     fun release() {
         if (held == null && !locked) return

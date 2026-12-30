@@ -193,4 +193,37 @@ class CatalogPayloadParserV2Test {
         }.exceptionOrNull()
         assertTrue(error is IllegalArgumentException)
     }
+    @Test
+    fun parsesBooleanOnlineSuppressesGoZeroDateAndAllowsUnknownEpisodePlayability() {
+        val page = CatalogPayloadParserV2.parseCatalogPage(
+            """{"items":[{"id":"new-1","title":"待上线短剧","online":true,"publish_at":"0001-01-01T00:00:00Z"}]}"""
+        )
+        assertEquals("true", page.items.single().online)
+        assertEquals("", page.items.single().publishAt)
+
+        val detail = CatalogPayloadParserV2.parseSeriesDetail(
+            """{"data":{"series":{"id":"s-unknown","title":"未知可播性","episode_count":1},"episodes":[{"episode_id":"e-unknown","title":"第1集","playable":false,"playability_known":false}]}}""",
+            fallback = WorkCardV2("s-unknown", "fallback"),
+        )
+        assertTrue(detail.episodes.single().playable)
+    }
+
+    @Test
+    fun keepsProtectedDynamicDashFmp4PlaybackVariant() {
+        val result = CatalogPayloadParserV2.parsePlaybackSource(
+            """{
+                "success":true,
+                "playback":{"duration_seconds":61,"streams":[
+                    {"url":"https://cdn.example.invalid/encrypted.mp4","definition":"720p","quality":"720p","codec":"h264","width":720,"height":1280,"bitrate":1800000,"protected":true,"dash":true}
+                ]},
+                "selected_stream":{"url":"https://cdn.example.invalid/encrypted.mp4","definition":"720p","quality":"720p","codec":"h264","width":720,"height":1280,"protected":true,"dash":true},
+                "protection":{"selected_stream_protected":true,"cenc_proxy_decryption_armed":true}
+            }""",
+            "e-dash-fmp4",
+        )
+        assertEquals(1, result.variants.size)
+        assertEquals("720p", result.variants.single().definition)
+        assertTrue(result.variants.single().dash)
+    }
+
 }

@@ -215,7 +215,13 @@ internal class HomeFeedSnapshotCacheV2(context: Context) {
             return false
         }
 
-        val rows = readStarterRows().filterNot { it.optString("identity") == identity }.toMutableList()
+        val existingRows = readStarterRows()
+        existingRows.filter {
+            it.optString("identity") == identity && it.optString("fileName") != fileName
+        }.forEach { stale ->
+            safeStarterFile(stale.optString("fileName"))?.delete()
+        }
+        val rows = existingRows.filterNot { it.optString("identity") == identity }.toMutableList()
         rows.add(
             JSONObject()
                 .put("identity", identity)

@@ -24,7 +24,7 @@ class SeamlessEpisodeQueueController(
     private val pool: DualPlayerPool,
     private val leadBeforeEndMs: Long = 15_000L,
     private val keyPrefix: String = "player:",
-    private val preferredQualityProvider: () -> String = { "1080p" },
+    private val preferredQualityProvider: () -> String = { "" },
     private val onAutoAdvanced: (WorkCardV2, WorkDetailV2, Int, String, PreparedMediaStream) -> Unit,
     private val leadBeforeEndMsProvider: () -> Long = { leadBeforeEndMs },
     private val transitionModeProvider: () -> String = { EpisodeTransitionMode.QUEUE.id },
@@ -112,7 +112,7 @@ class SeamlessEpisodeQueueController(
             }
             if (!isActive || generation != token) return@launch
 
-            val requestedQuality = preferredQualityProvider().substringBefore(" · ").trim().ifBlank { "1080p" }
+            val requestedQuality = preferredQualityProvider().substringBefore(" · ").trim()
             val nextMedia = try {
                 orchestrator.prepareEpisode(
                     episodeId = nextEpisode.id,
@@ -150,7 +150,8 @@ class SeamlessEpisodeQueueController(
                     val remainingMs = if (durationMs > 0L) (durationMs - activePlayer.currentPosition).coerceAtLeast(0L) else Long.MAX_VALUE
                     val ended = activePlayer.playbackState == Player.STATE_ENDED
                     val handoffLeadMs = pool.playbackLabStore.activeConfig.relayHandoffLeadMs.coerceIn(0, 300).toLong()
-                    if (ended || (remainingMs <= handoffLeadMs && pool.isWarmupReady(nextLogicalKey) &&
+                    val activelyPlaying = activePlayer.isPlaying && activePlayer.playWhenReady
+                    if (ended || (activelyPlaying && remainingMs <= handoffLeadMs && pool.isWarmupReady(nextLogicalKey) &&
                             (!pool.playbackLabStore.activeConfig.relayPrerenderFirstFrame ||
                                 pool.isWarmupFirstFrameRendered(nextLogicalKey)))
                     ) {

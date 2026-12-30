@@ -492,8 +492,7 @@ private fun TvHomeScreen(
                             }
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(detail.episodes, key = { it.id }) { episode ->
-                                val index = detail.episodes.indexOfFirst { it.id == episode.id }
+                            itemsIndexed(detail.episodes, key = { index, episode -> "$index:${episode.id}" }) { index, episode ->
                                 OutlinedButton(
                                     onClick = { if (index >= 0) onOpenEpisode(index) },
                                     enabled = episode.playable,
@@ -771,8 +770,7 @@ private fun TvImmersivePlayerOverlay(
                 }
                 if (episodesVisible) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(state.detail?.episodes.orEmpty(), key = { it.id }) { episode ->
-                            val index = state.detail?.episodes?.indexOfFirst { it.id == episode.id } ?: -1
+                        itemsIndexed(state.detail?.episodes.orEmpty(), key = { index, episode -> "$index:${episode.id}" }) { index, episode ->
                             OutlinedButton(
                                 onClick = { if (index >= 0) { viewModel.playEpisode(index); touch() } },
                                 enabled = episode.playable,
@@ -866,7 +864,7 @@ private fun TvImmersivePlayerOverlay(
         title = { Text("选择剧集") },
         text = {
             LazyColumn(Modifier.heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                itemsIndexed(state.detail?.episodes.orEmpty(), key = { _, episode -> episode.id }) { index, episode ->
+                itemsIndexed(state.detail?.episodes.orEmpty(), key = { index, episode -> "$index:${episode.id}" }) { index, episode ->
                     OutlinedButton(
                         onClick = { viewModel.playEpisode(index); episodePickerVisible = false; touch() },
                         enabled = episode.playable,

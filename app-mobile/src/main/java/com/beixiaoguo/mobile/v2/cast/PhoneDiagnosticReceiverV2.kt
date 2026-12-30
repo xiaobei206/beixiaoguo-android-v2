@@ -108,6 +108,10 @@ class PhoneDiagnosticReceiverV2(context: Context) {
                 socket.reuseAddress = true
                 socket.bind(InetSocketAddress(0))
                 server = socket
+                if (!started.get()) {
+                    runCatching { socket.close() }
+                    return@execute
+                }
                 registerService(socket.localPort)
                 while (!socket.isClosed) {
                     val client = socket.accept()
@@ -135,6 +139,7 @@ class PhoneDiagnosticReceiverV2(context: Context) {
     }
 
     private fun registerService(port: Int) {
+        if (!started.get()) return
         val info = NsdServiceInfo().apply {
             serviceName = "beixiaoguo-diag-" + UUID.randomUUID().toString().take(8)
             serviceType = SERVICE_TYPE
@@ -144,6 +149,10 @@ class PhoneDiagnosticReceiverV2(context: Context) {
         }
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
+                if (!started.get()) {
+                    runCatching { nsd.unregisterService(this) }
+                    return
+                }
                 Log.i(TAG, "diagnostic receiver advertised: ${serviceInfo.serviceName}")
             }
             override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {

@@ -272,6 +272,7 @@ fun FullscreenPlayerScreenV2(
     var diagnosticsVisible by remember { mutableStateOf(false) }
     var statsVisible by remember { mutableStateOf(false) }
     var sleepMinutes by rememberSaveable { mutableIntStateOf(0) }
+    var sleepDeadlineMs by rememberSaveable { androidx.compose.runtime.mutableLongStateOf(0L) }
     var sleepEndClock by rememberSaveable { mutableStateOf("") }
     var temporarilyFast by remember { mutableStateOf(false) }
     var gestureActive by remember { mutableStateOf(false) }
@@ -433,6 +434,9 @@ fun FullscreenPlayerScreenV2(
     }
     val activity = context as? Activity
     val rotationPolicy = remember(activity) { activity?.let(::PlayerRotationV2) }
+    LaunchedEffect(rotationPolicy, touchLocked) {
+        rotationPolicy?.setLocked(touchLocked)
+    }
     DisposableEffect(rotationPolicy) { onDispose { rotationPolicy?.close() } }
     var fullscreenTexture by remember { mutableStateOf<TextureView?>(null) }
     val useUnderlyingFeedSurface = session.seamlessFromFeed && !isLandscape && !isTablet &&
@@ -489,11 +493,13 @@ fun FullscreenPlayerScreenV2(
             ) controlsVisible = false
         }
     }
-    LaunchedEffect(session.media.streamId, sleepMinutes) {
-        if (sleepMinutes > 0) {
-            delay(sleepMinutes * 60_000L)
+    LaunchedEffect(sleepDeadlineMs) {
+        if (sleepDeadlineMs > 0L) {
+            val remainingMs = sleepDeadlineMs - System.currentTimeMillis()
+            if (remainingMs > 0L) delay(remainingMs)
             viewModel.pauseFullscreenPlayback()
             sleepMinutes = 0
+            sleepDeadlineMs = 0L
             sleepEndClock = ""
             controlsVisible = true
             Toast.makeText(context, "定时关闭已暂停播放", Toast.LENGTH_SHORT).show()
@@ -909,7 +915,10 @@ fun FullscreenPlayerScreenV2(
                                                 applySeekAt(c.position.x)
                                             }
                                         } finally {
-                                            viewModel.seekFullscreen(if (lifted) target else startPosition)
+                                            val sameEpisode = viewModel.fullscreenPlayback.value?.media?.streamId == session.media.streamId
+                                            if (sameEpisode) {
+                                                viewModel.seekFullscreen(if (lifted) target else startPosition)
+                                            }
                                             viewModel.setScrubbingSeekMode(false)
                                             seekCaptureJob?.cancel()
                                             seekPreviewBitmap = null
@@ -1171,12 +1180,12 @@ fun FullscreenPlayerScreenV2(
                                     DropdownMenuItem(
                                         text = { Text("不开启") },
                                         trailingIcon = { if (!feedState.stopAtEndOfEpisode && sleepMinutes == 0) Icon(Icons.Filled.Check, contentDescription = null) },
-                                        onClick = { sleepMinutes = 0; sleepEndClock = ""; viewModel.setStopAtEndOfEpisode(false); moreMenuExpanded = false; morePage = PlayerMorePageV2.MAIN },
+                                        onClick = { sleepMinutes = 0; sleepDeadlineMs = 0L; sleepEndClock = ""; viewModel.setStopAtEndOfEpisode(false); moreMenuExpanded = false; morePage = PlayerMorePageV2.MAIN },
                                     )
                                     DropdownMenuItem(
                                         text = { Text("播完本集") },
                                         trailingIcon = { if (feedState.stopAtEndOfEpisode) Icon(Icons.Filled.Check, contentDescription = null) },
-                                        onClick = { sleepMinutes = 0; sleepEndClock = ""; viewModel.setStopAtEndOfEpisode(true); moreMenuExpanded = false; morePage = PlayerMorePageV2.MAIN },
+                                        onClick = { sleepMinutes = 0; sleepDeadlineMs = 0L; sleepEndClock = ""; viewModel.setStopAtEndOfEpisode(true); moreMenuExpanded = false; morePage = PlayerMorePageV2.MAIN },
                                     )
                                     listOf(15, 30, 60, 90).forEach { minutes ->
                                         DropdownMenuItem(
@@ -1186,6 +1195,7 @@ fun FullscreenPlayerScreenV2(
                                                 viewModel.setStopAtEndOfEpisode(false)
                                                 sleepMinutes = minutes
                                                 val end = System.currentTimeMillis() + minutes * 60_000L
+                                                sleepDeadlineMs = end
                                                 val calendar = java.util.Calendar.getInstance().apply { timeInMillis = end }
                                                 sleepEndClock = String.format(java.util.Locale.ROOT, "%02d:%02d", calendar.get(java.util.Calendar.HOUR_OF_DAY), calendar.get(java.util.Calendar.MINUTE))
                                                 moreMenuExpanded = false
@@ -1408,7 +1418,7 @@ private fun EpisodePickerContentsV2(
             verticalArrangement = Arrangement.spacedBy(6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            gridItemsIndexed(visibleEpisodes, key = { _, episode -> episode.id }) { localIndex, episode ->
+            gridItemsIndexed(visibleEpisodes, key = { localIndex, episode -> "${segmentStart + localIndex}:${episode.id}" }) { localIndex, episode ->
                 val index = segmentStart + localIndex
                 EpisodeChipV2(
                     number = index + 1,

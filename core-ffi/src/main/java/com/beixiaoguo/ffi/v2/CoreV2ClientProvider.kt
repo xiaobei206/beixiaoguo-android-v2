@@ -65,17 +65,27 @@ class CoreV2ClientProvider(context: Context) : AutoCloseable {
         previous?.close()
     }
 
+    private fun sanitizeDescriptorField(raw: String?, fallback: String, maxLen: Int): String {
+        val cleaned = raw.orEmpty()
+            .filter { ch -> !Character.isISOControl(ch) && ch != ';' && ch != '(' && ch != ')' }
+            .trim()
+            .take(maxLen)
+        return cleaned.ifBlank { fallback }
+    }
+
     private fun buildDeviceJson(): String {
         val metrics = appContext.resources.displayMetrics
+        val width = metrics.widthPixels.coerceAtLeast(1)
+        val height = metrics.heightPixels.coerceAtLeast(1)
         return JSONObject()
-            .put("brand", Build.BRAND.orEmpty().take(80))
-            .put("model", Build.MODEL.orEmpty().take(120))
-            .put("os_version", Build.VERSION.RELEASE.orEmpty().take(40))
-            .put("os_api", Build.VERSION.SDK_INT)
-            .put("build", Build.DISPLAY.orEmpty().take(120))
+            .put("brand", sanitizeDescriptorField(Build.BRAND, "Android", 80))
+            .put("model", sanitizeDescriptorField(Build.MODEL, "AndroidDevice", 120))
+            .put("os_version", sanitizeDescriptorField(Build.VERSION.RELEASE, "14", 40))
+            .put("os_api", Build.VERSION.SDK_INT.coerceAtLeast(24))
+            .put("build", sanitizeDescriptorField(Build.DISPLAY, "RELEASE", 120))
             .put("rom_version", "")
-            .put("resolution", "${metrics.widthPixels}*${metrics.heightPixels}")
-            .put("dpi", metrics.densityDpi)
+            .put("resolution", "${width}*${height}")
+            .put("dpi", metrics.densityDpi.coerceAtLeast(120))
             .put("channel", "android-v2")
             .toString()
     }

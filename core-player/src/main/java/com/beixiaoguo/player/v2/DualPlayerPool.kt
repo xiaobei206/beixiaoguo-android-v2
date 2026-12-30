@@ -61,10 +61,11 @@ object Media3CodecCapabilitiesV2 {
     @Volatile private var cachedOptionsJson: String? = null
 
     fun playbackOptionsJson(
-        quality: String = "1080p",
+        quality: String = "",
         preferredCodecs: List<String>? = null,
     ): String {
-        if (preferredCodecs.isNullOrEmpty() && quality == "1080p") {
+        val normalizedQuality = quality.trim().take(80)
+        if (preferredCodecs.isNullOrEmpty() && normalizedQuality.isEmpty()) {
             cachedOptionsJson?.let { return it }
         }
         val detectedCodecs = runCatching {
@@ -95,7 +96,7 @@ object Media3CodecCapabilitiesV2 {
         val preferred = if (requested.isNotEmpty()) requested
             else listOf("h264", "hevc", "av1", "vp9").filter { it in detectedCodecs }
         val result = org.json.JSONObject()
-            .put("quality", quality.trim().take(80).ifBlank { "1080p" })
+            .put("quality", normalizedQuality)
             .put(
                 "capabilities",
                 org.json.JSONObject()
@@ -103,7 +104,7 @@ object Media3CodecCapabilitiesV2 {
                     .put("preferred_codecs", org.json.JSONArray(preferred)),
             )
             .toString()
-        if (preferredCodecs.isNullOrEmpty() && quality == "1080p") cachedOptionsJson = result
+        if (preferredCodecs.isNullOrEmpty() && normalizedQuality.isEmpty()) cachedOptionsJson = result
         return result
     }
 }

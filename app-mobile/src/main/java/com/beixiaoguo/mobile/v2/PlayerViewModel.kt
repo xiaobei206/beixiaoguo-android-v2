@@ -247,7 +247,7 @@ class PlayerViewModel(
         val token = ++replacementGeneration
         mediaReplacementJob = viewModelScope.launch {
             val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
-            val quality = target.definition.ifBlank { target.quality }.ifBlank { "1080p" }
+            val quality = target.definition.ifBlank { target.quality }
             val codecs = target.codec.takeIf { it.isNotBlank() }?.let(::listOf)
             val replacement = try {
                 prepareEpisode(current.episodeId, Media3CodecCapabilitiesV2.playbackOptionsJson(quality, codecs))
@@ -294,7 +294,7 @@ class PlayerViewModel(
         mediaReplacementJob = viewModelScope.launch {
             try {
                 val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
-                val quality = previous.definition.ifBlank { "1080p" }
+                val quality = previous.definition
                 val fallback = prepareEpisode(
                     episodeId,
                     Media3CodecCapabilitiesV2.playbackOptionsJson(quality, listOf("h264")),

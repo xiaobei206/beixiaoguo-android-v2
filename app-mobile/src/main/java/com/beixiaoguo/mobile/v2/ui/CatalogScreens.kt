@@ -138,8 +138,10 @@ fun RankingScreenV2(
         try {
             val next = catalog.shortRankPage(content, board, requested)
             if (generation != pageGeneration) return
-            page = CatalogPageV2((page.items + next.items).distinctBy { it.hardKey }, next.cursor, next.hasMore)
-            cursor = next.cursor
+            val merged = (page.items + next.items).distinctBy { it.hardKey }
+            val nextCursor = next.cursor.takeIf { it.isNotBlank() && it != requested }.orEmpty()
+            page = CatalogPageV2(merged, nextCursor, next.hasMore && nextCursor.isNotBlank() && merged.size > page.items.size)
+            cursor = nextCursor
             error = ""
             loadMoreFailed = false
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -271,13 +273,15 @@ fun NewReleasesScreenV2(
         try {
             val next = catalog.newReleasePage(date, requested)
             if (generation != pageGeneration) return
+            val merged = (page.items + next.items).distinctBy { it.hardKey }
+            val nextCursor = next.cursor.takeIf { it.isNotBlank() && it != requested }.orEmpty()
             page = CatalogPageV2(
-                (page.items + next.items).distinctBy { it.hardKey },
-                next.cursor,
-                next.hasMore,
+                merged,
+                nextCursor,
+                next.hasMore && nextCursor.isNotBlank() && merged.size > page.items.size,
                 next.dates.ifEmpty { page.dates },
             )
-            cursor = next.cursor
+            cursor = nextCursor
             if (next.dates.isNotEmpty()) availableDates = next.dates
             error = ""
             loadMoreFailed = false
@@ -357,7 +361,7 @@ fun NewReleasesScreenV2(
             if (loadMoreFailed) fullLine("release-more-error") {
                 Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(error.ifBlank { "新剧续页失败，请稍后重试" }, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { loadMoreFailed = false; scope.launch { loadNextPage() } }) { Text("重试续页") }
+                    TextButton(onClick = { error = ""; loadMoreFailed = false; scope.launch { loadNextPage() } }) { Text("重试续页") }
                 }
             }
             if (loadingMore) fullLine("release-loading-more") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) }
@@ -485,8 +489,10 @@ fun SearchScreenV2(
         try {
             val next = catalog.searchPage(requestQuery, requested)
             if (requestId != searchRequestId || requestQuery != submittedQuery) return
-            results = CatalogPageV2((results.items + next.items).distinctBy { it.hardKey }, next.cursor, next.hasMore)
-            cursor = next.cursor
+            val merged = (results.items + next.items).distinctBy { it.hardKey }
+            val nextCursor = next.cursor.takeIf { it.isNotBlank() && it != requested }.orEmpty()
+            results = CatalogPageV2(merged, nextCursor, next.hasMore && nextCursor.isNotBlank() && merged.size > results.items.size)
+            cursor = nextCursor
             error = ""
             loadMoreFailed = false
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -698,7 +704,7 @@ private fun parseRankContentGroupsV2(raw: String): List<RankContentGroupV2> {
         }
     }
     visit(root, 0)
-    val arrayKeys = listOf("contents", "content_list", "contentList", "content_tabs", "contentTabs", "content_groups", "contentGroups", "rank_contents", "rankContents", "groups", "categories", "items")
+    val arrayKeys = listOf("contents", "content_list", "contentList", "content_tabs", "contentTabs", "content_groups", "contentGroups", "rank_contents", "rankContents", "groups", "categories")
     val output = LinkedHashMap<String, RankContentGroupV2>()
     for (container in containers) for (key in arrayKeys) {
         val array = container.optJSONArray(key) ?: continue

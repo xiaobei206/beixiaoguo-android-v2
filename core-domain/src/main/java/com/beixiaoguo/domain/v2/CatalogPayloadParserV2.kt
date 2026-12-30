@@ -53,7 +53,8 @@ object CatalogPayloadParserV2 {
                                     "episodes_count", "total_episodes", "serial_count"),
                                 sourceId = sourceId,
                                 online = firstText(itemRows, "online", "online_status", "onlineStatus", "status"),
-                                publishAt = firstText(itemRows, "publish_at", "publishAt", "publish_date", "publishDate", "date"),
+                                publishAt = firstText(itemRows, "publish_at", "publishAt", "publish_date", "publishDate", "date")
+                                    .takeUnless { it.startsWith("0001-01-01") }.orEmpty(),
                                 heat = firstText(itemRows, "heat", "heat_value", "heatValue", "play_count", "playCount"),
                                 note = firstText(itemRows, "note", "status_text", "statusText"),
                             )
@@ -423,8 +424,9 @@ object CatalogPayloadParserV2 {
                 val durationMs = firstLong(episodeRows, "duration_ms", "durationMs").takeIf { it > 0L }
                     ?: firstLong(episodeRows, "duration_seconds", "durationSeconds").takeIf { it > 0L }?.times(1000L)
                     ?: firstLong(episodeRows, "duration").coerceAtLeast(0L) * 1000L
-                add(EpisodeV2(episodeId, episodeTitle, index, durationMs.coerceAtLeast(0L),
-                    firstBoolean(episodeRows, "playable") ?: true))
+                val playabilityKnown = firstBoolean(episodeRows, "playability_known", "playabilityKnown") ?: true
+                val playable = if (!playabilityKnown) true else (firstBoolean(episodeRows, "playable") ?: true)
+                add(EpisodeV2(episodeId, episodeTitle, index, durationMs.coerceAtLeast(0L), playable))
             }
         }
         val reportedCount = firstInt(rows, "episode_count", "episodeCount", "episode_cnt", "episodes_count", "total_episodes", "totalEpisodeCount")
@@ -500,8 +502,9 @@ object CatalogPayloadParserV2 {
             val dash = item.optBoolean("dash", false)
             val path = uri.path.orEmpty().lowercase()
             val protected = item.optBoolean("protected", false)
-            // The Core V2 CENC MP4 proxy does not decrypt HLS/DASH manifests.
-            if (protected && (hls || dash || path.endsWith(".m3u8") || path.endsWith(".mpd"))) return
+            // Match Core V2 is_cenc_manifest_stream: reject HLS and .mpd manifests,
+            // while allowing dynamic-DASH protected fMP4 streams.
+            if (protected && (hls || path.endsWith(".m3u8") || (dash && path.endsWith(".mpd")))) return
             val definition = nonNullString(item, "definition").take(80)
             val quality = nonNullString(item, "quality").take(80)
             val codec = nonNullString(item, "codec").take(40)
@@ -561,6 +564,7 @@ object CatalogPayloadParserV2 {
             if (value == null || value === JSONObject.NULL) continue
             if (value is String && value.isNotBlank() && !value.equals("null", true)) return value.trim()
             if (value is Number) return value.toString()
+            if (value is Boolean) return value.toString()
         }
         return ""
     }

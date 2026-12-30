@@ -146,7 +146,7 @@ class MainActivity : ComponentActivity() {
                             onUpdate = ::startUpdate,
                             onCancel = {
                                 currentInstallSessionId()?.let { AppUpdater.abandonInstallSession(this@MainActivity, it) }
-                                if (updateUiState is UpdateUiState.Downloading) updateJob?.cancel()
+                                updateJob?.cancel()
                                 updateUiState = null
                             },
                             onRetry = { info ->
@@ -431,7 +431,11 @@ class MainActivity : ComponentActivity() {
                 }
                 updateUiState = UpdateUiState.Installing(info)
                 val sessionId = withContext(Dispatchers.IO) { AppUpdater.install(this@MainActivity, apk) }
-                updateUiState = UpdateUiState.Installing(info, sessionId)
+                val current = updateUiState
+                if (current is UpdateUiState.Installing && current.info == info) {
+                    updateUiState = UpdateUiState.Installing(info, sessionId)
+                    reconcileInstallStatus()
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -484,6 +488,8 @@ class MainActivity : ComponentActivity() {
                     .setDataAndType(uri, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                 startActivity(intent)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 updateUiState = UpdateUiState.Failed(
                     info,

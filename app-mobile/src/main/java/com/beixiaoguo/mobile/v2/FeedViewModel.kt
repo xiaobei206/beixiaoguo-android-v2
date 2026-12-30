@@ -200,6 +200,23 @@ class FeedViewModel(
                 suppressControlsOnAutoNext = safe.suppressControlsOnAutoNext,
             ).normalized()
             libraryStore.updateNetworkProfile(forWifi, synced)
+            if (forWifi == libraryStore.playbackSettings.value.activeNetworkIsWifi) {
+                resourcePrewarmTargetKey = ""
+                homeFeedBodyPrefetchTargetKey = ""
+                ensureWindow()
+                val session = mutableFullscreenPlayback.value
+                if (session != null) {
+                    val latestSettings = libraryStore.playbackSettings.value
+                    if (!latestSettings.autoplay || !latestSettings.seamlessQueueEnabled || mutableState.value.stopAtEndOfEpisode) {
+                        if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
+                    } else {
+                        mobileQueue.startTracking(
+                            session.card, session.detail, session.episodeIndex, session.logicalKey, session.media,
+                            enabled = true,
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -272,7 +289,7 @@ class FeedViewModel(
                 ensureWindow()
                 val session = mutableFullscreenPlayback.value
                 if (session != null) {
-                    if (!settings.autoplay || !settings.seamlessQueueEnabled) {
+                    if (!settings.autoplay || !settings.seamlessQueueEnabled || mutableState.value.stopAtEndOfEpisode) {
                         if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
                     } else {
                         mobileQueue.startTracking(
@@ -463,6 +480,7 @@ class FeedViewModel(
             isNext && player.supportsWarmup &&
             libraryStore.playbackSettings.value.prewarmEnabled &&
             libraryStore.playbackSettings.value.warmupFirstFrameEnabled &&
+            playbackLabStore.activeConfig.homeFeedPrewarmEnabled &&
             libraryStore.playbackSettings.value.resourcePrewarmDepth > 0
         ) {
             preparedByKey[card.hardKey]?.let { prepared -> player.prepareWarmup(card.hardKey, prepared.media, prepared.resumePositionMs) }
@@ -648,6 +666,7 @@ class FeedViewModel(
         fullscreenJob?.cancel()
         val generation = ++fullscreenGeneration
         mutableState.value = mutableState.value.copy(stopAtEndOfEpisode = false)
+        player.playback.updateUiState { it.copy(errorMessage = "") }
         val intendedPositionMs = resumePositionMs.coerceAtLeast(0L)
         player.playback.publishPosition(
             com.beixiaoguo.player.v2.PlaybackPosition(
@@ -666,7 +685,7 @@ class FeedViewModel(
                 }
                 val playbackSettings = libraryStore.playbackSettings.value
                 val preferred = playbackSettings.preferredVariantLabel.trim()
-                val requestedQuality = preferred.substringBefore(" · ").trim().ifBlank { "1080p" }
+                val requestedQuality = preferred.substringBefore(" · ").trim()
                 val media = player.prepareEpisode(
                     episode.id,
                     com.beixiaoguo.player.v2.Media3CodecCapabilitiesV2.playbackOptionsJson(quality = requestedQuality),
@@ -787,19 +806,23 @@ class FeedViewModel(
             }
             repeat(150) {
                 delay(200L)
-                if (fullscreenGeneration != expectedGeneration) {
-                    return HandoffPlayReplyV2(false, "failed", "接力播放已被新操作替代")
+                val outcome = withContext(Dispatchers.Main.immediate) {
+                    if (fullscreenGeneration != expectedGeneration) {
+                        return@withContext HandoffPlayReplyV2(false, "failed", "接力播放已被新操作替代")
+                    }
+                    val session = mutableFullscreenPlayback.value
+                    if (session?.card?.id == card.id && session.episode.id == episode.id &&
+                        player.isActiveBinding(session.logicalKey, session.media.streamId) &&
+                        player.isActuallyPlaying() &&
+                        (player.snapshot.value.activeFirstFrameRendered || session.media.width <= 0 || session.media.height <= 0)
+                    ) return@withContext HandoffPlayReplyV2(true, "playing", "已开始播放")
+                    val playerError = player.uiState.value.errorMessage.ifBlank { mutableState.value.playbackError }
+                    if (playerError.isNotBlank()) {
+                        return@withContext HandoffPlayReplyV2(false, "failed", playerError.take(200))
+                    }
+                    null
                 }
-                val session = mutableFullscreenPlayback.value
-                if (session?.card?.id == card.id && session.episode.id == episode.id &&
-                    player.isActiveBinding(session.logicalKey, session.media.streamId) &&
-                    player.isActuallyPlaying() &&
-                    (player.snapshot.value.activeFirstFrameRendered || session.media.width <= 0 || session.media.height <= 0)
-                ) return HandoffPlayReplyV2(true, "playing", "已开始播放")
-                val playerError = player.uiState.value.errorMessage.ifBlank { mutableState.value.playbackError }
-                if (playerError.isNotBlank()) {
-                    return HandoffPlayReplyV2(false, "failed", playerError.take(200))
-                }
+                if (outcome != null) return outcome
             }
             HandoffPlayReplyV2(false, "failed", "手机未能在时限内进入实际播放态")
         } catch (cancelled: CancellationException) {
@@ -919,7 +942,7 @@ class FeedViewModel(
             val updated = settings.copy(autoplay = !settings.autoplay)
             libraryStore.updatePlaybackSettings(updated)
             val session = mutableFullscreenPlayback.value
-            if (!updated.autoplay) {
+            if (!updated.autoplay || mutableState.value.stopAtEndOfEpisode) {
                 if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
             } else if (session != null) {
                 mobileQueue.startTracking(
@@ -1229,11 +1252,12 @@ class FeedViewModel(
             if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
             val updated = session.copy(media = replacement)
             mutableFullscreenPlayback.value = updated
-            if (libraryStore.playbackSettings.value.autoplay) {
+            if (libraryStore.playbackSettings.value.autoplay && !mutableState.value.stopAtEndOfEpisode) {
                 mobileQueue.startTracking(
                     updated.card, updated.detail, updated.episodeIndex, key, replacement,
                     enabled = libraryStore.playbackSettings.value.autoplay &&
-                        libraryStore.playbackSettings.value.seamlessQueueEnabled,
+                        libraryStore.playbackSettings.value.seamlessQueueEnabled &&
+                        !mutableState.value.stopAtEndOfEpisode,
                 )
             }
         } else {
@@ -1375,7 +1399,7 @@ class FeedViewModel(
                 var media: PreparedMediaStream? = null
                 try {
                     val preferred = libraryStore.playbackSettings.value.preferredVariantLabel.trim()
-                    val requestedQuality = preferred.substringBefore(" · ").trim().ifBlank { "1080p" }
+                    val requestedQuality = preferred.substringBefore(" · ").trim()
                     media = player.prepareEpisode(
                         episode.id,
                         com.beixiaoguo.player.v2.Media3CodecCapabilitiesV2.playbackOptionsJson(quality = requestedQuality),
@@ -1401,7 +1425,7 @@ class FeedViewModel(
         while (requestedDanmakuStreams.size > 32) requestedDanmakuStreams.remove(requestedDanmakuStreams.first())
         viewModelScope.launch {
             try {
-                val raw = gateway.listDanmaku(card.id, media.episodeId, pageSize = 500, durationMs = media.durationMs)
+                val raw = gateway.listDanmaku(card.id, media.episodeId, pageSize = 200, durationMs = media.durationMs)
                 val parsed = DanmakuPayloadParserV2.parse(raw)
                 val session = mutableFullscreenPlayback.value
                 val currentCard = mutableState.value.cards.getOrNull(mutableState.value.currentIndex)
@@ -1567,7 +1591,7 @@ class FeedViewModel(
                     (episode.durationMs <= 0L || savedPosition < episode.durationMs - 10_000L)
                 ) (savedPosition - 3_000L).coerceAtLeast(0L) else 0L
                 val preferred = libraryStore.playbackSettings.value.preferredVariantLabel.trim()
-                val requestedQuality = preferred.substringBefore(" · ").trim().ifBlank { "1080p" }
+                val requestedQuality = preferred.substringBefore(" · ").trim()
                 val media = player.prepareEpisode(
                     episode.id,
                     com.beixiaoguo.player.v2.Media3CodecCapabilitiesV2.playbackOptionsJson(quality = requestedQuality),
@@ -1619,6 +1643,7 @@ class FeedViewModel(
             key == nextKey && player.supportsWarmup && texture != null &&
             libraryStore.playbackSettings.value.prewarmEnabled &&
             libraryStore.playbackSettings.value.warmupFirstFrameEnabled &&
+            playbackLabStore.activeConfig.homeFeedPrewarmEnabled &&
             libraryStore.playbackSettings.value.resourcePrewarmDepth > 0
         ) {
             player.bindTextureForKey(key, texture)
