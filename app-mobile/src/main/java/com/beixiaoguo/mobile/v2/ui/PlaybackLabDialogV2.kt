@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.beixiaoguo.domain.v2.LibraryPlaybackSettingsV2
+import com.beixiaoguo.domain.v2.PlaybackLabProfileV2
 import com.beixiaoguo.player.v2.PlaybackLabConfig
 import com.beixiaoguo.player.v2.PlaybackLabStats
 import com.beixiaoguo.player.v2.PlaybackLabStore
@@ -81,32 +82,36 @@ internal fun PlaybackLabDialogV2(
             val legacy = settings.profileFor(wifi)
             val current = labStore.state.value.configFor(wifi)
             if (!current.settingsMigrationComplete) {
-                val migratedTransitionMode = if (legacy.seamlessQueueEnabled) "queue" else "classic"
+                val legacyDefaults = PlaybackLabProfileV2()
                 val hasLegacyOverrides =
-                    legacy.coreRangeCacheLimitMiB != current.coreRangeCacheLimitMiB ||
-                    legacy.preferredVariantLabel != current.preferredVariantLabel ||
-                    legacy.prewarmEnabled != current.prewarmEnabled ||
-                    legacy.resourcePrewarmDepth.coerceIn(1, 3) != current.resourceDepth ||
-                    legacy.resourcePrewarmDelaySeconds.coerceIn(0, 60) != current.delaySeconds ||
-                    legacy.warmupFirstFrameEnabled != current.relayPrerenderFirstFrame ||
-                    migratedTransitionMode != current.transitionModeId ||
-                    legacy.queueLeadSeconds.coerceIn(0, 120) != current.queueLeadSeconds ||
-                    legacy.suppressControlsOnAutoNext != current.suppressControlsOnAutoNext
-                val migrated = current.copy(
-                    profileId = if (hasLegacyOverrides) "custom" else current.profileId,
-                    settingsMigrationComplete = true,
-                    coreRangeCacheLimitMiB = legacy.coreRangeCacheLimitMiB,
-                    preferredVariantLabel = legacy.preferredVariantLabel,
-                    prewarmEnabled = legacy.prewarmEnabled,
-                    resourceDepth = legacy.resourcePrewarmDepth.coerceIn(1, 3),
-                    delaySeconds = legacy.resourcePrewarmDelaySeconds.coerceIn(0, 60),
-                    relayPrerenderFirstFrame = legacy.warmupFirstFrameEnabled,
-                    transitionModeId = migratedTransitionMode,
-                    queueLeadSeconds = legacy.queueLeadSeconds.coerceIn(0, 120),
-                    suppressControlsOnAutoNext = legacy.suppressControlsOnAutoNext,
-                ).normalized()
+                    legacy.coreRangeCacheLimitMiB != legacyDefaults.coreRangeCacheLimitMiB ||
+                    legacy.preferredVariantLabel != legacyDefaults.preferredVariantLabel ||
+                    legacy.prewarmEnabled != legacyDefaults.prewarmEnabled ||
+                    legacy.resourcePrewarmDepth != legacyDefaults.resourcePrewarmDepth ||
+                    legacy.resourcePrewarmDelaySeconds != legacyDefaults.resourcePrewarmDelaySeconds ||
+                    legacy.warmupFirstFrameEnabled != legacyDefaults.warmupFirstFrameEnabled ||
+                    legacy.seamlessQueueEnabled != legacyDefaults.seamlessQueueEnabled ||
+                    legacy.queueLeadSeconds != legacyDefaults.queueLeadSeconds ||
+                    legacy.suppressControlsOnAutoNext != legacyDefaults.suppressControlsOnAutoNext
+                val migrated = if (hasLegacyOverrides) {
+                    current.copy(
+                        profileId = "custom",
+                        settingsMigrationComplete = true,
+                        coreRangeCacheLimitMiB = legacy.coreRangeCacheLimitMiB,
+                        preferredVariantLabel = legacy.preferredVariantLabel,
+                        prewarmEnabled = legacy.prewarmEnabled,
+                        resourceDepth = legacy.resourcePrewarmDepth.coerceIn(1, 3),
+                        delaySeconds = legacy.resourcePrewarmDelaySeconds.coerceIn(0, 60),
+                        relayPrerenderFirstFrame = legacy.warmupFirstFrameEnabled,
+                        transitionModeId = if (legacy.seamlessQueueEnabled) "queue" else "classic",
+                        queueLeadSeconds = legacy.queueLeadSeconds.coerceIn(0, 120),
+                        suppressControlsOnAutoNext = legacy.suppressControlsOnAutoNext,
+                    ).normalized()
+                } else {
+                    current.copy(settingsMigrationComplete = true).normalized()
+                }
                 labStore.update(migrated, forWifi = wifi)
-            }
+            }}
         }
     }
     LaunchedEffect(onReadPlaybackLabStats) {
@@ -158,11 +163,6 @@ internal fun PlaybackLabDialogV2(
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "当前网络：${if (activeNetworkIsWifi) "Wi-Fi" else "移动数据"} · 编辑配置：${if (editingWifi) "Wi-Fi" else "移动数据"}",
-                    color = LabMutedV2, fontSize = 11.sp,
-                )
                 Spacer(Modifier.height(8.dp))
                 PlaybackLabControlsV2(
                     config = labState.configFor(editingWifi),
