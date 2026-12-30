@@ -13,7 +13,9 @@ class PlaybackLabConfigV2Test {
             ramCacheEnabled = true,
             diskModeId = DiskCacheMode.ACTIVE.id,
         ).normalized()
-        assertEquals(0, directRam.coreRangeCacheLimitMiB)
+        assertEquals(4, directRam.coreRangeCacheLimitMiB)
+        assertEquals(256, directRam.coreNativeTotalCacheMiB)
+        assertEquals(16, directRam.coreProxyMaxActiveStreams)
         assertTrue(directRam.ramCacheEnabled)
         assertEquals(CacheEngineMode.DIRECT_RAM.id, PlaybackLabConfig.fromJson(directRam.toJson()).cacheEngineId)
 
@@ -33,8 +35,9 @@ class PlaybackLabConfigV2Test {
         val restored = PlaybackLabConfig.fromJson(coreDirect.toJson())
         assertEquals(CacheEngineMode.CORE_DIRECT.id, restored.cacheEngineId)
         assertEquals(4, restored.coreRangeCacheLimitMiB)
-        assertEquals(0L, directRam.effectiveCoreRangeCacheLimitBytes)
+        assertEquals(4L * 1024L * 1024L, directRam.effectiveCoreRangeCacheLimitBytes)
         assertEquals(4L * 1024L * 1024L, coreDirect.effectiveCoreRangeCacheLimitBytes)
+        assertEquals(256L * 1024L * 1024L, directRam.effectiveCoreNativeTotalCacheBytes)
     }
 
     @Test
@@ -42,7 +45,7 @@ class PlaybackLabConfigV2Test {
         val flagship = PlaybackLabConfig.forPreset(PlaybackLabPreset.FLAGSHIP).normalized()
         assertEquals(CacheEngineMode.DIRECT_RAM, flagship.cacheEngine)
         assertEquals(6144, flagship.ramLimitMiB)
-        assertEquals(0, flagship.coreRangeCacheLimitMiB)
+        assertEquals(4, flagship.coreRangeCacheLimitMiB)
         assertEquals(EpisodeTransitionMode.DUAL_RELAY.id, flagship.transitionModeId)
         assertEquals(20, flagship.mediaPrefetchDepth)
         assertTrue(flagship.mediaPrefetchEnabled)
@@ -50,6 +53,27 @@ class PlaybackLabConfigV2Test {
         assertEquals(DiskCacheMode.OFF.id, flagship.diskModeId)
         assertEquals("metadata_and_starter", flagship.homeColdStartCacheModeId)
         assertEquals(128, flagship.homeColdStartStarterLimitMiB)
+    }
+
+
+    @Test
+    fun coreDirectPresetsUseRequestedRangeAndGlobalCacheTiers() {
+        val saver = PlaybackLabConfig.forCoreDirectPreset(PlaybackLabPreset.DEFAULT).normalized()
+        val balanced = PlaybackLabConfig.forCoreDirectPreset(PlaybackLabPreset.OPTIMIZED).normalized()
+        val flagship = PlaybackLabConfig.forCoreDirectPreset(PlaybackLabPreset.FLAGSHIP).normalized()
+
+        assertEquals(4, saver.coreRangeCacheLimitMiB)
+        assertEquals(128, saver.coreNativeTotalCacheMiB)
+        assertEquals(16, saver.coreProxyMaxActiveStreams)
+        assertEquals(16, balanced.coreRangeCacheLimitMiB)
+        assertEquals(256, balanced.coreNativeTotalCacheMiB)
+        assertEquals(64, flagship.coreRangeCacheLimitMiB)
+        assertEquals(384, flagship.coreNativeTotalCacheMiB)
+        assertEquals(64L * 1024L * 1024L, flagship.effectiveCoreRangeCacheLimitBytes)
+
+        val restored = PlaybackLabConfig.fromJson(flagship.toJson())
+        assertEquals(384, restored.coreNativeTotalCacheMiB)
+        assertEquals(16, restored.coreProxyMaxActiveStreams)
     }
 
     @Test
