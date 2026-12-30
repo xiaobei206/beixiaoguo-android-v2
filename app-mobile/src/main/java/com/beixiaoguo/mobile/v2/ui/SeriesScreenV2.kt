@@ -25,6 +25,15 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -125,7 +134,11 @@ fun SeriesScreenV2(
                     onClick = { if (detail.episodes.isNotEmpty()) onPlayEpisode(resumeEpisodeIndex) },
                     enabled = detail.episodes.any { it.playable },
                     modifier = Modifier.fillMaxWidth().height(48.dp),
-                ) { Text(if ((record?.lastEpisodeNumber ?: 0) > 0) "继续看第 ${record?.lastEpisodeNumber} 集" else "播放第 1 集") }
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.size(6.dp))
+                    Text(if ((record?.lastEpisodeNumber ?: 0) > 0) "继续看第 ${record?.lastEpisodeNumber} 集" else "播放第 1 集")
+                }
                 if (playbackError.isNotBlank()) {
                     Text(playbackError, color = colors.error, fontSize = 12.sp)
                 }
@@ -138,10 +151,14 @@ fun SeriesScreenV2(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onToggleFavorite, modifier = Modifier.weight(1f)) {
-                        Text(if (record?.isFavorite == true) "★ 已收藏" else "☆ 收藏")
+                        Icon(if (record?.isFavorite == true) Icons.Filled.Star else Icons.Outlined.StarOutline, contentDescription = null)
+                        Spacer(Modifier.size(6.dp))
+                        Text(if (record?.isFavorite == true) "已收藏" else "收藏")
                     }
                     OutlinedButton(onClick = onToggleFollowing, modifier = Modifier.weight(1f)) {
-                        Text(if (record?.isFollowing == true) "已追更" else "追更（上新后提醒）", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(if (record?.isFollowing == true) Icons.Filled.NotificationsActive else Icons.Filled.NotificationsNone, contentDescription = null)
+                        Spacer(Modifier.size(6.dp))
+                        Text(if (record?.isFollowing == true) "已追更" else "追更", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -196,24 +213,15 @@ fun SeriesScreenV2(
                     val index = safeSegment * 100 + rowIndex * 5 + colIndex
                     val watched = index in (record?.watchedEpisodeIndices ?: emptySet())
                     val active = record?.lastEpisodeId == episode.id
-                    Column(
-                        Modifier.weight(1f).height(50.dp).clip(RoundedCornerShape(9.dp)).background(
-                            when {
-                                active -> colors.primary.copy(alpha = 0.20f)
-                                watched -> colors.surfaceVariant.copy(alpha = 0.8f)
-                                else -> colors.surface
-                            },
-                        ).combinedClickable(
-                            enabled = episode.playable,
-                            onClick = { if (episode.playable) onPlayEpisode(index) },
-                            onLongClick = { onMarkWatched(index, !watched) },
-                        ).padding(vertical = 6.dp, horizontal = 2.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        Text((if (watched) "✓ " else "") + (index + 1).toString(), color = if (active) colors.onPrimary else colors.onSurface, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        if (!episode.playable) Text("🔒", fontSize = 9.sp)
-                    }
+                    EpisodeChipV2(
+                        number = index + 1,
+                        playable = episode.playable,
+                        current = active,
+                        watched = watched,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onPlayEpisode(index) },
+                        onLongClick = { onMarkWatched(index, !watched) },
+                    )
                 }
                 repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -258,6 +266,57 @@ private fun ExpandableSynopsisV2(synopsis: String) {
             ) {
                 Text(if (expanded) "收起简介" else "展开简介", fontSize = 11.sp)
             }
+        }
+    }
+}
+
+
+@Composable
+internal fun EpisodeChipV2(
+    number: Int,
+    playable: Boolean,
+    current: Boolean,
+    watched: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
+    val c = MaterialTheme.colorScheme
+    val foreground = when {
+        current -> c.onPrimary
+        watched -> c.onSurfaceVariant
+        else -> c.onSurface
+    }
+    Box(
+        modifier.alpha(if (playable) 1f else 0.45f)
+            .height(50.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(
+                when {
+                    current -> c.primary
+                    watched -> c.surfaceVariant.copy(alpha = 0.8f)
+                    else -> c.onSurface.copy(alpha = 0.08f)
+                },
+            )
+            .combinedClickable(
+                enabled = playable || onLongClick != null,
+                onClick = { if (playable) onClick() },
+                onLongClick = onLongClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (playable) {
+            Text(number.toString(), color = foreground, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        } else {
+            Icon(Icons.Filled.Lock, contentDescription = "暂不可播", tint = foreground, modifier = Modifier.size(14.dp))
+        }
+        if (watched) {
+            Icon(
+                Icons.Filled.Check,
+                contentDescription = "已看过",
+                tint = if (current) c.onPrimary else c.primary,
+                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(10.dp),
+            )
         }
     }
 }
