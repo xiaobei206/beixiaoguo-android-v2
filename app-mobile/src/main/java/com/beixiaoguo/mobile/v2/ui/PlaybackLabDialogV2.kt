@@ -85,6 +85,8 @@ internal fun PlaybackLabDialogV2(
                 val legacyDefaults = PlaybackLabProfileV2()
                 val hasLegacyOverrides =
                     legacy.coreRangeCacheLimitMiB != legacyDefaults.coreRangeCacheLimitMiB ||
+                    legacy.coreNativeTotalCacheMiB != legacyDefaults.coreNativeTotalCacheMiB ||
+                    legacy.coreProxyMaxActiveStreams != legacyDefaults.coreProxyMaxActiveStreams ||
                     legacy.preferredVariantLabel != legacyDefaults.preferredVariantLabel ||
                     legacy.prewarmEnabled != legacyDefaults.prewarmEnabled ||
                     legacy.resourcePrewarmDepth != legacyDefaults.resourcePrewarmDepth ||
@@ -98,6 +100,8 @@ internal fun PlaybackLabDialogV2(
                         profileId = "custom",
                         settingsMigrationComplete = true,
                         coreRangeCacheLimitMiB = legacy.coreRangeCacheLimitMiB,
+                        coreNativeTotalCacheMiB = legacy.coreNativeTotalCacheMiB,
+                        coreProxyMaxActiveStreams = legacy.coreProxyMaxActiveStreams,
                         preferredVariantLabel = legacy.preferredVariantLabel,
                         prewarmEnabled = legacy.prewarmEnabled,
                         resourceDepth = legacy.resourcePrewarmDepth.coerceIn(1, 3),
@@ -242,8 +246,11 @@ private fun buildHumanRuntimeSummaryV2(context: Context, raw: String): List<Pair
         ?: range?.optLong("misses", -1L)?.takeIf { it >= 0L }
         ?: proxy?.optLong("range_cache_misses", -1L)?.takeIf { it >= 0L }
     val actualRangeLimitBytes = sumStreamLong("range_cache_limit_bytes")
+        ?: proxy?.optLong("range_cache_per_stream_limit_bytes", -1L)?.takeIf { it >= 0L }
         ?: proxy?.optLong("range_cache_limit_bytes", -1L)?.takeIf { it >= 0L }
     val configuredRangeLimitBytes = root.optLong("coreRangeCacheLimitConfiguredBytes", -1L).takeIf { it >= 0L }
+    val globalCacheUsedBytes = proxy?.optLong("range_cache_total_bytes", -1L)?.takeIf { it >= 0L }
+    val globalCacheLimitBytes = proxy?.optLong("range_cache_total_limit_bytes", -1L)?.takeIf { it >= 0L }
     val rangeCacheWarning = root.optString("coreRangeCacheWarning").takeIf { it.isNotBlank() && it != "null" }
     fun mib(value: Long): String = String.format(Locale.ROOT, "%.1f MiB", value / (1024.0 * 1024.0))
     val memoryText = if (memory.totalMem > 0L) {
@@ -258,6 +265,7 @@ private fun buildHumanRuntimeSummaryV2(context: Context, raw: String): List<Pair
         "Core 并发代理" to "活动流 $activeStreams / $maxStreams",
         "Range 缓存" to "${cachedBytes?.let { String.format(Locale.ROOT, "%.0f KiB", it / 1024.0) } ?: "—"} · 命中 ${rangeHits?.toString() ?: "—"} · 未命中 ${rangeMisses?.toString() ?: "—"}",
         "Core Range 上限" to "${actualRangeLimitBytes?.let(::mib) ?: "运行时未报告"} · 配置 ${configuredRangeLimitBytes?.let { "${mib(it)} / 流" } ?: "—"}",
+        "Core 全局缓存" to "${globalCacheUsedBytes?.let(::mib) ?: "—"} / ${globalCacheLimitBytes?.let(::mib) ?: "—"}",
         "Core Range 配置状态" to (rangeCacheWarning ?: "已应用；以各流运行时状态为准"),
         "设备物理内存" to memoryText,
     )
