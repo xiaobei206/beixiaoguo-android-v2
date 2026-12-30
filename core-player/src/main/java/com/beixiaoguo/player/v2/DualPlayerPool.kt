@@ -488,7 +488,7 @@ class DualPlayerPool(
         val cachedFactory = mediaCache.wrap(upstreamFactory, media.playbackUrl, media.isProtected, emptyMap(), media.cacheScopeKey)
         val source: MediaSource = DefaultMediaSourceFactory(cachedFactory).createMediaSource(item)
         slot.player.setMediaSource(source)
-        texturesByKey[key]?.let { attachExclusively(slot, it) }
+        (texturesBySlotId[slot.id] ?: texturesByKey[key])?.let { attachExclusively(slot, it) }
     }
 
     fun enqueueNextOnActive(mediaIdTag: String, media: PreparedMediaStream) {
