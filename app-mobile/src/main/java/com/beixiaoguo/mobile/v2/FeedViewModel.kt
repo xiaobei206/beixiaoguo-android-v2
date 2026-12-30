@@ -37,8 +37,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 data class FeedUiState(
@@ -107,6 +109,8 @@ class FeedViewModel(
     private var fullscreenGeneration = 0L
     private var resourcePrewarmJob: Job? = null
     private var resourcePrewarmTargetKey: String = ""
+    private var homeFeedBodyPrefetchJob: Job? = null
+    private var homeFeedBodyPrefetchTargetKey: String = ""
     @Volatile private var feedVisible = true
     private var feedWasPlayingBeforeHidden = false
     private val requestedDanmakuStreams = LinkedHashSet<String>()
@@ -556,6 +560,9 @@ class FeedViewModel(
         resourcePrewarmJob?.cancel()
         resourcePrewarmJob = null
         resourcePrewarmTargetKey = ""
+        homeFeedBodyPrefetchJob?.cancel()
+        homeFeedBodyPrefetchJob = null
+        homeFeedBodyPrefetchTargetKey = ""
         mediaPrefetchJobs.values.forEach { it.cancel() }
         mediaPrefetchJobs.clear()
         starterPersistJobs.values.forEach { it.cancel() }
@@ -736,6 +743,9 @@ class FeedViewModel(
             resourcePrewarmJob?.cancel()
             resourcePrewarmJob = null
             resourcePrewarmTargetKey = ""
+            homeFeedBodyPrefetchJob?.cancel()
+            homeFeedBodyPrefetchJob = null
+            homeFeedBodyPrefetchTargetKey = ""
             feedWasPlayingBeforeHidden = player.uiState.value.isPlaying
             player.pauseForBackground()
         } else {
@@ -1424,13 +1434,15 @@ class FeedViewModel(
         val snapshot = mutableState.value
         val current = snapshot.cards.getOrNull(snapshot.currentIndex) ?: return
         val settings = libraryStore.playbackSettings.value
-        val lab = playbackLabStore.activeConfig
+        val lab = playbackLabStore.activeConfig.normalized()
         val depth = effectiveFeedResourceDepth(settings)
         val backDepth = lab.homeFeedBackCacheWorks.coerceIn(0, 20)
         val startIndex = if (backDepth == 0) 0 else (snapshot.currentIndex - backDepth).coerceAtLeast(0)
-        val endIndex = (snapshot.currentIndex + maxOf(depth, lab.homeFeedBufferCount) + 1).coerceAtMost(snapshot.cards.size)
+        val forwardDepth = maxOf(depth, lab.homeFeedBufferCount, lab.homeFeedBodyDepth.coerceIn(0, 8))
+        val endIndex = (snapshot.currentIndex + forwardDepth + 1).coerceAtMost(snapshot.cards.size)
         val cacheWindow = snapshot.cards.subList(startIndex, endIndex).mapTo(LinkedHashSet()) { it.hardKey }
         player.pool.updateFeedCacheWindow(cacheWindow, unlimitedBack = backDepth == 0)
+        scheduleHomeFeedBodyPrefetch(snapshot.cards, snapshot.currentIndex, current.hardKey, lab)
         requestPrepared(current)
         if (depth == 0) {
             resourcePrewarmJob?.cancel()
@@ -1448,23 +1460,91 @@ class FeedViewModel(
                 resourcePrewarmJob?.cancel()
                 resourcePrewarmTargetKey = targetKey
                 resourcePrewarmJob = viewModelScope.launch {
-                    delay(settings.resourcePrewarmDelaySeconds.coerceIn(0, 60) * 1_000L)
+                    // The adjacent card is always warmed promptly: wait for the current first
+                    // frame, but never block this step longer than 250 ms.
+                    val adjacent = upcoming.firstOrNull()
+                    if (adjacent != null) {
+                        withTimeoutOrNull(250L) {
+                            player.snapshot.first {
+                                it.activeKey == current.hardKey && it.activeFirstFrameRendered
+                            }
+                        }
+                        val latest = mutableState.value
+                        if (
+                            mutableFullscreenPlayback.value == null &&
+                            feedVisible &&
+                            latest.cards.getOrNull(latest.currentIndex)?.hardKey == current.hardKey &&
+                            latest.cards.getOrNull(latest.currentIndex + 1)?.hardKey == adjacent.hardKey
+                        ) {
+                            requestPrepared(adjacent)
+                        }
+                    }
+                    // Preserve the user's stagger delay for deeper items, not for the adjacent card.
+                    val staggerDelayMs = settings.resourcePrewarmDelaySeconds.coerceIn(0, 60) * 1_000L
+                    if (staggerDelayMs > 0L) delay(staggerDelayMs)
                     val latest = mutableState.value
                     val latestSettings = libraryStore.playbackSettings.value
                     if (
                         mutableFullscreenPlayback.value == null &&
                         feedVisible &&
                         latest.cards.getOrNull(latest.currentIndex)?.hardKey == current.hardKey &&
-                        effectiveFeedResourceDepth(latestSettings) > 0
+                        effectiveFeedResourceDepth(latestSettings) > 1
                     ) {
-                        latest.cards.drop(latest.currentIndex + 1)
-                            .take(effectiveFeedResourceDepth(latestSettings))
+                        latest.cards.drop(latest.currentIndex + 2)
+                            .take((effectiveFeedResourceDepth(latestSettings) - 1).coerceAtLeast(0))
                             .forEach(::requestPrepared)
                     }
                 }
             }
         }
         cleanupOutsideWindow()
+    }
+
+    private fun scheduleHomeFeedBodyPrefetch(
+        cards: List<WorkCardV2>,
+        currentIndex: Int,
+        currentKey: String,
+        lab: com.beixiaoguo.player.v2.PlaybackLabConfig,
+    ) {
+        val depth = if (
+            lab.cacheEngine == com.beixiaoguo.player.v2.CacheEngineMode.DIRECT_RAM &&
+            lab.ramCacheEnabled
+        ) lab.homeFeedBodyDepth.coerceIn(0, 8) else 0
+        val capMiB = lab.homeFeedBodyCapMiB.coerceIn(0, 128)
+        val upcoming = cards.drop(currentIndex + 1).take(depth)
+        if (depth == 0 || capMiB == 0 || upcoming.isEmpty()) {
+            homeFeedBodyPrefetchJob?.cancel()
+            homeFeedBodyPrefetchJob = null
+            homeFeedBodyPrefetchTargetKey = ""
+            return
+        }
+        val target = buildString {
+            append(currentKey).append('|').append(depth).append('|').append(capMiB).append('|')
+            upcoming.forEach { append(it.hardKey).append('|') }
+        }
+        if (target == homeFeedBodyPrefetchTargetKey) return
+        homeFeedBodyPrefetchJob?.cancel()
+        homeFeedBodyPrefetchTargetKey = target
+        homeFeedBodyPrefetchJob = viewModelScope.launch {
+            val maxBytes = capMiB.toLong() * 1024L * 1024L
+            for (card in upcoming) {
+                if (!isActive || mutableFullscreenPlayback.value != null || !feedVisible) break
+                val latest = mutableState.value
+                if (latest.cards.getOrNull(latest.currentIndex)?.hardKey != currentKey) break
+                requestPrepared(card)
+                var prepared: PreparedFeedEpisode? = null
+                repeat(100) {
+                    if (!isActive) return@launch
+                    prepared = preparedByKey[card.hardKey]
+                    if (prepared != null) return@repeat
+                    delay(100L)
+                }
+                val item = prepared ?: continue
+                if (item.media.streamId.isNotBlank() && isActive) {
+                    runCatching { player.prefetchMediaPrefix(item.media, maxBytes) }
+                }
+            }
+        }
     }
 
     private fun requestPrepared(card: WorkCardV2) {
