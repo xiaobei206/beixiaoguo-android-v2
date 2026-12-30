@@ -116,7 +116,8 @@ data class PlaybackLabConfig(
         profileId = if (PlaybackLabPreset.values().any { it.id == profileId }) profileId else PlaybackLabPreset.CUSTOM.id,
         coreRangeCacheLimitMiB = coreRangeCacheLimitMiB.coerceIn(0, 8),
         delaySeconds = delaySeconds.coerceIn(0, 60),
-        resourceDepth = resourceDepth.coerceIn(1, 3),
+        // Keep persisted/model range compatible with old configs; FeedViewModel caps actual prewarm depth at 3.
+        resourceDepth = resourceDepth.coerceIn(1, 20),
         homeFeedBufferCount = homeFeedBufferCount.coerceIn(0, 8),
         ramLimitMiB = ramLimitMiB.coerceIn(64, 8192),
         homeFeedPrewarmEnabled = homeFeedPrewarmEnabled,
