@@ -118,6 +118,7 @@ class FeedViewModel(
             keyPrefix = "mobile:",
             preferredQualityProvider = { libraryStore.playbackSettings.value.preferredVariantLabel },
             onAutoAdvanced = ::onMobileQueueAdvanced,
+            transitionModeProvider = { player.playbackLabStore.activeConfig.transitionModeId },
             leadBeforeEndMsProvider = {
                 val lab = player.playbackLabStore.activeConfig
                 if (lab.transitionModeId == EpisodeTransitionMode.DUAL_RELAY.id) {
@@ -846,6 +847,9 @@ class FeedViewModel(
             player.bindTextureForKey(session.logicalKey, texture)
         }
     }
+
+    fun attachFullscreenSlotTexture(slotId: String, texture: TextureView) =
+        player.pool.bindTextureForSlot(slotId, texture)
 
     fun detachFullscreenTexture(texture: TextureView) = player.detachTexture(texture)
 
