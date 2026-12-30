@@ -109,8 +109,7 @@ class TvViewModel(
             pool = pool,
             keyPrefix = "tv:",
             preferredQualityProvider = {
-                currentMedia?.definition.orEmpty()
-                    .ifBlank { libraryStore.playbackSettings.value.preferredVariantLabel }
+                libraryStore.playbackSettings.value.preferredVariantLabel
             },
             onAutoAdvanced = ::onQueuedEpisodeAdvanced,
         )
