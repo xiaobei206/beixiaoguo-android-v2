@@ -178,6 +178,11 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Replay10
@@ -1032,44 +1037,56 @@ fun FullscreenPlayerScreenV2(
                                 PlayerMorePageV2.MAIN -> {
                                     DropdownMenuItem(
                                         text = { Text("倍速") },
+                                        leadingIcon = { Icon(Icons.Filled.Speed, contentDescription = null) },
                                         trailingIcon = { Text("${formatSpeedV2(playbackSettings.speed)}×") },
                                         onClick = { morePage = PlayerMorePageV2.SPEED },
                                     )
                                     if (session.media.variants.isNotEmpty()) DropdownMenuItem(
                                         text = { Text("清晰度") },
+                                        leadingIcon = { Icon(Icons.Filled.HighQuality, contentDescription = null) },
                                         trailingIcon = { Text(session.media.variantLabel.ifBlank { "自动" }) },
                                         onClick = { morePage = PlayerMorePageV2.QUALITY },
                                     )
                                     DropdownMenuItem(
                                         text = { Text("定时关闭") },
+                                        leadingIcon = { Icon(Icons.Filled.Bedtime, contentDescription = null) },
                                         trailingIcon = { Text(if (sleepMinutes == 0) "不开启" else "${sleepMinutes} 分钟") },
                                         onClick = { morePage = PlayerMorePageV2.SLEEP },
                                     )
                                     DropdownMenuItem(
                                         text = { Text("自动连播") },
+                                        leadingIcon = { Icon(Icons.Filled.SkipNext, contentDescription = null) },
                                         trailingIcon = { androidx.compose.material3.Switch(checked = playbackSettings.autoplay, onCheckedChange = { onToggleAutoplay() }) },
                                         onClick = onToggleAutoplay,
                                     )
                                     DropdownMenuItem(
                                         text = { Text("弹幕") },
+                                        leadingIcon = { Icon(Icons.Filled.Subtitles, contentDescription = null) },
                                         trailingIcon = { androidx.compose.material3.Switch(checked = danmakuEnabled, onCheckedChange = { onToggleDanmaku() }) },
                                         onClick = onToggleDanmaku,
                                     )
                                     DropdownMenuItem(
                                         text = { Text(if (isFavorite) "取消收藏" else "收藏") },
+                                        leadingIcon = { Icon(Icons.Filled.Star, contentDescription = null) },
                                         onClick = { moreMenuExpanded = false; onToggleFavorite() },
                                     )
                                     DropdownMenuItem(
                                         text = { Text("剧集详情") },
+                                        leadingIcon = { Icon(Icons.Filled.Info, contentDescription = null) },
                                         onClick = { moreMenuExpanded = false; onOpenSeries() },
                                     )
                                     DropdownMenuItem(
                                         text = { Text(if (statsVisible) "关闭 Stats for nerds" else "Stats for nerds") },
+                                        leadingIcon = { Icon(Icons.Filled.Leaderboard, contentDescription = null) },
                                         onClick = { statsVisible = !statsVisible; moreMenuExpanded = false },
                                     )
                                 }
                                 PlayerMorePageV2.SPEED -> {
-                                    DropdownMenuItem(text = { Text("‹ 返回更多") }, onClick = { morePage = PlayerMorePageV2.MAIN })
+                                    DropdownMenuItem(
+                                        text = { Text("返回更多") },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBackIos, contentDescription = null) },
+                                        onClick = { morePage = PlayerMorePageV2.MAIN },
+                                    )
                                     SpeedItemsV2(
                                         speed = playbackSettings.speed,
                                         onChoose = ::choosePlaybackSpeed,
@@ -1078,11 +1095,15 @@ fun FullscreenPlayerScreenV2(
                                     )
                                 }
                                 PlayerMorePageV2.QUALITY -> {
-                                    DropdownMenuItem(text = { Text("‹ 返回更多") }, onClick = { morePage = PlayerMorePageV2.MAIN })
+                                    DropdownMenuItem(
+                                        text = { Text("返回更多") },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBackIos, contentDescription = null) },
+                                        onClick = { morePage = PlayerMorePageV2.MAIN },
+                                    )
                                     session.media.variants.forEach { variant ->
                                         DropdownMenuItem(
                                             text = { Text(variant.label) },
-                                            trailingIcon = { if (variant.label == session.media.variantLabel) Text("✓") },
+                                            trailingIcon = { if (variant.label == session.media.variantLabel) Icon(Icons.Filled.Check, contentDescription = "当前清晰度") },
                                             onClick = {
                                                 viewModel.selectFullscreenVariant(variant.label)
                                                 moreMenuExpanded = false
@@ -1092,11 +1113,15 @@ fun FullscreenPlayerScreenV2(
                                     }
                                 }
                                 PlayerMorePageV2.SLEEP -> {
-                                    DropdownMenuItem(text = { Text("‹ 返回更多") }, onClick = { morePage = PlayerMorePageV2.MAIN })
+                                    DropdownMenuItem(
+                                        text = { Text("返回更多") },
+                                        leadingIcon = { Icon(Icons.AutoMirrored.Filled.ArrowBackIos, contentDescription = null) },
+                                        onClick = { morePage = PlayerMorePageV2.MAIN },
+                                    )
                                     listOf(0, 15, 30, 60, 90).forEach { minutes ->
                                         DropdownMenuItem(
                                             text = { Text(if (minutes == 0) "不开启" else "$minutes 分钟") },
-                                            trailingIcon = { if (sleepMinutes == minutes) Text("✓") },
+                                            trailingIcon = { if (sleepMinutes == minutes) Icon(Icons.Filled.Check, contentDescription = "当前定时") },
                                             onClick = { sleepMinutes = minutes; moreMenuExpanded = false; morePage = PlayerMorePageV2.MAIN },
                                         )
                                     }
