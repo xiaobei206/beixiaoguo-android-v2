@@ -59,10 +59,29 @@ jobs:
           source_sha="$(git rev-parse HEAD)"
           echo "Release tag: $tag"
           echo "Release source: $source_sha"
-          runs="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow android-ci.yml --commit "$source_sha" --limit 50 --json databaseId,headSha,status,conclusion)"
-          passed="$(jq -c --arg sha "$source_sha" '[.[] | select(.headSha == $sha and .status == "completed" and .conclusion == "success")] | sort_by(.databaseId) | last // empty' <<< "$runs")"
+          # A release branch may be pushed while the matching CI run is queued.
+          # Wait for the exact SHA rather than racing the CI scheduler.
+          deadline=$((SECONDS + 3600))
+          passed=""
+          while (( SECONDS < deadline )); do
+            runs="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow android-ci.yml --commit "$source_sha" --limit 50 --json databaseId,headSha,status,conclusion)"
+            latest="$(jq -c --arg sha "$source_sha" '[.[] | select(.headSha == $sha)] | sort_by(.databaseId) | last // empty' <<< "$runs")"
+            if [[ -n "$latest" ]]; then
+              run_status="$(jq -r '.status' <<< "$latest")"
+              run_conclusion="$(jq -r '.conclusion // ""' <<< "$latest")"
+              if [[ "$run_status" == "completed" && "$run_conclusion" == "success" ]]; then
+                passed="$latest"
+                break
+              elif [[ "$run_status" == "completed" ]]; then
+                echo "::error::Exact-source Android CI completed with conclusion: $run_conclusion"
+                exit 1
+              fi
+            fi
+            echo "Waiting for successful Android CI for $source_sha (latest status: ${run_status:-not found})."
+            sleep 15
+          done
           [[ -n "$passed" ]] || {
-            echo "::error::Refusing to publish: no successful Android CI run exists for exact source $source_sha."
+            echo "::error::Timed out waiting for successful Android CI for exact source $source_sha."
             exit 1
           }
           verified_ci_id="$(jq -r '.databaseId' <<< "$passed")"
