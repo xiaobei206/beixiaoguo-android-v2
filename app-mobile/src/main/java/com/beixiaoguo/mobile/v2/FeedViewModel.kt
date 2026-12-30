@@ -1491,10 +1491,12 @@ class FeedViewModel(
         val texture = textureByKey[key]
         if (key == currentKey && texture != null) {
             player.bindTextureForKey(key, texture)
+            seedHomeStarterIfAvailable(prepared)
             if (!player.isActiveBinding(key, prepared.media.streamId) && !player.promoteWarmupIfMatches(key)) {
                 player.startActive(key, prepared.media, prepared.resumePositionMs)
             }
             loadDanmakuForMedia(prepared.card, prepared.media)
+            scheduleHomeStarterPersist(prepared)
             mutableState.value = mutableState.value.copy(playbackError = "")
             cleanupOutsideWindow()
         } else if (
@@ -1506,6 +1508,59 @@ class FeedViewModel(
             player.bindTextureForKey(key, texture)
             player.prepareWarmup(key, prepared.media, prepared.resumePositionMs)
         }
+    }
+
+    private fun seedHomeStarterIfAvailable(prepared: PreparedFeedEpisode) {
+        val lab = playbackLabStore.activeConfig
+        val media = prepared.media
+        if (lab.homeColdStartCacheModeId != "metadata_and_starter" || media.isProtected) return
+        val maxBytes = lab.homeColdStartStarterLimitMiB.toLong() * 1024L * 1024L
+        val starter = homeFeedSnapshotCache.findClearStarter(
+            workId = prepared.card.hardKey,
+            episodeId = media.episodeId,
+            episodeIndex = prepared.episode.index,
+            variantLabel = media.variantLabel,
+            maxBytes = maxBytes,
+        ) ?: return
+        player.pool.seedClearMediaStarter(media, starter.file, maxBytes)
+    }
+
+    private fun scheduleHomeStarterPersist(prepared: PreparedFeedEpisode) {
+        val lab = playbackLabStore.activeConfig
+        val media = prepared.media
+        if (lab.homeColdStartCacheModeId != "metadata_and_starter" || media.isProtected) return
+        val key = prepared.card.hardKey
+        starterPersistJobs.remove(key)?.cancel()
+        val maxBytes = lab.homeColdStartStarterLimitMiB.toLong() * 1024L * 1024L
+        val job = viewModelScope.launch {
+            delay(lab.delaySeconds.coerceIn(0, 60) * 1_000L)
+            if (mutableFullscreenPlayback.value != null ||
+                mutableState.value.cards.getOrNull(mutableState.value.currentIndex)?.hardKey != key ||
+                !player.isActiveBinding(key, media.streamId)
+            ) return@launch
+            val temp = runCatching {
+                java.io.File.createTempFile("bxg-home-starter-", ".tmp", player.applicationContext.cacheDir)
+            }.getOrNull() ?: return@launch
+            try {
+                val written = player.pool.exportClearMediaStarter(media, maxBytes, temp)
+                if (written > 0L) {
+                    homeFeedSnapshotCache.saveClearStarter(
+                        workId = prepared.card.hardKey,
+                        episodeId = media.episodeId,
+                        episodeIndex = prepared.episode.index,
+                        variantLabel = media.variantLabel,
+                        sourceFile = temp,
+                        maxTotalBytes = maxBytes,
+                    )
+                } else {
+                    temp.delete()
+                }
+            } catch (_: Exception) {
+                temp.delete()
+            }
+        }
+        starterPersistJobs[key] = job
+        job.invokeOnCompletion { starterPersistJobs.remove(key, job) }
     }
 
     private fun effectiveFeedResourceDepth(
