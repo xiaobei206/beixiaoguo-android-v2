@@ -1005,7 +1005,15 @@ class FeedViewModel(
             val result = runCatching { block() }
             val elapsed = (android.os.SystemClock.elapsedRealtime() - start).coerceAtLeast(0L)
             result.fold(
-                onSuccess = { lines += "[PASS] $name (${elapsed}ms): $it" },
+                onSuccess = { detail ->
+                    val status = when {
+                        detail.startsWith("INFO:") -> "INFO"
+                        detail.startsWith("WARN:") -> "WARN"
+                        else -> "PASS"
+                    }
+                    val message = if (status == "PASS") detail else detail.substringAfter(':').trimStart()
+                    lines += "[$status] $name (${elapsed}ms): $message"
+                },
                 onFailure = { lines += "[FAIL] $name (${elapsed}ms): ${it.javaClass.simpleName}: ${it.message.orEmpty().take(120)}" },
             )
         }
@@ -1013,13 +1021,36 @@ class FeedViewModel(
         onProgress("1/6 检查双槽播放器状态…")
         step("player_pool") {
             val snap = player.snapshot.value
-            "activeState=${snap.activeState}; activeFirstFrame=${snap.activeFirstFrameRendered}; warmupFirstFrame=${snap.warmupFirstFrameRendered}"
+            val stateName = when (snap.activeState) {
+                androidx.media3.common.Player.STATE_IDLE -> "IDLE"
+                androidx.media3.common.Player.STATE_BUFFERING -> "BUFFERING"
+                androidx.media3.common.Player.STATE_READY -> "READY"
+                androidx.media3.common.Player.STATE_ENDED -> "ENDED"
+                else -> "UNKNOWN"
+            }
+            val summary = "activeState=$stateName(${snap.activeState}); activeKeyBound=${snap.activeKey.isNotBlank()}; playWhenReady=${snap.activePlayWhenReady}; activeIsPlaying=${snap.activeIsPlaying}; activeFirstFrame=${snap.activeFirstFrameRendered}; warmupFirstFrame=${snap.warmupFirstFrameRendered}; activeErrorClass=${snap.activeErrorClass.ifBlank { "none" }}; activeErrorCode=${snap.activeErrorCode}"
+            when {
+                snap.activeErrorClass.isNotBlank() ->
+                    "WARN: active player has reported an error; $summary"
+                snap.activeKey.isBlank() && snap.activeState == androidx.media3.common.Player.STATE_IDLE ->
+                    "INFO: no active playback session; this step observes state and does not start media playback; $summary"
+                snap.activeState == androidx.media3.common.Player.STATE_IDLE ->
+                    "WARN: an active player binding exists while the player is IDLE; inspect playback start/cleanup; $summary"
+                !snap.activeFirstFrameRendered && snap.activeState != androidx.media3.common.Player.STATE_ENDED ->
+                    "INFO: no first frame is recorded yet; this is a point-in-time snapshot, not a playback pass; $summary"
+                else -> summary
+            }
         }
         onProgress("2/6 检查推荐目录与封面字段…")
         step("catalog_discover") {
             val page = catalog.discoverPage("推荐")
             sampleCard = page.items.firstOrNull()
-            "items=${page.items.size}; emptyCovers=${page.items.count { it.coverUrl.isBlank() }}"
+            val emptyCovers = page.items.count { it.coverUrl.isBlank() }
+            when {
+                page.items.isEmpty() -> "WARN: discovery returned no cards; items=0; emptyCovers=$emptyCovers"
+                emptyCovers > 0 -> "WARN: some discovery cards have no cover; items=${page.items.size}; emptyCovers=$emptyCovers"
+                else -> "items=${page.items.size}; emptyCovers=$emptyCovers"
+            }
         }
         onProgress("3/6 检查热搜榜与搜索词解析…")
         step("hot_search") {
@@ -1027,7 +1058,11 @@ class FeedViewModel(
             val boards = CatalogPayloadParserV2.parseHotBoards(raw).size
             val terms = CatalogPayloadParserV2.parseHotTerms(raw).size
             val schema = CatalogPayloadParserV2.summarizePayloadSchema(raw)
-            "boards=$boards; terms=$terms; schema=$schema"
+            if (boards == 0 || terms == 0) {
+                "WARN: hot-search response is missing boards or terms; boards=$boards; terms=$terms; schema=$schema"
+            } else {
+                "boards=$boards; terms=$terms; schema=$schema"
+            }
         }
         onProgress("4/6 检查搜索联想…")
         step("search_suggestions") {
@@ -1035,18 +1070,26 @@ class FeedViewModel(
             val raw = catalog.searchSuggestionsJson(probe)
             val count = CatalogPayloadParserV2.parseHotTerms(raw, "suggestions").size
             if (count > 0) "probe=$probe; suggestions=$count"
-            else "probe=$probe; suggestions=0; schema=${CatalogPayloadParserV2.summarizePayloadSchema(raw)}"
+            else "WARN: no search suggestions returned; probe=$probe; suggestions=0; schema=${CatalogPayloadParserV2.summarizePayloadSchema(raw)}"
         }
         onProgress("5/6 检查详情分集解析…")
         step("series_detail") {
             val card = sampleCard ?: error("推荐目录为空")
             val detail = catalog.getSeriesDetailModel(card)
-            "workId=${card.id.take(80)}; episodes=${detail.episodes.size}; playable=${detail.episodes.count { it.playable }}"
+            val playable = detail.episodes.count { it.playable }
+            when {
+                detail.episodes.isEmpty() -> "WARN: series detail contains no episodes; workId=${card.id.take(80)}"
+                playable == 0 -> "WARN: series detail contains no playable episodes; workId=${card.id.take(80)}; episodes=${detail.episodes.size}"
+                else -> "workId=${card.id.take(80)}; episodes=${detail.episodes.size}; playable=$playable"
+            }
         }
         onProgress("6/6 检查 Core V2 媒体代理…")
         step("media_proxy") {
             val safe = com.beixiaoguo.player.v2.DiagnosticsSanitizerV2.sanitizeJsonObject(gateway.mediaProxyStatusJson())
-            "sanitizedStatusLength=${safe.toString().length}"
+            val active = safe.optBoolean("active", false)
+            val activeStreams = safe.optInt("active_streams", 0)
+            val streamEntries = safe.optJSONArray("streams")?.length() ?: 0
+            "INFO: status endpoint and sanitization succeeded; this check does not request media bytes or validate playback; active=$active; active_streams=$activeStreams; streamEntries=$streamEntries; sanitizedStatusLength=${safe.toString().length}"
         }
         return lines.joinToString("\n")
     }
@@ -1063,6 +1106,7 @@ class FeedViewModel(
             .put("app", "beixiaoguo-android-v2")
             .put("createdAtMs", System.currentTimeMillis())
             .put("playing", player.uiState.value.isPlaying)
+            .put("playbackStatus", player.uiState.value.status.name)
             .put("episodeId", position.episodeId.take(256))
             .put("positionMs", position.positionMs.coerceAtLeast(0L))
             .put("durationMs", position.durationMs.coerceAtLeast(0L))
@@ -1082,6 +1126,26 @@ class FeedViewModel(
                 "playerPool",
                 org.json.JSONObject()
                     .put("dualCore", player.supportsWarmup)
+                    .put("activeKeyBound", poolSnap.activeKey.isNotBlank())
+                    .put("activePlayWhenReady", poolSnap.activePlayWhenReady)
+                    .put("activeIsPlaying", poolSnap.activeIsPlaying)
+                    .put("activeErrorClass", poolSnap.activeErrorClass.take(80))
+                    .put("activeErrorCode", poolSnap.activeErrorCode)
+                    .put(
+                        "activePlaybackStateName",
+                        when (poolSnap.activeState) {
+                            androidx.media3.common.Player.STATE_IDLE -> "IDLE"
+                            androidx.media3.common.Player.STATE_BUFFERING -> "BUFFERING"
+                            androidx.media3.common.Player.STATE_READY -> "READY"
+                            androidx.media3.common.Player.STATE_ENDED -> "ENDED"
+                            else -> "UNKNOWN"
+                        },
+                    )
+                    .put("fullscreenSessionPresent", session != null)
+                    .put(
+                        "fullscreenSessionMatchesActiveBinding",
+                        session?.let { player.isActiveBinding(it.logicalKey, it.media.streamId) } ?: false,
+                    )
                     .put("activeFirstFrame", poolSnap.activeFirstFrameRendered)
                     .put("warmupState", if (poolSnap.warmupFirstFrameRendered) "ready" else if (poolSnap.warmupKey.isBlank()) "idle" else "warming")
                     .put("activePlaybackState", poolSnap.activeState),
