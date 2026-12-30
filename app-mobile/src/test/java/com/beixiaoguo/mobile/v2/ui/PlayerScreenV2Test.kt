@@ -11,4 +11,27 @@ class PlayerScreenV2Test {
         assertEquals("1.5", formatSpeedV2(1.5f))
         assertEquals("2", formatSpeedV2(2.0f))
     }
+
+    @Test
+    fun verticalEpisodeSwipeNeedsDistanceOrAConsistentFastFling() {
+        assertEquals(false, shouldCommitEpisodeSwipeV2(100f, 100f, 1000f, 700f))
+        assertEquals(true, shouldCommitEpisodeSwipeV2(-180f, -100f, 1000f, 700f))
+        assertEquals(true, shouldCommitEpisodeSwipeV2(100f, 800f, 1000f, 700f))
+        assertEquals(false, shouldCommitEpisodeSwipeV2(100f, -800f, 1000f, 700f))
+    }
+
+    @Test
+    fun holdGestureSwipesDownToLockAndUpToUnlockDoubleSpeed() {
+        assertEquals(true, shouldToggleDoubleSpeedGestureV2(false, 50f, 40f))
+        assertEquals(false, shouldToggleDoubleSpeedGestureV2(false, -50f, 40f))
+        assertEquals(true, shouldToggleDoubleSpeedGestureV2(true, -50f, 40f))
+        assertEquals(false, shouldToggleDoubleSpeedGestureV2(true, 50f, 40f))
+    }
+
+    @Test
+    fun upperHalfBrightnessSwipeUsesHorizontalDistance() {
+        assertEquals(0.75f, brightnessFromSwipeV2(0.5f, 250f, 1000f), 0.0001f)
+        assertEquals(1f, brightnessFromSwipeV2(0.5f, 1000f, 1000f), 0.0001f)
+        assertEquals(0.05f, brightnessFromSwipeV2(0.5f, -1000f, 1000f), 0.0001f)
+    }
 }

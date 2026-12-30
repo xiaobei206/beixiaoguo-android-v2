@@ -32,6 +32,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
@@ -119,6 +121,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -150,6 +153,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Semaphore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -175,6 +179,33 @@ import com.beixiaoguo.mobile.v2.secureArtworkUrl
 import com.beixiaoguo.player.v2.PlaybackStatus
 
 private enum class PlayerMorePageV2 { MAIN, SPEED, QUALITY, SLEEP }
+
+private sealed interface PlayerTouchOutcomeV2 {
+    data object Up : PlayerTouchOutcomeV2
+    data class Moved(
+        val delta: Offset,
+        val uptimeMillis: Long,
+        val position: Offset,
+    ) : PlayerTouchOutcomeV2
+}
+
+internal fun shouldCommitEpisodeSwipeV2(
+    deltaY: Float,
+    velocityY: Float,
+    heightPx: Float,
+    fastSwipeThresholdPx: Float,
+): Boolean =
+    abs(deltaY) > heightPx / 6f ||
+        (abs(velocityY) > fastSwipeThresholdPx && velocityY * deltaY > 0f)
+
+internal fun shouldToggleDoubleSpeedGestureV2(
+    wasLocked: Boolean,
+    deltaY: Float,
+    thresholdPx: Float,
+): Boolean = if (wasLocked) deltaY < -thresholdPx else deltaY > thresholdPx
+
+internal fun brightnessFromSwipeV2(startBrightness: Float, deltaX: Float, widthPx: Float): Float =
+    (startBrightness + deltaX / widthPx.coerceAtLeast(1f)).coerceIn(0.05f, 1f)
 
 @Composable
 fun FullscreenPlayerScreenV2(
@@ -209,6 +240,7 @@ fun FullscreenPlayerScreenV2(
     val playerState by viewModel.playbackUiState.collectAsState()
     val feedState by viewModel.state.collectAsState()
     val savedSpeed by androidx.compose.runtime.rememberUpdatedState(playbackSettings.speed)
+    val activePlayingState by androidx.compose.runtime.rememberUpdatedState(playerState.isPlaying)
     var discoveryNetwork by remember { mutableStateOf<LanHandoffNetworkV2?>(null) }
     val activeHandoffNetwork = handoffNetwork ?: discoveryNetwork
     val emptyHandoffDevicesFlow = remember {
@@ -227,6 +259,11 @@ fun FullscreenPlayerScreenV2(
     var sleepMinutes by rememberSaveable { mutableIntStateOf(0) }
     var orientationLocked by rememberSaveable { mutableStateOf(false) }
     var temporarilyFast by remember { mutableStateOf(false) }
+    var gestureActive by remember { mutableStateOf(false) }
+    var doubleSpeedGestureLocked by rememberSaveable(session.card.hardKey) { mutableStateOf(false) }
+    var speedBeforeDoubleLock by rememberSaveable(session.card.hardKey) {
+        mutableStateOf(if (abs(playbackSettings.speed - 2f) < 0.01f) 1f else playbackSettings.speed)
+    }
     var brightness by remember { mutableStateOf(0.5f) }
     var gestureLabel by remember { mutableStateOf("") }
     var isSeeking by remember { mutableStateOf(false) }
@@ -245,6 +282,13 @@ fun FullscreenPlayerScreenV2(
     var playbackLabVisible by remember { mutableStateOf(false) }
     var playbackLabRuntimeStatus by remember { mutableStateOf("打开播放实验室后读取 Core V2 状态。") }
     var compactSpeedMenuVisible by remember { mutableStateOf(false) }
+
+    fun choosePlaybackSpeed(speed: Float) {
+        doubleSpeedGestureLocked = false
+        temporarilyFast = false
+        if (abs(speed - 2f) >= 0.01f) speedBeforeDoubleLock = speed
+        viewModel.setFullscreenSpeed(speed)
+    }
     val playHandoffDevices = handoffDevices.filterNot { it.serviceType.trim().lowercase().startsWith("_kaixinguo-diagnostic._tcp") }
     LaunchedEffect(handoffDialogVisible, handoffNetwork) {
         when {
@@ -383,15 +427,15 @@ fun FullscreenPlayerScreenV2(
     LaunchedEffect(session.episodeIndex) { episodeSegment = session.episodeIndex / 100 }
     LaunchedEffect(
         session.media.streamId, controlsVisible, playerState.isPlaying,
-        moreMenuExpanded, compactSpeedMenuVisible, isSeeking, seekBarDragging, temporarilyFast,
+        moreMenuExpanded, compactSpeedMenuVisible, isSeeking, seekBarDragging, temporarilyFast, gestureActive,
         handoffDialogVisible, searchDialogVisible, episodesVisible, playbackLabVisible, diagnosticsVisible,
     ) {
         if (controlsVisible && playerState.isPlaying && !moreMenuExpanded && !compactSpeedMenuVisible &&
-            !isSeeking && !seekBarDragging && !temporarilyFast && !handoffDialogVisible && !searchDialogVisible &&
+            !isSeeking && !seekBarDragging && !temporarilyFast && !gestureActive && !handoffDialogVisible && !searchDialogVisible &&
             !episodesVisible && !playbackLabVisible && !diagnosticsVisible
         ) {
             delay(5_000L)
-            if (!moreMenuExpanded && !compactSpeedMenuVisible && !isSeeking && !seekBarDragging && !temporarilyFast &&
+            if (!moreMenuExpanded && !compactSpeedMenuVisible && !isSeeking && !seekBarDragging && !temporarilyFast && !gestureActive &&
                 !handoffDialogVisible && !searchDialogVisible && !episodesVisible && !playbackLabVisible && !diagnosticsVisible
             ) controlsVisible = false
         }
@@ -489,131 +533,279 @@ fun FullscreenPlayerScreenV2(
         Box(
             Modifier.fillMaxSize()
                 .pointerInput(session.media.streamId, touchLocked) {
-                    if (!touchLocked) {
-                    var mode = 0 // 0 undecided, 1 brightness, 2 seek, 3 episode swipe
-                    var start = Offset.Zero
-                    var totalX = 0f
-                    var totalY = 0f
-                    var dragStartMs = 0L
-                    var lastSeekRequestMs = 0L
-                    detectDragGestures(
-                        onDragStart = { offset ->
-                            start = offset
-                            dragStartMs = viewModel.currentPlaybackPositionMs()
-                            lastSeekRequestMs = 0L
-                            seekPreviewMs = dragStartMs
-                            isSeeking = false
-                            totalX = 0f
-                            totalY = 0f
-                            mode = 0
-                            gestureLabel = ""
-                        },
-                        onDragEnd = {
-                            if (mode == 2) {
-                                viewModel.seekFullscreen(seekPreviewMs)
-                                viewModel.setScrubbingSeekMode(false)
-                                isSeeking = false
-                            }
-                            if (mode == 3 && abs(totalY) >= 55.dp.toPx()) {
-                                val target = if (totalY < 0f) {
-                                    ((session.episodeIndex + 1) until session.detail.episodes.size)
-                                        .firstOrNull { session.detail.episodes[it].playable }
-                                } else {
-                                    (session.episodeIndex - 1 downTo 0)
-                                        .firstOrNull { session.detail.episodes[it].playable }
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        gestureActive = true
+                        try {
+                            if (touchLocked) {
+                                if (!controlsVisible) controlsVisible = true
+                                else Toast.makeText(context, "触摸已锁定，请点锁图标解除", Toast.LENGTH_SHORT).show()
+                                while (true) {
+                                    val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!c.pressed) break
+                                    c.consume()
                                 }
-                                if (target != null) {
-                                    if (useUnderlyingFeedSurface) {
-                                        onPlayEpisode(target)
-                                    } else {
-                                        scope.launch {
-                                            episodeSwipeOffset.animateTo(
-                                                targetValue = if (totalY < 0f) -size.height.toFloat() else size.height.toFloat(),
-                                                animationSpec = tween(150),
+                                return@awaitEachGesture
+                            }
+
+                            val slop = viewConfiguration.touchSlop
+                            val touch = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                                var result: PlayerTouchOutcomeV2? = null
+                                while (result == null) {
+                                    val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                                    result = when {
+                                        c == null || !c.pressed -> PlayerTouchOutcomeV2.Up
+                                        (c.position - down.position).getDistance() > slop -> {
+                                            c.consume()
+                                            PlayerTouchOutcomeV2.Moved(
+                                                delta = c.position - down.position,
+                                                uptimeMillis = c.uptimeMillis,
+                                                position = c.position,
                                             )
-                                            onPlayEpisode(target)
-                                            episodeSwipeOffset.snapTo(0f)
+                                        }
+                                        else -> null
+                                    }
+                                }
+                                result
+                            }
+
+                            when {
+                                touch == null -> {
+                                    // Hold at 2x; swipe down to lock, then swipe up on a later hold to unlock.
+                                    val wasLocked = doubleSpeedGestureLocked || abs(savedSpeed - 2f) < 0.01f
+                                    val baseSpeed = if (wasLocked) speedBeforeDoubleLock else savedSpeed
+                                    if (!wasLocked) {
+                                        speedBeforeDoubleLock = baseSpeed
+                                        temporarilyFast = true
+                                        viewModel.setTemporaryFullscreenSpeed(2f)
+                                        gestureLabel = "2× 临时加速 · 下滑锁定"
+                                    } else {
+                                        temporarilyFast = false
+                                        gestureLabel = "2× 已锁定 · 上滑取消"
+                                    }
+                                    if (!activePlayingState) viewModel.resumeFullscreenPlayback()
+                                    localView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+
+                                    val threshold = 40.dp.toPx()
+                                    var swiped = false
+                                    var lifted = false
+                                    try {
+                                        while (true) {
+                                            val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                            if (!c.pressed) {
+                                                lifted = true
+                                                break
+                                            }
+                                            c.consume()
+                                            val dy = c.position.y - down.position.y
+                                            val wantsToggle = shouldToggleDoubleSpeedGestureV2(wasLocked, dy, threshold)
+                                            if (wantsToggle != swiped) {
+                                                swiped = wantsToggle
+                                                localView.performHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE)
+                                            }
+                                        }
+                                    } finally {
+                                        val toggle = lifted && swiped
+                                        when {
+                                            wasLocked && toggle -> {
+                                                doubleSpeedGestureLocked = false
+                                                temporarilyFast = false
+                                                viewModel.setFullscreenSpeed(baseSpeed)
+                                                gestureLabel = "已恢复 " + formatSpeedV2(baseSpeed) + "×"
+                                                scope.launch {
+                                                    delay(900L)
+                                                    gestureLabel = ""
+                                                }
+                                            }
+                                            !wasLocked && toggle -> {
+                                                doubleSpeedGestureLocked = true
+                                                temporarilyFast = false
+                                                viewModel.setFullscreenSpeed(2f)
+                                                gestureLabel = "已锁定 2×，长按上滑可取消"
+                                                scope.launch {
+                                                    delay(1200L)
+                                                    gestureLabel = ""
+                                                }
+                                            }
+                                            !wasLocked -> {
+                                                viewModel.setTemporaryFullscreenSpeed(baseSpeed)
+                                                temporarilyFast = false
+                                                gestureLabel = ""
+                                            }
+                                            else -> {
+                                                temporarilyFast = false
+                                                gestureLabel = ""
+                                            }
                                         }
                                     }
-                                    controlsVisible = true
-                                    gestureLabel = if (totalY < 0f) "下一集" else "上一集"
-                                } else gestureLabel = if (totalY < 0f) "已经是最后一集" else "已经是第一集"
-                                scope.launch { delay(800L); gestureLabel = "" }
-                            } else gestureLabel = ""
-                        },
-                        onDragCancel = {
-                            if (mode == 2) {
-                                viewModel.seekFullscreen(dragStartMs)
-                                viewModel.setScrubbingSeekMode(false)
-                            }
-                            isSeeking = false
-                            gestureLabel = ""
-                        },
-                    ) { change, dragAmount ->
-                        totalX += dragAmount.x
-                        totalY += dragAmount.y
-                        if (mode == 0 && maxOf(abs(totalX), abs(totalY)) > 6f) {
-                            mode = when {
-                                abs(totalY) > abs(totalX) && start.x in (size.width * 0.25f)..(size.width * 0.75f) -> 3
-                                abs(totalY) > abs(totalX) -> 1
-                                else -> 2
-                            }
-                            if (mode == 2) viewModel.setScrubbingSeekMode(true)
-                        }
-                        when (mode) {
-                            1 -> {
-                                brightness = (brightness - dragAmount.y / size.height.coerceAtLeast(1)).coerceIn(0.05f, 1f)
-                                activity?.window?.let { window ->
-                                    val attrs = window.attributes
-                                    attrs.screenBrightness = brightness
-                                    window.attributes = attrs
                                 }
-                                gestureLabel = "亮度 " + (brightness * 100f).toInt() + "%"
-                            }
-                            2 -> {
-                                val duration = viewModel.position.value.durationMs.takeIf { it > 0L } ?: session.media.durationMs
-                                if (duration > 0L) {
-                                    isSeeking = true
-                                    seekPreviewMs = (dragStartMs + totalX / size.width.coerceAtLeast(1) * duration)
-                                        .toLong().coerceIn(0L, duration)
-                                    val now = SystemClock.elapsedRealtime()
-                                    if (lastSeekRequestMs == 0L || now - lastSeekRequestMs >= 140L) {
-                                        lastSeekRequestMs = now
-                                        viewModel.seekFullscreen(seekPreviewMs)
+
+                                touch == PlayerTouchOutcomeV2.Up -> {
+                                    if (!controlsVisible) controlsVisible = true
+                                    else viewModel.toggleFullscreenPlayback()
+                                }
+
+                                touch is PlayerTouchOutcomeV2.Moved && abs(touch.delta.y) > abs(touch.delta.x) -> {
+                                    // Vertical swipe: switch episodes from any horizontal position.
+                                    val nextTarget = ((session.episodeIndex + 1) until session.detail.episodes.size)
+                                        .firstOrNull { session.detail.episodes[it].playable }
+                                    val previousTarget = (session.episodeIndex - 1 downTo 0)
+                                        .firstOrNull { session.detail.episodes[it].playable }
+                                    fun targetFor(dy: Float): Int? = if (dy < 0f) nextTarget else previousTarget
+
+                                    val tracker = VelocityTracker()
+                                    tracker.addPosition(down.uptimeMillis, down.position)
+                                    tracker.addPosition(touch.uptimeMillis, touch.position)
+                                    var dy = touch.delta.y
+                                    var lifted = false
+                                    if (!useUnderlyingFeedSurface) {
+                                        episodeSwipeOffset.snapTo(if (targetFor(dy) != null) dy else dy / 4f)
                                     }
-                                    // Center seek preview owns visual feedback during horizontal seeking.
+
+                                    while (true) {
+                                        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                        tracker.addPosition(c.uptimeMillis, c.position)
+                                        if (!c.pressed) {
+                                            lifted = true
+                                            break
+                                        }
+                                        c.consume()
+                                        dy = c.position.y - down.position.y
+                                        if (!useUnderlyingFeedSurface) {
+                                            episodeSwipeOffset.snapTo(if (targetFor(dy) != null) dy else dy / 4f)
+                                        }
+                                    }
+
+                                    val targetIndex = targetFor(dy)
+                                    val farEnough = shouldCommitEpisodeSwipeV2(
+                                        deltaY = dy,
+                                        velocityY = tracker.calculateVelocity().y,
+                                        heightPx = size.height.toFloat(),
+                                        fastSwipeThresholdPx = 700.dp.toPx(),
+                                    )
+                                    if (!lifted || targetIndex == null || !farEnough) {
+                                        if (!useUnderlyingFeedSurface) {
+                                            scope.launch {
+                                                episodeSwipeOffset.animateTo(0f, animationSpec = tween(150))
+                                            }
+                                        }
+                                        gestureLabel = if (lifted && targetIndex == null && abs(dy) > 50.dp.toPx()) {
+                                            if (dy < 0f) "已经是最后一集" else "已经是第一集"
+                                        } else ""
+                                        if (gestureLabel.isNotBlank()) {
+                                            scope.launch {
+                                                delay(800L)
+                                                gestureLabel = ""
+                                            }
+                                        }
+                                    } else {
+                                        controlsVisible = true
+                                        gestureLabel = if (dy < 0f) "下一集" else "上一集"
+                                        if (useUnderlyingFeedSurface) {
+                                            onPlayEpisode(targetIndex)
+                                        } else {
+                                            scope.launch {
+                                                episodeSwipeOffset.animateTo(
+                                                    targetValue = if (dy < 0f) -size.height.toFloat() else size.height.toFloat(),
+                                                    animationSpec = tween(150),
+                                                )
+                                                onPlayEpisode(targetIndex)
+                                                episodeSwipeOffset.snapTo(0f)
+                                            }
+                                        }
+                                        scope.launch {
+                                            delay(800L)
+                                            gestureLabel = ""
+                                        }
+                                    }
+                                }
+
+                                touch is PlayerTouchOutcomeV2.Moved && down.position.y < size.height / 2f -> {
+                                    // Upper-half horizontal swipe adjusts brightness.
+                                    val startBrightness = brightness
+                                    fun applyBrightnessAt(x: Float) {
+                                        brightness = brightnessFromSwipeV2(
+                                            startBrightness,
+                                            x - down.position.x,
+                                            size.width.toFloat(),
+                                        )
+                                        activity?.window?.let { window ->
+                                            val attrs = window.attributes
+                                            attrs.screenBrightness = brightness
+                                            window.attributes = attrs
+                                        }
+                                        gestureLabel = "亮度 " + (brightness * 100f).toInt() + "%"
+                                    }
+                                    applyBrightnessAt(touch.position.x)
+                                    while (true) {
+                                        val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!c.pressed) break
+                                        c.consume()
+                                        applyBrightnessAt(c.position.x)
+                                    }
+                                    scope.launch {
+                                        delay(700L)
+                                        gestureLabel = ""
+                                    }
+                                }
+
+                                touch is PlayerTouchOutcomeV2.Moved -> {
+                                    // Lower-half horizontal swipe seeks through the episode.
+                                    val duration = viewModel.position.value.durationMs.takeIf { it > 0L }
+                                        ?: session.media.durationMs
+                                    if (duration <= 0L) {
+                                        while (true) {
+                                            val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                            if (!c.pressed) break
+                                            c.consume()
+                                        }
+                                    } else {
+                                        val startPosition = viewModel.currentPlaybackPositionMs().coerceIn(0L, duration)
+                                        val wasPlaying = activePlayingState
+                                        val width = size.width.toFloat().coerceAtLeast(1f)
+                                        var target = startPosition
+                                        var lifted = false
+                                        var lastSeekRequestMs = Long.MIN_VALUE
+                                        isSeeking = true
+                                        seekPreviewMs = startPosition
+                                        viewModel.setScrubbingSeekMode(true)
+
+                                        fun applySeekAt(x: Float) {
+                                            val delta = ((x - down.position.x) / width * duration.toFloat()).toLong()
+                                            target = (startPosition + delta).coerceIn(0L, duration)
+                                            seekPreviewMs = target
+                                            val now = SystemClock.elapsedRealtime()
+                                            if (lastSeekRequestMs == Long.MIN_VALUE || now - lastSeekRequestMs >= 140L) {
+                                                lastSeekRequestMs = now
+                                                viewModel.seekFullscreen(target)
+                                            }
+                                        }
+
+                                        try {
+                                            applySeekAt(touch.position.x)
+                                            while (true) {
+                                                val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                                if (!c.pressed) {
+                                                    lifted = true
+                                                    break
+                                                }
+                                                c.consume()
+                                                applySeekAt(c.position.x)
+                                            }
+                                        } finally {
+                                            viewModel.seekFullscreen(if (lifted) target else startPosition)
+                                            viewModel.setScrubbingSeekMode(false)
+                                            isSeeking = false
+                                            gestureLabel = ""
+                                            if (!lifted && wasPlaying) viewModel.resumeFullscreenPlayback()
+                                        }
+                                    }
                                 }
                             }
-                            3 -> gestureLabel = if (totalY < 0f) "上滑下一集" else "下滑上一集"
+                        } finally {
+                            gestureActive = false
                         }
-                        change.consume()
                     }
-                    }
-                }
-                .pointerInput(session.media.streamId, touchLocked) {
-                    detectTapGestures(
-                        onTap = {
-                            if (touchLocked) controlsVisible = true
-                            else if (controlsVisible) viewModel.toggleFullscreenPlayback() else controlsVisible = true
-                        },
-                        onLongPress = {
-                            if (!touchLocked) {
-                                temporarilyFast = true
-                                localView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                gestureLabel = "2× 临时加速"
-                                viewModel.setTemporaryFullscreenSpeed(2.0f)
-                            }
-                        },
-                        onPress = {
-                            try { awaitRelease() } finally {
-                                if (temporarilyFast) {
-                                    temporarilyFast = false
-                                    gestureLabel = ""
-                                    viewModel.setTemporaryFullscreenSpeed(savedSpeed)
-                                }
-                            }
-                        },
-                    )
                 }
         )
         if (!playerState.isPlaying && playerState.status != PlaybackStatus.BUFFERING && controlsVisible) {
@@ -728,7 +920,7 @@ fun FullscreenPlayerScreenV2(
                                 }
                                 Slider(
                                     value = playbackSettings.speed.coerceIn(0.5f, 5f),
-                                    onValueChange = { viewModel.setFullscreenSpeed(kotlin.math.round(it * 10f) / 10f) },
+                                    onValueChange = { choosePlaybackSpeed(kotlin.math.round(it * 10f) / 10f) },
                                     valueRange = 0.5f..5f,
                                     steps = 44,
                                     colors = androidx.compose.material3.SliderDefaults.colors(
@@ -745,7 +937,7 @@ fun FullscreenPlayerScreenV2(
                                                 Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(8.dp))
                                                     .background(if (selectedSpeed) Color(0xFFE2C27A) else Color(0xFF252525))
                                                     .clickable {
-                                                        viewModel.setFullscreenSpeed(speed)
+                                                        choosePlaybackSpeed(speed)
                                                         compactSpeedMenuVisible = false
                                                         controlsVisible = true
                                                     },
@@ -844,7 +1036,7 @@ fun FullscreenPlayerScreenV2(
                                         Text("倍速：${"%.1f".format(Locale.ROOT, playbackSettings.speed)}×", fontWeight = FontWeight.SemiBold)
                                         Slider(
                                             value = playbackSettings.speed.coerceIn(0.5f, 5f),
-                                            onValueChange = { viewModel.setFullscreenSpeed(kotlin.math.round(it * 10f) / 10f) },
+                                            onValueChange = { choosePlaybackSpeed(kotlin.math.round(it * 10f) / 10f) },
                                             valueRange = 0.5f..5f,
                                             steps = 44,
                                         )
@@ -855,7 +1047,7 @@ fun FullscreenPlayerScreenV2(
                                                     Box(
                                                         Modifier.weight(1f).height(30.dp).clip(RoundedCornerShape(7.dp))
                                                             .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
-                                                            .clickable { viewModel.setFullscreenSpeed(speed) },
+                                                            .clickable { choosePlaybackSpeed(speed) },
                                                         contentAlignment = Alignment.Center,
                                                     ) {
                                                         Text(
