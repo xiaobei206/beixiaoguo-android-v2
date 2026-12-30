@@ -22,7 +22,6 @@ import com.beixiaoguo.player.v2.PlayerPoolSnapshot
 import com.beixiaoguo.player.v2.PreparedMediaStream
 import com.beixiaoguo.player.v2.PlaybackLabStats
 import com.beixiaoguo.player.v2.PlaybackLabStore
-import com.beixiaoguo.player.v2.effectiveCoreRangeCacheBytes
 import com.beixiaoguo.player.v2.EpisodeTransitionMode
 import com.beixiaoguo.player.v2.PlaybackStatus
 import com.beixiaoguo.player.v2.SeamlessEpisodeQueueController
