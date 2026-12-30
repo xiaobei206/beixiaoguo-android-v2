@@ -81,7 +81,7 @@ internal fun PlaybackLabControlsV2(
             Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("Core V2 原生播放策略", color = AdvancedLabGold, fontWeight = FontWeight.SemiBold)
+            Text("播放与缓存设置", color = AdvancedLabGold, fontWeight = FontWeight.SemiBold)
             Text("一键方案", color = AdvancedLabText, fontWeight = FontWeight.Medium)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 PlaybackLabPreset.oneTap.forEach { preset ->
@@ -124,9 +124,9 @@ internal fun PlaybackLabControlsV2(
             )
             HorizontalDivider(color = AdvancedLabDivider)
 
-            Text("Core V2 原生 Range 缓存", color = AdvancedLabText, fontWeight = FontWeight.Medium)
+            Text("底层起播与拖动缓存", color = AdvancedLabText, fontWeight = FontWeight.Medium)
             SliderLineV2(
-                title = "每路媒体流缓存上限",
+                title = "每条视频的起播缓存上限",
                 valueText = if (draft.coreRangeCacheLimitMiB == 0) "关闭" else "${draft.coreRangeCacheLimitMiB} MiB / 流",
                 value = draft.coreRangeCacheLimitMiB.coerceIn(0, 8).toFloat(),
                 range = 0f..8f,
@@ -134,10 +134,10 @@ internal fun PlaybackLabControlsV2(
                 onValueChange = { raw -> change { it.copy(coreRangeCacheLimitMiB = raw.roundToInt().coerceIn(0, 8)) } },
             )
             HorizontalDivider(color = AdvancedLabDivider)
-            Text("资源预解析与 Feed 预热", color = AdvancedLabText, fontWeight = FontWeight.Medium)
+            Text("提前准备后续剧集与首页刷剧加速", color = AdvancedLabText, fontWeight = FontWeight.Medium)
             SettingSwitchV2(
-                title = "预解析后续集",
-                description = "只预解析 Core 元数据/流注册，不下载媒体正文到 Kotlin RAM 或闪存。",
+                title = "自动提前准备后续剧集",
+                description = "提前拿到后续剧集的播放地址，不会因此下载整集视频。",
                 checked = draft.prewarmEnabled,
                 onCheckedChange = { enabled -> change { it.copy(prewarmEnabled = enabled) } },
             )
@@ -166,13 +166,13 @@ internal fun PlaybackLabControlsV2(
                 onCheckedChange = { enabled -> change { it.copy(homeFeedPrewarmEnabled = enabled) } },
             )
             SettingSwitchV2(
-                title = "Feed 双槽首帧预热",
-                description = "控制推荐流副槽首帧预热；正片连播并未宣称双播放器交接。",
+                title = "首页双播放器预渲染首帧",
+                description = "上滑下一部时先准备好画面，尽量做到滑过去就能播放。",
                 checked = draft.relayPrerenderFirstFrame,
                 onCheckedChange = { enabled -> change { it.copy(relayPrerenderFirstFrame = enabled) } },
             )
             SliderLineV2(
-                title = "首页元数据保留深度",
+                title = "记住首页剧单数量",
                 valueText = "${draft.homeFeedMetaDepth.coerceIn(0, 24)} 部",
                 value = draft.homeFeedMetaDepth.coerceIn(0, 24).toFloat(),
                 range = 0f..24f,
@@ -374,8 +374,13 @@ internal fun PlaybackLabControlsV2(
             HorizontalDivider(color = AdvancedLabDivider)
             Text("实时运行状态", color = AdvancedLabGold, fontWeight = FontWeight.SemiBold)
             listOf(
-                "当前预热媒体流" to "${stats.resourceCacheEntries} 条",
-                "Core Range 上限" to "${draft.coreRangeCacheLimitMiB} MiB / 流",
+                "已准备的播放资源" to "${stats.resourceCacheEntries} 条",
+                "RAM 视频缓存" to "${bytes(stats.memoryCachedBytes)} / ${bytes(stats.memoryEffectiveBudgetBytes)}",
+                "RAM 已占用 / 命中" to "${bytes(stats.memoryAllocatedBytes)} / ${bytes(stats.memoryHitBytes)}",
+                "RAM 已缓存剧集" to "${stats.memoryCachedEpisodes} 集",
+                "闪存缓存" to "${bytes(stats.diskUsedBytes)} / ${bytes(stats.diskLimitBytes)}",
+                "正文预取" to bytes(stats.prefetchedBytes),
+                "底层起播缓存" to "${draft.coreRangeCacheLimitMiB} MiB / 流",
                 "切集策略" to EpisodeTransitionMode.fromId(draft.transitionModeId).shortTitle,
                 "资源预解析" to if (draft.prewarmEnabled) "${draft.resourceDepth.coerceIn(1, 3)} 集 · 延时 ${draft.delaySeconds}s" else "关闭",
             ).forEach { (label, value) ->
