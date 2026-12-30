@@ -84,6 +84,7 @@ internal fun PlaybackLabControlsV2(
 ) {
     var draft by remember(config) { mutableStateOf(config.normalized()) }
     var note by remember { mutableStateOf("") }
+    var geekExpanded by remember { mutableStateOf(false) }
     LaunchedEffect(networkConfigIsWifi) { note = "" }
     val dirty = draft.normalized() != config.normalized()
 
@@ -115,7 +116,7 @@ internal fun PlaybackLabControlsV2(
                                 CacheEngineMode.CORE_DIRECT -> draft.copy(
                                     profileId = "custom",
                                     cacheEngineId = engine.id,
-                                    coreRangeCacheLimitMiB = if (draft.coreRangeCacheLimitMiB in 2..8) draft.coreRangeCacheLimitMiB else 4,
+                                    coreRangeCacheLimitMiB = if (draft.coreRangeCacheLimitMiB in 1..64) draft.coreRangeCacheLimitMiB else 4,
                                     ramCacheEnabled = false,
                                     diskModeId = DiskCacheMode.OFF.id,
                                     diskLimitMiB = 0,
@@ -126,7 +127,7 @@ internal fun PlaybackLabControlsV2(
                                 CacheEngineMode.DIRECT_RAM -> draft.copy(
                                     profileId = "custom",
                                     cacheEngineId = engine.id,
-                                    coreRangeCacheLimitMiB = 0,
+                                    coreRangeCacheLimitMiB = 4,
                                     ramCacheEnabled = true,
                                 ).normalized()
                             }
@@ -148,7 +149,7 @@ internal fun PlaybackLabControlsV2(
             }
             Text(
                 if (draft.cacheEngine == CacheEngineMode.DIRECT_RAM)
-                    "DirectRAM 已自动将 Rust Core Range 置为 0 MiB，避免双份缓存；堆外缓存额度受设备可用内存约束。"
+                    "DirectRAM 仅保留 Core 的 4 MiB 元数据缓存，不与堆外 RAM 双缓冲正文；堆外缓存额度受设备可用内存约束。"
                 else
                     "Rust Core 直驱仅使用原生 Range 内存滑窗；Kotlin RAM 与视频闪存缓存关闭。",
                 color = AdvancedLabMuted, fontSize = 10.sp,
@@ -218,15 +219,52 @@ internal fun PlaybackLabControlsV2(
             )
             HorizontalDivider(color = AdvancedLabDivider)
 
-            if (draft.cacheEngine == CacheEngineMode.CORE_DIRECT) {
-                Text("Rust 原生滑窗缓存", color = AdvancedLabText, fontWeight = FontWeight.Medium)
+            Text("Rust 原生 Range 缓存", color = AdvancedLabText, fontWeight = FontWeight.Medium)
+            val perStreamMaximum = if (draft.cacheEngine == CacheEngineMode.DIRECT_RAM) 4 else 64
+            SliderLineV2(
+                title = if (draft.cacheEngine == CacheEngineMode.DIRECT_RAM) "Core 元数据缓存上限" else "单流缓存上限（>4 MiB 缓存正文块）",
+                valueText = if (draft.coreRangeCacheLimitMiB == 0) "关闭" else "${draft.coreRangeCacheLimitMiB} MiB / 流",
+                value = draft.coreRangeCacheLimitMiB.coerceIn(0, perStreamMaximum).toFloat(),
+                range = 0f..perStreamMaximum.toFloat(),
+                steps = perStreamMaximum - 1,
+                onValueChange = { raw ->
+                    change {
+                        it.copy(
+                            coreRangeCacheLimitMiB = raw.roundToInt().coerceIn(0, perStreamMaximum),
+                            coreNativeTotalCacheMiB = if (raw.roundToInt() <= 0) 0 else it.coreNativeTotalCacheMiB.coerceIn(64, 512),
+                        )
+                    }
+                },
+            )
+            TextButton(onClick = { geekExpanded = !geekExpanded }) {
+                Text(if (geekExpanded) "收起极客高级设置" else "展开极客高级设置", color = AdvancedLabGold)
+            }
+            if (geekExpanded) {
                 SliderLineV2(
-                    title = "每条视频的起播缓存上限",
-                    valueText = if (draft.coreRangeCacheLimitMiB == 0) "关闭" else "${draft.coreRangeCacheLimitMiB} MiB / 流",
-                    value = draft.coreRangeCacheLimitMiB.coerceIn(0, 8).toFloat(),
-                    range = 0f..8f,
-                    steps = 7,
-                    onValueChange = { raw -> change { it.copy(coreRangeCacheLimitMiB = raw.roundToInt().coerceIn(0, 8)) } },
+                    title = "原生全局缓存总上限",
+                    valueText = if (draft.coreRangeCacheLimitMiB == 0) "单流缓存已关闭" else "${draft.coreNativeTotalCacheMiB.coerceIn(64, 512)} MiB",
+                    value = draft.coreNativeTotalCacheMiB.coerceIn(64, 512).toFloat(),
+                    range = 64f..512f,
+                    steps = 6,
+                    enabled = draft.coreRangeCacheLimitMiB > 0,
+                    onValueChange = { raw ->
+                        change { it.copy(coreNativeTotalCacheMiB = raw.roundToInt().coerceIn(64, 512)) }
+                    },
+                )
+                SliderLineV2(
+                    title = "代理并发流上限（双模式共用）",
+                    valueText = "${draft.coreProxyMaxActiveStreams.coerceIn(4, 64)} 条",
+                    value = draft.coreProxyMaxActiveStreams.coerceIn(4, 64).toFloat(),
+                    range = 4f..64f,
+                    steps = 59,
+                    onValueChange = { raw ->
+                        change { it.copy(coreProxyMaxActiveStreams = raw.roundToInt().coerceIn(4, 64)) }
+                    },
+                )
+                Text(
+                    "并发流超过 16 会增加内存与连接数，建议维持默认值；DirectRAM 的正文数据仍只由堆外 RAM 缓存。",
+                    color = AdvancedLabMuted,
+                    fontSize = 10.sp,
                 )
             }
             HorizontalDivider(color = AdvancedLabDivider)
