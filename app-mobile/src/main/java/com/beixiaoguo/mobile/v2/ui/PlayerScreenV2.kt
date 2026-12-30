@@ -260,8 +260,8 @@ fun FullscreenPlayerScreenV2(
     var orientationLocked by rememberSaveable { mutableStateOf(false) }
     var temporarilyFast by remember { mutableStateOf(false) }
     var gestureActive by remember { mutableStateOf(false) }
-    var doubleSpeedGestureLocked by rememberSaveable(session.card.hardKey) { mutableStateOf(false) }
-    var speedBeforeDoubleLock by rememberSaveable(session.card.hardKey) {
+    var doubleSpeedGestureLocked by rememberSaveable { mutableStateOf(false) }
+    var speedBeforeDoubleLock by rememberSaveable {
         mutableStateOf(if (abs(playbackSettings.speed - 2f) < 0.01f) 1f else playbackSettings.speed)
     }
     var brightness by remember { mutableStateOf(0.5f) }
