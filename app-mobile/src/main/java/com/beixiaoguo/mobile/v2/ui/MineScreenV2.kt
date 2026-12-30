@@ -460,6 +460,8 @@ fun MineScreenV2(
             }
         },
         onClearCatalogCache = { catalog.clearMemoryCaches() },
+        onClearRamCache = viewModel::clearMediaRamCache,
+        onClearDiskCache = viewModel::clearMediaDiskCache,
         onClearPreparedResources = { viewModel.clearPrewarmedResources() },
         onResetNetworkPool = {
             scope.launch {
