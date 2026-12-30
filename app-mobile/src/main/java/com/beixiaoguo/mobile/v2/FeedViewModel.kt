@@ -154,11 +154,15 @@ class FeedViewModel(
             val existing = libraryStore.playbackSettings.value.profileFor(forWifi)
             val synced = existing.copy(
                 coreRangeCacheLimitMiB = safe.coreRangeCacheLimitMiB,
+                preferredVariantLabel = safe.preferredVariantLabel,
                 prewarmEnabled = safe.prewarmEnabled,
                 resourcePrewarmDepth = if (safe.prewarmEnabled) safe.resourceDepth.coerceIn(1, 3) else 0,
                 resourcePrewarmDelaySeconds = safe.delaySeconds.coerceIn(0, 60),
                 warmupFirstFrameEnabled = safe.relayPrerenderFirstFrame && safe.prewarmEnabled,
-                seamlessQueueEnabled = safe.transitionModeId == com.beixiaoguo.player.v2.EpisodeTransitionMode.QUEUE.id,
+                seamlessQueueEnabled = safe.transitionModeId in setOf(
+                    com.beixiaoguo.player.v2.EpisodeTransitionMode.QUEUE.id,
+                    com.beixiaoguo.player.v2.EpisodeTransitionMode.DUAL_RELAY.id,
+                ),
                 queueLeadSeconds = safe.queueLeadSeconds.coerceIn(0, 120),
                 suppressControlsOnAutoNext = safe.suppressControlsOnAutoNext,
             ).normalized()
