@@ -1003,50 +1003,12 @@ fun FullscreenPlayerScreenV2(
                             expanded = compactSpeedMenuVisible,
                             onDismissRequest = { compactSpeedMenuVisible = false },
                         ) {
-                            Column(
-                                Modifier.width(244.dp).padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("倍速", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                                    Spacer(Modifier.weight(1f))
-                                    Text("${formatSpeedV2(playbackSettings.speed)}×",
-                                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                                }
-                                Slider(
-                                    value = playbackSettings.speed.coerceIn(0.5f, 5f),
-                                    onValueChange = { choosePlaybackSpeed(kotlin.math.round(it * 10f) / 10f) },
-                                    valueRange = 0.5f..5f,
-                                    steps = 44,
-                                    colors = androidx.compose.material3.SliderDefaults.colors(
-                                        thumbColor = Color(0xFFE2C27A),
-                                        activeTrackColor = Color(0xFFE2C27A),
-                                        inactiveTrackColor = Color(0xFF555555),
-                                    ),
-                                )
-                                listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 5f).chunked(3).forEach { speeds ->
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        speeds.forEach { speed ->
-                                            val selectedSpeed = kotlin.math.abs(playbackSettings.speed - speed) < 0.01f
-                                            Box(
-                                                Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(8.dp))
-                                                    .background(if (selectedSpeed) Color(0xFFE2C27A) else Color(0xFF252525))
-                                                    .clickable {
-                                                        choosePlaybackSpeed(speed)
-                                                        compactSpeedMenuVisible = false
-                                                        controlsVisible = true
-                                                    },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Text("${formatSpeedV2(speed)}×",
-                                                    color = if (selectedSpeed) Color(0xFF111111) else Color.White,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = if (selectedSpeed) FontWeight.SemiBold else FontWeight.Medium)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            SpeedItemsV2(
+                                speed = playbackSettings.speed,
+                                onChoose = ::choosePlaybackSpeed,
+                                onSelected = { compactSpeedMenuVisible = false; controlsVisible = true },
+                                modifier = Modifier.width(244.dp),
+                            )
                         }
                     }
                     if (isTablet) androidx.compose.material3.IconButton(onClick = { episodesVisible = !episodesVisible }) {
@@ -1103,38 +1065,12 @@ fun FullscreenPlayerScreenV2(
                                 }
                                 PlayerMorePageV2.SPEED -> {
                                     DropdownMenuItem(text = { Text("‹ 返回更多") }, onClick = { morePage = PlayerMorePageV2.MAIN })
-                                    Column(
-                                        Modifier.width(260.dp).padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        Text("倍速：${formatSpeedV2(playbackSettings.speed)}×", fontWeight = FontWeight.SemiBold)
-                                        Slider(
-                                            value = playbackSettings.speed.coerceIn(0.5f, 5f),
-                                            onValueChange = { choosePlaybackSpeed(kotlin.math.round(it * 10f) / 10f) },
-                                            valueRange = 0.5f..5f,
-                                            steps = 44,
-                                        )
-                                        listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 5f).chunked(3).forEach { speeds ->
-                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                                speeds.forEach { speed ->
-                                                    val selected = kotlin.math.abs(playbackSettings.speed - speed) < 0.01f
-                                                    Box(
-                                                        Modifier.weight(1f).height(30.dp).clip(RoundedCornerShape(7.dp))
-                                                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
-                                                            .clickable { choosePlaybackSpeed(speed) },
-                                                        contentAlignment = Alignment.Center,
-                                                    ) {
-                                                        Text(
-                                                            "${speed}×",
-                                                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                                            fontSize = 11.sp,
-                                                        )
-                                                    }
-                                                }
-                                                repeat(3 - speeds.size) { Spacer(Modifier.weight(1f)) }
-                                            }
-                                        }
-                                    }
+                                    SpeedItemsV2(
+                                        speed = playbackSettings.speed,
+                                        onChoose = ::choosePlaybackSpeed,
+                                        onSelected = {},
+                                        modifier = Modifier.width(260.dp),
+                                    )
                                 }
                                 PlayerMorePageV2.QUALITY -> {
                                     DropdownMenuItem(text = { Text("‹ 返回更多") }, onClick = { morePage = PlayerMorePageV2.MAIN })
@@ -1418,6 +1354,60 @@ private fun parseSuggestionTermsInPlayerV2(raw: String): List<String> =
 private fun formatTimeV2(ms: Long): String {
     val totalSeconds = (ms.coerceAtLeast(0L) / 1000L).toInt()
     return "%02d:%02d".format(totalSeconds / 60, totalSeconds % 60)
+}
+
+@Composable
+private fun SpeedItemsV2(
+    speed: Float,
+    onChoose: (Float) -> Unit,
+    onSelected: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("倍速", color = Color(0xFFB7B7B7), fontSize = 12.sp)
+            Spacer(Modifier.weight(1f))
+            Text("${formatSpeedV2(speed)}×", color = Color(0xFFE2C27A), fontWeight = FontWeight.SemiBold)
+        }
+        Slider(
+            value = speed.coerceIn(0.5f, 5f),
+            onValueChange = { onChoose(kotlin.math.round(it * 10f) / 10f) },
+            valueRange = 0.5f..5f,
+            steps = 44,
+            colors = androidx.compose.material3.SliderDefaults.colors(
+                thumbColor = Color(0xFFE2C27A),
+                activeTrackColor = Color(0xFFE2C27A),
+                inactiveTrackColor = Color(0xFF555555),
+            ),
+        )
+        listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 5f).chunked(3).forEach { speeds ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                speeds.forEach { itemSpeed ->
+                    val selected = kotlin.math.abs(speed - itemSpeed) < 0.01f
+                    Box(
+                        Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) Color(0xFFE2C27A) else Color(0xFF252525))
+                            .clickable {
+                                onChoose(itemSpeed)
+                                onSelected()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "${formatSpeedV2(itemSpeed)}×",
+                            color = if (selected) Color(0xFF111111) else Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        )
+                    }
+                }
+                repeat(3 - speeds.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
 }
 
 internal fun formatSpeedV2(speed: Float): String {
