@@ -679,6 +679,7 @@ class FeedViewModel(
                     feedCardKey = if (keepFeedSurface) previousSession!!.feedCardKey else "",
                 )
                 mutableFullscreenPlayback.value = session
+                scheduleMediaPrefetch(card, detail, episodeIndex, media.streamId)
                 mutableState.value = mutableState.value.copy(playbackError = "")
                 if (matchedVariant != null && matchedVariant.label != media.variantLabel) {
                     player.switchVariant(matchedVariant.label)
@@ -1234,6 +1235,7 @@ class FeedViewModel(
             feedCardKey = if (keepFeedSurface) previous!!.feedCardKey else "",
         )
         mutableFullscreenPlayback.value = session
+        scheduleMediaPrefetch(card, detail, index, media.streamId)
         val activePlayer = player.pool.activeSlot.player
         player.playback.publishPosition(
             com.beixiaoguo.player.v2.PlaybackPosition(
@@ -1308,6 +1310,49 @@ class FeedViewModel(
                 mutableState.value = mutableState.value.copy(playbackError = "本剧已播放完毕。")
             }
         }
+    }
+
+    private fun scheduleMediaPrefetch(
+        card: WorkCardV2,
+        detail: WorkDetailV2,
+        currentIndex: Int,
+        currentStreamId: String,
+    ) {
+        mediaPrefetchJobs.values.forEach { it.cancel() }
+        mediaPrefetchJobs.clear()
+        val lab = playbackLabStore.activeConfig
+        if (!lab.mediaPrefetchEnabled || lab.mediaPrefetchDepth <= 0) return
+        val upcoming = detail.episodes.drop(currentIndex + 2)
+            .filter { it.playable }
+            .take(lab.mediaPrefetchDepth.coerceIn(0, 50))
+        if (upcoming.isEmpty()) return
+        val key = "${card.hardKey}#${currentStreamId}"
+        val job = viewModelScope.launch {
+            delay(lab.delaySeconds.coerceIn(0, 60) * 1_000L)
+            for (episode in upcoming) {
+                if (!isActive || mutableFullscreenPlayback.value?.media?.streamId != currentStreamId) break
+                var media: PreparedMediaStream? = null
+                try {
+                    val preferred = libraryStore.playbackSettings.value.preferredVariantLabel.trim()
+                    val requestedQuality = preferred.substringBefore(" · ").trim().ifBlank { "1080p" }
+                    media = player.prepareEpisode(
+                        episode.id,
+                        com.beixiaoguo.player.v2.Media3CodecCapabilitiesV2.playbackOptionsJson(quality = requestedQuality),
+                    )
+                    media.setCacheScope(card.hardKey, episode.index)
+                    val maxBytes = lab.prefetchLimitMiB.coerceAtLeast(0).toLong() * 1024L * 1024L
+                    player.pool.prefetchMediaPrefix(media, maxBytes)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // A failed optional prefetch must never interrupt active playback.
+                } finally {
+                    media?.let { runCatching { player.releaseMediaStream(it.streamId) } }
+                }
+            }
+        }
+        mediaPrefetchJobs[key] = job
+        job.invokeOnCompletion { mediaPrefetchJobs.remove(key, job) }
     }
 
     private fun loadDanmakuForMedia(card: WorkCardV2, media: PreparedMediaStream) {
