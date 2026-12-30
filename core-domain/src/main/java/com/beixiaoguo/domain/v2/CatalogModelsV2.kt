@@ -72,6 +72,17 @@ data class PlaybackVariantV2(
     val isHls: Boolean,
     val isDash: Boolean,
 ) {
+    /** Compact resolution label for top-level menus; detailed codec/bitrate stays in label. */
+    val shortLabel: String
+        get() {
+            val raw = definition.ifBlank { quality }.trim()
+            val dimension = Regex("""(\\d{3,4})""").find(raw)?.groupValues?.get(1)?.toIntOrNull()
+                ?: maxOf(width, height).takeIf { it > 0 }
+            return dimension?.let { "${it}P" }
+                ?: raw.takeIf { it.isNotBlank() }?.uppercase(java.util.Locale.ROOT)
+                ?: "自动"
+        }
+
     val label: String
         get() {
             val qualityLabel = definition.ifBlank { quality }.ifBlank {
