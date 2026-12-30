@@ -24,5 +24,6 @@ internal fun safeCatalogFailureSummary(error: Throwable): String {
         .removePrefix("beixiaoguo:")
         .trim()
         .take(160)
-    return sanitized.ifBlank { error.javaClass.simpleName.take(80) }
+    return if (sanitized.isBlank()) error.javaClass.simpleName.take(80)
+    else "${error.javaClass.simpleName.take(80)}: $sanitized"
 }
