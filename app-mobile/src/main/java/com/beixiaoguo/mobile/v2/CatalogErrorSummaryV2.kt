@@ -13,8 +13,9 @@ internal fun safeCatalogFailureSummary(error: Throwable): String {
         ?: chain.asSequence().mapNotNull { it.message?.trim()?.takeIf(String::isNotEmpty) }.firstOrNull()
         .orEmpty()
     val sanitized = raw
-        .replace(Regex("(?i)https?://[^\\s\\]\\[),;]+"), "[地址已隐藏]")
-        .replace(Regex("(?i)(cookie|authorization|token|signature|key)\\s*[:=]\\s*[^\\s,;&]+")) {
+        .replace(Regex("""(?i)https?://[^\s"'<>]+"""), "[链接已隐藏]")
+        .replace(Regex("""(?i)Bearer\s+[^\s,}]+"""), "Bearer [已隐藏]")
+        .replace(Regex("""(?i)(authorization|cookie|token|signature|key_material|key)\s*[:=]\s*[^\s,}]+""")) {
             "${it.groupValues[1]}=[已隐藏]"
         }
         .replace(Regex("[\\r\\n\\t]+"), " ")
