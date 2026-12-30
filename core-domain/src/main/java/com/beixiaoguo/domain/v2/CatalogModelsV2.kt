@@ -77,6 +77,7 @@ data class PlaybackVariantV2(
         get() {
             val raw = definition.ifBlank { quality }.trim()
             val dimension = Regex("""(\d{3,4})""").find(raw)?.groupValues?.get(1)?.toIntOrNull()
+                ?: minOf(width, height).takeIf { it > 0 }
                 ?: maxOf(width, height).takeIf { it > 0 }
             return dimension?.let { "${it}P" }
                 ?: raw.takeIf { it.isNotBlank() }?.uppercase(java.util.Locale.ROOT)
