@@ -106,8 +106,6 @@ internal fun PlaybackLabControlsV2(
             Modifier.fillMaxWidth().fillMaxHeight().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text("播放与缓存设置", color = AdvancedLabGold, fontWeight = FontWeight.SemiBold)
-            Text("缓存引擎 · 移动数据与 Wi-Fi 独立保存", color = AdvancedLabText, fontWeight = FontWeight.Medium)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CacheEngineMode.entries.forEach { engine ->
                     val selected = draft.cacheEngine == engine
@@ -466,7 +464,6 @@ internal fun PlaybackLabControlsV2(
                     "闪存缓存" to "${bytes(stats.diskUsedBytes)} / ${bytes(stats.diskLimitBytes)}",
                     "正文预取累计" to bytes(stats.prefetchedBytes),
                     "切集策略" to EpisodeTransitionMode.fromId(draft.transitionModeId).shortTitle,
-                    "物理内存" to "${bytes(stats.deviceAvailableMemoryBytes)} 可用 / ${bytes(stats.deviceTotalMemoryBytes)} 总计",
                 )
             }
             runtimeRows.forEach { (label, value) ->
