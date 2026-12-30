@@ -860,18 +860,13 @@ fun FullscreenPlayerScreenV2(
                     }
                 }
         )
-        if (!playerState.isPlaying && playerState.status != PlaybackStatus.BUFFERING && controlsVisible) {
-            androidx.compose.material3.Surface(
-                onClick = { viewModel.toggleFullscreenPlayback(); controlsVisible = true },
+        if (!playerState.isPlaying && playerState.status != PlaybackStatus.BUFFERING && fullscreenError.isBlank()) {
+            Icon(
+                Icons.Filled.PlayArrow,
+                contentDescription = "已暂停",
+                tint = Color.White.copy(alpha = 0.85f),
                 modifier = Modifier.align(Alignment.Center).size(76.dp),
-                shape = androidx.compose.foundation.shape.CircleShape,
-                color = Color.White.copy(alpha = 0.28f),
-                contentColor = Color.White,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = "播放", modifier = Modifier.size(48.dp))
-                }
-            }
+            )
         }
         if (isSeeking) SeekPreviewOverlayV2(
             positionMs = seekPreviewMs,
@@ -907,7 +902,13 @@ fun FullscreenPlayerScreenV2(
                 modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 74.dp),
             )
         }
-        if (controlsVisible) {
+        AnimatedVisibility(
+            visible = controlsVisible,
+            enter = fadeIn(animationSpec = tween(180)),
+            exit = fadeOut(animationSpec = tween(220)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(Modifier.fillMaxSize()) {
             Column(
                 Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding()
                     .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.58f), Color.Transparent)))
@@ -1157,7 +1158,6 @@ fun FullscreenPlayerScreenV2(
                 }
             }
             Column(
-                Modifier.align(Alignment.BottomCenter)            Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .then(if (isLandscape || isTablet) Modifier.navigationBarsPadding() else Modifier)
                     .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.70f))))
@@ -1186,6 +1186,7 @@ fun FullscreenPlayerScreenV2(
                     onForward = { viewModel.seekFullscreenBy(10_000L) },
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
             }
         }
         }
