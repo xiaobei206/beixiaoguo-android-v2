@@ -82,6 +82,14 @@ internal class RamByteCache(private val chunkBytes:Int=DEFAULT_CHUNK_BYTES) {
         }
         return true
     }
+    @Synchronized fun isEpisodeFullyCached(workId: String, episodeIndex: Int): Boolean {
+        if (budget <= 0L || workId.isBlank() || episodeIndex < 0) return false
+        val prefix = "$workId#$episodeIndex|"
+        return lengths.keys.any { key ->
+            key.scopeKey.startsWith(prefix) && isFullyCached(key.resourceKey, key.scopeKey)
+        }
+    }
+
     @Synchronized fun put(resourceKey:String,scopeKey:String,position:Long,source:ByteArray,sourceOffset:Int,length:Int){
         if(budget<=0||resourceKey.isBlank()||scopeKey.isBlank()||position<0||sourceOffset<0||sourceOffset>source.size||length<=0||length>source.size-sourceOffset)return
         var copied=0;var cursor=position
