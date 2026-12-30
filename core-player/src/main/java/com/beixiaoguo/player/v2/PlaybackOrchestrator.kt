@@ -161,7 +161,7 @@ class PreparedMediaStream internal constructor(
                 (it.height == 0 || height == 0 || it.height == height)
         }?.shortLabel ?: run {
             val raw = definition.trim()
-            val dimension = Regex("""(\\d{3,4})""").find(raw)?.groupValues?.get(1)?.toIntOrNull()
+            val dimension = Regex("""(\d{3,4})""").find(raw)?.groupValues?.get(1)?.toIntOrNull()
                 ?: maxOf(width, height).takeIf { it > 0 }
             dimension?.let { "${it}P" } ?: raw.takeIf { it.isNotBlank() }?.uppercase(java.util.Locale.ROOT) ?: "自动"
         }
