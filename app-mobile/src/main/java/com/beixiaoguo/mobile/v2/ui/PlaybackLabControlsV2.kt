@@ -392,21 +392,8 @@ internal fun PlaybackLabControlsV2(
             )
             }
             HorizontalDivider(color = AdvancedLabDivider)
-            Text("首页刷剧与重启秒开", color = AdvancedLabText, fontWeight = FontWeight.Medium)
-            SettingSwitchV2(
-                title = "首页自动预热下一部",
-                description = "预先解析推荐流后续作品；关闭后不再后台准备。",
-                checked = draft.homeFeedPrewarmEnabled,
-                onCheckedChange = { enabled -> change { it.copy(homeFeedPrewarmEnabled = enabled) } },
-            )
-            SliderLineV2(
-                title = "首页记住剧单数量",
-                valueText = "${draft.homeFeedMetaDepth} 部",
-                value = draft.homeFeedMetaDepth.toFloat(),
-                range = 0f..24f,
-                steps = 23,
-                onValueChange = { raw -> change { it.copy(homeFeedMetaDepth = raw.roundToInt().coerceIn(0, 24)) } },
-            )
+            Text("首页重启秒开（唯一配置区）", color = AdvancedLabText, fontWeight = FontWeight.Medium)
+            if (draft.cacheEngine == CacheEngineMode.DIRECT_RAM) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 listOf("off" to "关闭", "metadata_only" to "仅剧单封面", "metadata_and_starter" to "剧单 + 明文片头").forEach { (id, title) ->
                     FilterChip(
@@ -425,25 +412,43 @@ internal fun PlaybackLabControlsV2(
                 enabled = draft.homeColdStartCacheModeId == "metadata_and_starter",
                 onValueChange = { raw -> change { it.copy(homeColdStartStarterLimitMiB = raw.roundToInt().coerceIn(8, 256)) } },
             )
+            } else {
+                Text("Rust 核心直驱只保留剧单元数据，不缓存明文视频片头到闪存。", color = AdvancedLabMuted, fontSize = 10.sp)
+            }
             HorizontalDivider(color = AdvancedLabDivider)
             Text("实时运行状态", color = AdvancedLabGold, fontWeight = FontWeight.SemiBold)
-            listOf(
-                "已准备的播放资源" to "${stats.resourceCacheEntries} 条",
-                "RAM 视频缓存" to "${bytes(stats.memoryCachedBytes)} / ${bytes(stats.memoryEffectiveBudgetBytes)}",
-                "RAM 已占用 / 命中" to "${bytes(stats.memoryAllocatedBytes)} / ${bytes(stats.memoryHitBytes)}",
-                "RAM 已缓存剧集" to "${stats.memoryCachedEpisodes} 集",
-                "闪存缓存" to "${bytes(stats.diskUsedBytes)} / ${bytes(stats.diskLimitBytes)}",
-                "正文预取" to bytes(stats.prefetchedBytes),
-                "底层起播缓存" to "${draft.coreRangeCacheLimitMiB} MiB / 流",
-                "切集策略" to EpisodeTransitionMode.fromId(draft.transitionModeId).shortTitle,
-                "资源预解析" to if (draft.prewarmEnabled) "${draft.resourceDepth.coerceIn(1, 3)} 集 · 延时 ${draft.delaySeconds}s" else "关闭",
-            ).forEach { (label, value) ->
+            val runtimeRows = if (draft.cacheEngine == CacheEngineMode.CORE_DIRECT) {
+                listOf(
+                    "Core Range 滑窗" to "${draft.coreRangeCacheLimitMiB} MiB / 流",
+                    "已准备的播放资源" to "${stats.resourceCacheEntries} 条",
+                    "切集策略" to EpisodeTransitionMode.fromId(draft.transitionModeId).shortTitle,
+                    "资源预解析" to if (draft.prewarmEnabled) "${draft.resourceDepth.coerceIn(1, 3)} 集 · 延时 ${draft.delaySeconds}s" else "关闭",
+                    "物理内存" to "${bytes(stats.deviceAvailableMemoryBytes)} 可用 / ${bytes(stats.deviceTotalMemoryBytes)} 总计",
+                )
+            } else {
+                listOf(
+                    "DirectRAM 已缓存" to "${bytes(stats.memoryCachedBytes)} / ${bytes(stats.memoryEffectiveBudgetBytes)}",
+                    "堆外已分配 / 命中" to "${bytes(stats.memoryAllocatedBytes)} / ${bytes(stats.memoryHitBytes)}",
+                    "RAM 已缓存剧集" to "${stats.memoryCachedEpisodes} 集",
+                    "闪存缓存" to "${bytes(stats.diskUsedBytes)} / ${bytes(stats.diskLimitBytes)}",
+                    "正文预取累计" to bytes(stats.prefetchedBytes),
+                    "切集策略" to EpisodeTransitionMode.fromId(draft.transitionModeId).shortTitle,
+                    "物理内存" to "${bytes(stats.deviceAvailableMemoryBytes)} 可用 / ${bytes(stats.deviceTotalMemoryBytes)} 总计",
+                )
+            }
+            runtimeRows.forEach { (label, value) ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(label, color = AdvancedLabMuted, fontSize = 11.sp, modifier = Modifier.weight(0.9f))
                     Text(value, color = AdvancedLabText, fontSize = 11.sp, modifier = Modifier.weight(1.1f))
                 }
             }
-            runtimeSummary.forEach { (label, value) ->
+            runtimeSummary.filterNot { (label, _) ->
+                if (draft.cacheEngine == CacheEngineMode.CORE_DIRECT) {
+                    label.contains("RAM", ignoreCase = true) || label.contains("闪存") || label.contains("正文预取")
+                } else {
+                    label.contains("Core Range", ignoreCase = true)
+                }
+            }.forEach { (label, value) ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(label, color = AdvancedLabMuted, fontSize = 11.sp, modifier = Modifier.weight(0.9f))
                     Text(value, color = AdvancedLabText, fontSize = 11.sp, modifier = Modifier.weight(1.1f))
@@ -461,17 +466,21 @@ internal fun PlaybackLabControlsV2(
                     modifier = Modifier.weight(1f),
                 ) { Text("清预热", fontSize = 10.sp) }
             }
+            if (draft.cacheEngine == CacheEngineMode.DIRECT_RAM) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = { onClearRamCache(); note = "已清理视频 RAM 缓存" },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292315), contentColor = AdvancedLabGold),
                     modifier = Modifier.weight(1f),
                 ) { Text("清 RAM", fontSize = 10.sp) }
-                Button(
-                    onClick = { onClearDiskCache(); note = "已清理明文视频闪存缓存" },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292315), contentColor = AdvancedLabGold),
-                    modifier = Modifier.weight(1f),
-                ) { Text("清闪存", fontSize = 10.sp) }
+                if (draft.diskModeId != DiskCacheMode.OFF.id) {
+                    Button(
+                        onClick = { onClearDiskCache(); note = "已清理明文视频闪存缓存" },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292315), contentColor = AdvancedLabGold),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("清闪存", fontSize = 10.sp) }
+                }
+            }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
