@@ -73,6 +73,8 @@ jobs:
           gradle-version: "8.9"
 
       - name: Resolve latest stable Core V2 release, verify SHA-256 and record provenance
+        env:
+          CORE_GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/fetch-core-v2-aar.sh
 
       - name: Unit tests

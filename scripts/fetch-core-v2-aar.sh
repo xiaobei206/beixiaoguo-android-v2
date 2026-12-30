@@ -17,6 +17,14 @@ done
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/bxg-core-v2-release.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
+# Use the workflow-scoped read-only token for GitHub API requests. Public
+# anonymous API limits can be exhausted by CI traffic, which otherwise makes
+# the build fail before tests or compilation run.
+API_AUTH_ARGS=()
+if [[ -n "${CORE_GITHUB_TOKEN:-}" ]]; then
+    API_AUTH_ARGS=(-H "Authorization: Bearer ${CORE_GITHUB_TOKEN}")
+fi
+
 if [[ "$CORE_RELEASE_REQUEST" == "latest" ]]; then
     RELEASE_API_URL="$CORE_API/releases/latest"
 else
@@ -30,6 +38,7 @@ fi
 curl -fLsS --retry 3 --connect-timeout 15 --max-time 60 \
     -H "Accept: application/vnd.github+json" \
     -H "User-Agent: beixiaoguo-android-v2-core-fetch" \
+    "${API_AUTH_ARGS[@]}" \
     "$RELEASE_API_URL" -o "$WORK/release.json"
 
 # Require a published (not draft / prerelease) release and GitHub's immutable
@@ -98,6 +107,7 @@ done
 CORE_TARGET_SHA="$(curl -fLsS --retry 3 --connect-timeout 15 --max-time 60 \
     -H "Accept: application/vnd.github+json" \
     -H "User-Agent: beixiaoguo-android-v2-core-fetch" \
+    "${API_AUTH_ARGS[@]}" \
     "$CORE_API/commits/$CORE_RELEASE_TAG" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')"
 [[ "$CORE_TARGET_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Could not resolve the exact Core release commit SHA." >&2; exit 1; }
 
