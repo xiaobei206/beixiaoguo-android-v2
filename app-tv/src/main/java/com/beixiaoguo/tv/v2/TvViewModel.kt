@@ -666,6 +666,9 @@ class TvViewModel(
                 if (oldMedia.streamId != replacement.streamId) runCatching { playback.releaseMediaStream(oldMedia.streamId) }
                 resolved = null
                 loadDanmaku(replacement, card.id)
+                libraryStore.updatePlaybackSettings(
+                    libraryStore.playbackSettings.value.copy(preferredVariantLabel = target.label),
+                )
                 if (token == playGeneration && mutableState.value.autoPlayNext) {
                     seamlessQueue.startTracking(card, detail, mutableState.value.selectedEpisodeIndex, key, replacement, enabled = true)
                 }
