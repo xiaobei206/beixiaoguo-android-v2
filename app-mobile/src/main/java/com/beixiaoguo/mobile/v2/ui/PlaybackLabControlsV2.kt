@@ -530,6 +530,7 @@ internal fun PlaybackLabControlsV2(
                 ) { Text("清首页缓存", fontSize = 10.sp) }
             }
             }
+            HorizontalDivider(color = AdvancedLabDivider)
             if (note.isNotBlank()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
