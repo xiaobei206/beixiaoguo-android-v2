@@ -39,7 +39,6 @@ import com.beixiaoguo.player.v2.PlaybackPosition
 import com.beixiaoguo.player.v2.PlaybackLabStats
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.ln
@@ -57,10 +56,10 @@ private data class PlaybackGraphSampleV2(
 fun PlaybackStatsOverlayV2(
     positionFlow: StateFlow<PlaybackPosition>,
     resolutionFallback: String,
-    activeSlot: String,
     warmupSlot: String,
     activeFirstFrameRendered: Boolean,
     warmupFirstFrameRendered: Boolean,
+    coreRangeCacheLimitMiB: Int,
     onReadPlaybackLabStats: () -> PlaybackLabStats,
     modifier: Modifier = Modifier,
 ) {
@@ -152,6 +151,10 @@ fun PlaybackStatsOverlayV2(
         StatsValueRowV2("Dropped frames", snapshot.droppedFrames.toString())
         StatsValueRowV2("主槽首帧", if (activeFirstFrameRendered) "已呈现" else "等待首帧")
         StatsValueRowV2("副槽首帧", if (warmupFirstFrameRendered) "已预热" else if (warmupSlot.isBlank()) "空闲" else "预热中")
+        StatsValueRowV2(
+            "Core Range",
+            (if (coreRangeCacheLimitMiB <= 0) "关闭" else "$coreRangeCacheLimitMiB MiB / 流") + " · 命中计数暂未暴露",
+        )
         labStats?.let { stats ->
             fun bytes(value: Long): String = when {
                 value >= 1024L * 1024L * 1024L -> String.format(Locale.ROOT, "%.2f GiB", value / (1024.0 * 1024.0 * 1024.0))

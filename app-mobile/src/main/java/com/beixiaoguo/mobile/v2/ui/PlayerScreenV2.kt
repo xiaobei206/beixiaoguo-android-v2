@@ -908,10 +908,10 @@ fun FullscreenPlayerScreenV2(
             PlaybackStatsOverlayV2(
                 positionFlow = viewModel.position,
                 resolutionFallback = if (vw > 0 && vh > 0) "${vw}×${vh}" else "",
-                activeSlot = feedState.playerSnapshot.activeKey,
                 warmupSlot = feedState.playerSnapshot.warmupKey,
                 activeFirstFrameRendered = feedState.playerSnapshot.activeFirstFrameRendered,
                 warmupFirstFrameRendered = feedState.playerSnapshot.warmupFirstFrameRendered,
+                coreRangeCacheLimitMiB = playbackSettings.profileFor(playbackSettings.activeNetworkIsWifi).coreRangeCacheLimitMiB,
                 onReadPlaybackLabStats = { viewModel.playbackLabStats() },
                 modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 74.dp),
             )
