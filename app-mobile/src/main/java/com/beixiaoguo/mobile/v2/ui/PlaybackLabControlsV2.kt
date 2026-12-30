@@ -191,15 +191,17 @@ internal fun PlaybackLabControlsV2(
             )
             HorizontalDivider(color = AdvancedLabDivider)
 
-            Text("底层起播与拖动缓存", color = AdvancedLabText, fontWeight = FontWeight.Medium)
-            SliderLineV2(
-                title = "每条视频的起播缓存上限",
-                valueText = if (draft.coreRangeCacheLimitMiB == 0) "关闭" else "${draft.coreRangeCacheLimitMiB} MiB / 流",
-                value = draft.coreRangeCacheLimitMiB.coerceIn(0, 8).toFloat(),
-                range = 0f..8f,
-                steps = 7,
-                onValueChange = { raw -> change { it.copy(coreRangeCacheLimitMiB = raw.roundToInt().coerceIn(0, 8)) } },
-            )
+            if (draft.cacheEngine == CacheEngineMode.CORE_DIRECT) {
+                Text("Rust 原生滑窗缓存", color = AdvancedLabText, fontWeight = FontWeight.Medium)
+                SliderLineV2(
+                    title = "每条视频的起播缓存上限",
+                    valueText = if (draft.coreRangeCacheLimitMiB == 0) "关闭" else "${draft.coreRangeCacheLimitMiB} MiB / 流",
+                    value = draft.coreRangeCacheLimitMiB.coerceIn(0, 8).toFloat(),
+                    range = 0f..8f,
+                    steps = 7,
+                    onValueChange = { raw -> change { it.copy(coreRangeCacheLimitMiB = raw.roundToInt().coerceIn(0, 8)) } },
+                )
+            }
             HorizontalDivider(color = AdvancedLabDivider)
             Text("提前准备后续剧集与首页刷剧加速", color = AdvancedLabText, fontWeight = FontWeight.Medium)
             SettingSwitchV2(
@@ -316,8 +318,10 @@ internal fun PlaybackLabControlsV2(
                     Text(note, color = AdvancedLabGold, fontSize = 11.sp, modifier = Modifier.padding(10.dp))
                 }
             }
+            if (draft.cacheEngine == CacheEngineMode.DIRECT_RAM) {
             HorizontalDivider(color = AdvancedLabDivider)
-            Text("视频缓存与预取", color = AdvancedLabText, fontWeight = FontWeight.Medium)
+            Text("堆外物理内存池（DirectByteBuffer）", color = AdvancedLabText, fontWeight = FontWeight.Medium)
+            Text("视频正文只保存在进程内存；CENC 受保护媒体永不写入闪存。", color = AdvancedLabMuted, fontSize = 10.sp)
             SettingSwitchV2(
                 title = "启用 RAM 内存缓存",
                 description = "临时保存视频片段，加速回看与短距离拖动；退出进程后自动清空。",
@@ -325,13 +329,13 @@ internal fun PlaybackLabControlsV2(
                 onCheckedChange = { enabled -> change { it.copy(ramCacheEnabled = enabled) } },
             )
             SliderLineV2(
-                title = "RAM 目标上限",
-                valueText = "${draft.ramLimitMiB} MiB",
-                value = draft.ramLimitMiB.coerceIn(64, 4096).toFloat(),
-                range = 64f..4096f,
+                title = "内存目标上限",
+                valueText = "${draft.ramLimitMiB} MiB（64–8192）",
+                value = draft.ramLimitMiB.coerceIn(64, 8192).toFloat(),
+                range = 64f..8192f,
                 steps = 62,
                 enabled = draft.ramCacheEnabled,
-                onValueChange = { raw -> change { it.copy(ramLimitMiB = raw.roundToInt().coerceIn(64, 4096)) } },
+                onValueChange = { raw -> change { it.copy(ramLimitMiB = raw.roundToInt().coerceIn(64, 8192)) } },
             )
             SliderLineV2(
                 title = "已看剧集保留",
@@ -386,6 +390,7 @@ internal fun PlaybackLabControlsV2(
                 enabled = draft.diskModeId != DiskCacheMode.OFF.id,
                 onValueChange = { raw -> change { it.copy(diskLimitMiB = raw.roundToInt().coerceIn(0, 16384)) } },
             )
+            }
             HorizontalDivider(color = AdvancedLabDivider)
             Text("首页刷剧与重启秒开", color = AdvancedLabText, fontWeight = FontWeight.Medium)
             SettingSwitchV2(
