@@ -573,6 +573,7 @@ class FeedViewModel(
     fun setFeedScrubbing(scrubbing: Boolean) = player.setScrubbingSeekMode(scrubbing)
     fun currentPlaybackPositionMs(): Long = player.currentPositionMs()
     fun isPlayingFeed(cardKey: String): Boolean = player.activeKey() == cardKey && player.uiState.value.isPlaying
+    fun hasCachedFeedStartBytes(workId: String): Boolean = player.hasCachedWorkStartBytes(workId)
 
     fun retrySelected() {
         val card = mutableState.value.cards.getOrNull(mutableState.value.currentIndex) ?: return
