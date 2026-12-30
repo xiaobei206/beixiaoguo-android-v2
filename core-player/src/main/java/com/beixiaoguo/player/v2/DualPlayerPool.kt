@@ -522,7 +522,6 @@ class DualPlayerPool(
         val warm = warmupSlot ?: return false
         if (warm.boundKey != expectedKey || warm.player.playbackState != Player.STATE_READY) return false
         if (playbackLabStore.activeConfig.relayPrerenderFirstFrame && !warm.firstFrameRendered) return false
-        val switchStarted = SystemClock.elapsedRealtime()
         val oldActive = activeSlot
         val previousKey = oldActive.boundKey
         oldActive.player.playWhenReady = false
@@ -535,7 +534,7 @@ class DualPlayerPool(
         activeSlot = warm
         warmupSlot = oldActive
         mediaCache.setActiveEpisode(warm.cacheWorkId, warm.cacheEpisodeIndex, playbackLabStore.activeConfig.backCacheEpisodes)
-        lastSwitchLatencyMs = (SystemClock.elapsedRealtime() - switchStarted).coerceAtLeast(0L)
+        lastSwitchLatencyMs = (SystemClock.elapsedRealtime() - warm.preparedAtElapsedMs).coerceAtLeast(0L)
         LivePlaybackMetricsV2.beginEpisode(warm.boundEpisodeId, warm.videoWidth, warm.videoHeight)
         (texturesBySlotId[activeSlot.id] ?: activeSlot.texture ?: texturesByKey[expectedKey])
             ?.let { attachExclusively(activeSlot, it) }
