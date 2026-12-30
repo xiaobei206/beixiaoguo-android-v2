@@ -107,8 +107,19 @@ internal fun PlaybackLabControlsV2(
                     }
                 }
             }
+            Text("默认画质（当前网络独立保存）", color = AdvancedLabText, fontWeight = FontWeight.Medium)
+            Text("自动最高会优先请求当前片源可提供的最高档位；Wi-Fi 与移动数据互不覆盖。", color = AdvancedLabMuted, fontSize = 10.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf("" to "自动最高", "1080p" to "1080P", "720p" to "720P", "540p" to "540P", "480p" to "480P").forEach { (value, label) ->
+                    FilterChip(
+                        selected = draft.preferredVariantLabel.equals(value, ignoreCase = true),
+                        onClick = { change { it.copy(preferredVariantLabel = value) } },
+                        label = { Text(label, fontSize = 10.sp) },
+                    )
+                }
+            }
             Text(
-                "正片媒体正文只通过 Core V2 代理读取；这里不再设置第二套 Kotlin RAM / Media3 闪存缓存。",
+                "视频仍由 Core V2 代理读取。明文视频可按设置使用有上限的 RAM/闪存缓存；受保护的 CENC 视频只允许留在 RAM，绝不写入闪存。",
                 color = AdvancedLabMuted, fontSize = 11.sp,
             )
             HorizontalDivider(color = AdvancedLabDivider)
@@ -202,6 +213,36 @@ internal fun PlaybackLabControlsV2(
             }
             Text(EpisodeTransitionMode.fromId(draft.transitionModeId).summary, color = AdvancedLabMuted, fontSize = 11.sp)
             SliderLineV2(
+                title = "方案 B：副播放器提前准备",
+                valueText = "${draft.relayLeadSeconds.coerceIn(3, 60)} 秒",
+                value = draft.relayLeadSeconds.coerceIn(3, 60).toFloat(),
+                range = 3f..60f,
+                steps = 56,
+                enabled = draft.transitionModeId == EpisodeTransitionMode.DUAL_RELAY.id,
+                onValueChange = { raw -> change { it.copy(relayLeadSeconds = raw.roundToInt().coerceIn(3, 60)) } },
+            )
+            SettingSwitchV2(
+                title = "方案 B：预渲染下一集首帧",
+                description = "副播放器先解码出画面；未就绪时不会强行切换。",
+                checked = draft.relayPrerenderFirstFrame,
+                onCheckedChange = { enabled -> change { it.copy(relayPrerenderFirstFrame = enabled) } },
+            )
+            SliderLineV2(
+                title = "方案 B：提前交接",
+                valueText = "${draft.relayHandoffLeadMs.coerceIn(0, 300)} ms",
+                value = draft.relayHandoffLeadMs.coerceIn(0, 300).toFloat(),
+                range = 0f..300f,
+                steps = 29,
+                enabled = draft.transitionModeId == EpisodeTransitionMode.DUAL_RELAY.id,
+                onValueChange = { raw -> change { it.copy(relayHandoffLeadMs = raw.roundToInt().coerceIn(0, 300)) } },
+            )
+            SettingSwitchV2(
+                title = "允许跨季队列",
+                description = "方案 A 提前准备时，允许把下一季第一集排入队列。",
+                checked = draft.queueCrossSeason,
+                onCheckedChange = { enabled -> change { it.copy(queueCrossSeason = enabled) } },
+            )
+            SliderLineV2(
                 title = "提前排队时机",
                 valueText = if (draft.queueLeadSeconds == 0) "资源就绪即入队" else "${draft.queueLeadSeconds} 秒",
                 value = draft.queueLeadSeconds.coerceIn(0, 120).toFloat(),
@@ -226,6 +267,110 @@ internal fun PlaybackLabControlsV2(
                     Text(note, color = AdvancedLabGold, fontSize = 11.sp, modifier = Modifier.padding(10.dp))
                 }
             }
+            HorizontalDivider(color = AdvancedLabDivider)
+            Text("视频缓存与预取", color = AdvancedLabText, fontWeight = FontWeight.Medium)
+            SettingSwitchV2(
+                title = "启用 RAM 内存缓存",
+                description = "临时保存视频片段，加速回看与短距离拖动；退出进程后自动清空。",
+                checked = draft.ramCacheEnabled,
+                onCheckedChange = { enabled -> change { it.copy(ramCacheEnabled = enabled) } },
+            )
+            SliderLineV2(
+                title = "RAM 目标上限",
+                valueText = "${draft.ramLimitMiB} MiB",
+                value = draft.ramLimitMiB.coerceIn(64, 4096).toFloat(),
+                range = 64f..4096f,
+                steps = 62,
+                enabled = draft.ramCacheEnabled,
+                onValueChange = { raw -> change { it.copy(ramLimitMiB = raw.roundToInt().coerceIn(64, 4096)) } },
+            )
+            SliderLineV2(
+                title = "已看剧集保留",
+                valueText = if (draft.backCacheEpisodes == 0) "自动淘汰" else "${draft.backCacheEpisodes} 集",
+                value = draft.backCacheEpisodes.toFloat(),
+                range = 0f..50f,
+                steps = 49,
+                enabled = draft.ramCacheEnabled,
+                onValueChange = { raw -> change { it.copy(backCacheEpisodes = raw.roundToInt().coerceIn(0, 50)) } },
+            )
+            SettingSwitchV2(
+                title = "预取后续视频正文",
+                description = "除播放链接外，提前把后续视频片段读入 RAM；只按设置的预算执行。",
+                checked = draft.mediaPrefetchEnabled,
+                onCheckedChange = { enabled -> change { it.copy(mediaPrefetchEnabled = enabled) } },
+            )
+            SliderLineV2(
+                title = "额外预取集数",
+                valueText = "${draft.mediaPrefetchDepth.coerceIn(0, 50)} 集",
+                value = draft.mediaPrefetchDepth.coerceIn(0, 50).toFloat(),
+                range = 0f..50f,
+                steps = 49,
+                enabled = draft.mediaPrefetchEnabled,
+                onValueChange = { raw -> change { it.copy(mediaPrefetchDepth = raw.roundToInt().coerceIn(0, 50)) } },
+            )
+            SliderLineV2(
+                title = "每集预取上限",
+                valueText = if (draft.prefetchLimitMiB == 0) "尽量整集（受 RAM 预算限制）" else "${draft.prefetchLimitMiB} MiB",
+                value = draft.prefetchLimitMiB.coerceIn(0, 1024).toFloat(),
+                range = 0f..1024f,
+                steps = 63,
+                enabled = draft.mediaPrefetchEnabled,
+                onValueChange = { raw -> change { it.copy(prefetchLimitMiB = raw.roundToInt().coerceIn(0, 1024)) } },
+            )
+            Text("闪存缓存（只缓存明文媒体）", color = AdvancedLabText, fontWeight = FontWeight.Medium)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf(DiskCacheMode.OFF, DiskCacheMode.ON_DEMAND, DiskCacheMode.ACTIVE).forEach { mode ->
+                    FilterChip(
+                        selected = draft.diskModeId == mode.id,
+                        onClick = { change { it.copy(diskModeId = mode.id) } },
+                        label = { Text(mode.title, fontSize = 10.sp) },
+                    )
+                }
+            }
+            Text(DiskCacheMode.fromId(draft.diskModeId).summary, color = AdvancedLabMuted, fontSize = 10.sp)
+            SliderLineV2(
+                title = "闪存缓存上限",
+                valueText = "${draft.diskLimitMiB} MiB",
+                value = draft.diskLimitMiB.coerceIn(0, 16384).toFloat(),
+                range = 0f..16384f,
+                steps = 63,
+                enabled = draft.diskModeId != DiskCacheMode.OFF.id,
+                onValueChange = { raw -> change { it.copy(diskLimitMiB = raw.roundToInt().coerceIn(0, 16384)) } },
+            )
+            HorizontalDivider(color = AdvancedLabDivider)
+            Text("首页刷剧与重启秒开", color = AdvancedLabText, fontWeight = FontWeight.Medium)
+            SettingSwitchV2(
+                title = "首页自动预热下一部",
+                description = "预先解析推荐流后续作品；关闭后不再后台准备。",
+                checked = draft.homeFeedPrewarmEnabled,
+                onCheckedChange = { enabled -> change { it.copy(homeFeedPrewarmEnabled = enabled) } },
+            )
+            SliderLineV2(
+                title = "首页记住剧单数量",
+                valueText = "${draft.homeFeedMetaDepth} 部",
+                value = draft.homeFeedMetaDepth.toFloat(),
+                range = 0f..24f,
+                steps = 23,
+                onValueChange = { raw -> change { it.copy(homeFeedMetaDepth = raw.roundToInt().coerceIn(0, 24)) } },
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                listOf("off" to "关闭", "metadata_only" to "仅剧单封面", "metadata_and_starter" to "剧单 + 明文片头").forEach { (id, title) ->
+                    FilterChip(
+                        selected = draft.homeColdStartCacheModeId == id,
+                        onClick = { change { it.copy(homeColdStartCacheModeId = id) } },
+                        label = { Text(title, fontSize = 9.sp) },
+                    )
+                }
+            }
+            SliderLineV2(
+                title = "明文片头缓存上限",
+                valueText = "${draft.homeColdStartStarterLimitMiB} MiB",
+                value = draft.homeColdStartStarterLimitMiB.toFloat(),
+                range = 8f..256f,
+                steps = 30,
+                enabled = draft.homeColdStartCacheModeId == "metadata_and_starter",
+                onValueChange = { raw -> change { it.copy(homeColdStartStarterLimitMiB = raw.roundToInt().coerceIn(8, 256)) } },
+            )
             HorizontalDivider(color = AdvancedLabDivider)
             Text("实时运行状态", color = AdvancedLabGold, fontWeight = FontWeight.SemiBold)
             listOf(
