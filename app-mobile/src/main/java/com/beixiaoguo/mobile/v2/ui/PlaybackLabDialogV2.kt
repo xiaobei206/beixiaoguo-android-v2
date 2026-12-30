@@ -111,7 +111,7 @@ internal fun PlaybackLabDialogV2(
                     current.copy(settingsMigrationComplete = true).normalized()
                 }
                 labStore.update(migrated, forWifi = wifi)
-            }}
+            }
         }
     }
     LaunchedEffect(onReadPlaybackLabStats) {
