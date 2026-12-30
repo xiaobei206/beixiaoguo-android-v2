@@ -5,11 +5,14 @@ package com.beixiaoguo.mobile.v2.ui
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import android.app.Activity
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -24,6 +27,7 @@ import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.foundation.Image
@@ -255,18 +259,20 @@ fun FullscreenPlayerScreenV2(
     var diagnosticsVisible by remember { mutableStateOf(false) }
     var statsVisible by remember { mutableStateOf(false) }
     var sleepMinutes by rememberSaveable { mutableIntStateOf(0) }
-    var orientationLocked by rememberSaveable { mutableStateOf(false) }
     var temporarilyFast by remember { mutableStateOf(false) }
     var gestureActive by remember { mutableStateOf(false) }
     var doubleSpeedGestureLocked by rememberSaveable { mutableStateOf(false) }
     var speedBeforeDoubleLock by rememberSaveable {
         mutableStateOf(if (abs(playbackSettings.speed - 2f) < 0.01f) 1f else playbackSettings.speed)
     }
-    var brightness by remember { mutableStateOf(0.5f) }
+    var brightness by remember { mutableStateOf(1f) }
     var gestureLabel by remember { mutableStateOf("") }
     var isSeeking by remember { mutableStateOf(false) }
     var seekBarDragging by remember { mutableStateOf(false) }
     var seekPreviewMs by remember { mutableStateOf(0L) }
+    var seekStartMs by remember { mutableStateOf(0L) }
+    var seekPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var seekCaptureJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var moreMenuExpanded by remember { mutableStateOf(false) }
     var morePage by remember { mutableStateOf(PlayerMorePageV2.MAIN) }
     var touchLocked by rememberSaveable { mutableStateOf(false) }
@@ -369,13 +375,31 @@ fun FullscreenPlayerScreenV2(
     }
     var batteryPercent by remember(context) { mutableStateOf(readBatteryStatus().first) }
     var batteryCharging by remember(context) { mutableStateOf(readBatteryStatus().second) }
+    val batteryReceiver = remember(context) {
+        object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                val battery = intent ?: return
+                val level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+                val scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+                batteryPercent = if (level >= 0 && scale > 0) (level * 100 / scale).coerceIn(0, 100) else -1
+                val status = battery.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+                batteryCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                    status == BatteryManager.BATTERY_STATUS_FULL
+            }
+        }
+    }
+    DisposableEffect(context, batteryReceiver) {
+        val sticky = ContextCompat.registerReceiver(
+            context, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        if (sticky != null) batteryReceiver.onReceive(context, sticky)
+        onDispose { runCatching { context.unregisterReceiver(batteryReceiver) } }
+    }
     val localView = LocalView.current
     LaunchedEffect(Unit) {
         while (true) {
             currentClock = SimpleDateFormat("HH:mm", Locale.ROOT).format(Date())
-            val battery = readBatteryStatus()
-            batteryPercent = battery.first
-            batteryCharging = battery.second
             delay(30_000L)
         }
     }
@@ -383,6 +407,8 @@ fun FullscreenPlayerScreenV2(
         controlsVisible = !(feedState.lastTransitionWasAuto && playbackSettings.suppressControlsOnAutoNext)
     }
     val activity = context as? Activity
+    val rotationPolicy = remember(activity) { activity?.let(::PlayerRotationV2) }
+    DisposableEffect(rotationPolicy) { onDispose { rotationPolicy?.close() } }
     var fullscreenTexture by remember { mutableStateOf<TextureView?>(null) }
     val useUnderlyingFeedSurface = session.seamlessFromFeed && !isLandscape && !isTablet
     val hideSystemBars = isLandscape || (isTablet && !episodesVisible)
@@ -393,20 +419,12 @@ fun FullscreenPlayerScreenV2(
         val oldBehavior = controller?.systemBarsBehavior
         val oldLightStatus = controller?.isAppearanceLightStatusBars
         val oldLightNavigation = controller?.isAppearanceLightNavigationBars
-        val oldBrightness = window?.attributes?.screenBrightness
         onDispose {
             controller?.show(WindowInsetsCompat.Type.systemBars())
             controller?.let { activeController ->
                 if (oldBehavior != null) activeController.systemBarsBehavior = oldBehavior
                 if (oldLightStatus != null) activeController.isAppearanceLightStatusBars = oldLightStatus
                 if (oldLightNavigation != null) activeController.isAppearanceLightNavigationBars = oldLightNavigation
-            }
-            window?.let { activeWindow ->
-                if (oldBrightness != null) {
-                    val attrs = activeWindow.attributes
-                    attrs.screenBrightness = oldBrightness
-                    activeWindow.attributes = attrs
-                }
             }
             window?.decorView?.keepScreenOn = false
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -532,6 +550,12 @@ fun FullscreenPlayerScreenV2(
                 fontSize = 18.sp,
             )
         }
+        if (brightness < 0.999f) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = ((1f - brightness) * 0.8f).coerceIn(0f, 0.8f))))
+        }
+        if (isSeeking) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.52f)))
+        }
         Box(
             Modifier.fillMaxSize()
                 .pointerInput(session.media.streamId, touchLocked) {
@@ -604,6 +628,12 @@ fun FullscreenPlayerScreenV2(
                                             val wantsToggle = shouldToggleDoubleSpeedGestureV2(wasLocked, dy, threshold)
                                             if (wantsToggle != swiped) {
                                                 swiped = wantsToggle
+                                                gestureLabel = when {
+                                                    wantsToggle && wasLocked -> "↑ 松手取消锁定"
+                                                    wantsToggle -> "↓ 松手锁定 2×"
+                                                    wasLocked -> "2× 已锁定 · ↑滑动取消"
+                                                    else -> "2× 临时加速 · ↓滑动锁定"
+                                                }
                                                 localView.performHapticFeedback(HapticFeedbackConstants.TEXT_HANDLE_MOVE)
                                             }
                                         }
@@ -740,11 +770,6 @@ fun FullscreenPlayerScreenV2(
                                             x - down.position.x,
                                             size.width.toFloat(),
                                         )
-                                        activity?.window?.let { window ->
-                                            val attrs = window.attributes
-                                            attrs.screenBrightness = brightness
-                                            window.attributes = attrs
-                                        }
                                         gestureLabel = "亮度 " + (brightness * 100f).toInt() + "%"
                                     }
                                     applyBrightnessAt(touch.position.x)
@@ -775,6 +800,9 @@ fun FullscreenPlayerScreenV2(
                                         val wasPlaying = activePlayingState
                                         val width = size.width.toFloat().coerceAtLeast(1f)
                                         var target = startPosition
+                                        seekStartMs = startPosition
+                                        seekPreviewBitmap = null
+                                        if (wasPlaying) viewModel.pauseFullscreenPlayback()
                                         var lifted = false
                                         var lastSeekRequestMs = Long.MIN_VALUE
                                         isSeeking = true
@@ -789,6 +817,17 @@ fun FullscreenPlayerScreenV2(
                                             if (lastSeekRequestMs == Long.MIN_VALUE || now - lastSeekRequestMs >= 140L) {
                                                 lastSeekRequestMs = now
                                                 viewModel.seekFullscreen(target)
+                                                val texture = if (useUnderlyingFeedSurface) viewModel.activeTextureView() else fullscreenTexture
+                                                if (texture != null && texture.isAvailable) {
+                                                    seekCaptureJob?.cancel()
+                                                    val captureWidth = if (isLandscape) 192 else 144
+                                                    val captureHeight = if (isLandscape) 108 else 256
+                                                    seekCaptureJob = scope.launch {
+                                                        delay(75L)
+                                                        val frame = runCatching { texture.getBitmap(captureWidth, captureHeight) }.getOrNull()
+                                                        if (isSeeking && frame != null) seekPreviewBitmap = frame
+                                                    }
+                                                }
                                             }
                                         }
 
@@ -806,9 +845,11 @@ fun FullscreenPlayerScreenV2(
                                         } finally {
                                             viewModel.seekFullscreen(if (lifted) target else startPosition)
                                             viewModel.setScrubbingSeekMode(false)
+                                            seekCaptureJob?.cancel()
+                                            seekPreviewBitmap = null
                                             isSeeking = false
                                             gestureLabel = ""
-                                            if (!lifted && wasPlaying) viewModel.resumeFullscreenPlayback()
+                                            if (wasPlaying) viewModel.resumeFullscreenPlayback()
                                         }
                                     }
                                 }
@@ -834,16 +875,24 @@ fun FullscreenPlayerScreenV2(
         }
         if (isSeeking) SeekPreviewOverlayV2(
             positionMs = seekPreviewMs,
+            startPositionMs = seekStartMs,
+            bitmap = seekPreviewBitmap,
             durationMs = viewModel.position.value.durationMs.takeIf { it > 0L } ?: session.media.durationMs,
             modifier = Modifier.align(Alignment.Center),
         )
         if (gestureLabel.isNotBlank()) {
-            Text(
-                gestureLabel,
-                color = Color.White,
-                fontSize = 18.sp,
-                modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(8.dp)).padding(14.dp),
-            )
+            val speedHint = gestureLabel.contains("2×") || gestureLabel.contains("松手锁定") || gestureLabel.contains("松手取消")
+            val thresholdPassed = gestureLabel.contains("松手")
+            Surface(
+                modifier = Modifier.align(if (speedHint) Alignment.TopCenter else Alignment.Center)
+                    .padding(top = if (speedHint) 56.dp else 0.dp),
+                color = if (thresholdPassed) Color.White else Color.Black.copy(alpha = 0.72f),
+                contentColor = if (thresholdPassed) Color.Black else Color.White,
+                shape = RoundedCornerShape(24.dp),
+            ) {
+                Text(gestureLabel, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+            }
         }
         if (statsVisible) {
             PlaybackStatsOverlayV2(
@@ -871,17 +920,31 @@ fun FullscreenPlayerScreenV2(
                     androidx.compose.material3.IconButton(onClick = onClose) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBackIos, contentDescription = "返回", tint = Color.White)
                     }
-                    Column(Modifier.weight(1f).padding(end = if (isLandscape) 180.dp else if (showClock) 84.dp else 0.dp)) {
+                    Column(Modifier.weight(1f).padding(end = if (showClock) 8.dp else 0.dp)) {
                         Text("第 ${session.episodeIndex + 1} 集", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1)
                         Text(session.card.title, color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (isLandscape || touchLocked) androidx.compose.material3.IconButton(onClick = {
-                        val lock = !touchLocked
-                        touchLocked = lock
-                        orientationLocked = lock
-                        activity?.requestedOrientation = if (lock) {
-                            if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                        } else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    if (showClock) Surface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = Color.Black.copy(alpha = 0.58f),
+                        contentColor = Color.White,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(currentClock, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            if (batteryPercent >= 0) {
+                                BatteryGlyphV2(batteryPercent, batteryCharging)
+                                Text("$batteryPercent%", color = batteryLevelColorV2(batteryPercent), fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium, maxLines = 1)
+                            }
+                        }
+                    }
+                    if (isLandscape || touchLocked || rotationPolicy?.locked == true) androidx.compose.material3.IconButton(onClick = {
+                        val locked = rotationPolicy?.toggleLock() ?: !touchLocked
+                        touchLocked = locked
                     }) {
                         Icon(
                             imageVector = if (touchLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
@@ -889,11 +952,12 @@ fun FullscreenPlayerScreenV2(
                             tint = if (touchLocked) Color(0xFFE2C27A) else Color.White,
                         )
                     }
-                    androidx.compose.material3.IconButton(onClick = {
-                        orientationLocked = true
-                        activity?.requestedOrientation = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    if (!isTablet && (isLandscape || (videoRatio != null && videoRatio > 1f) ||
+                            rotationPolicy?.held != null || rotationPolicy?.locked == true)
+                    ) androidx.compose.material3.IconButton(onClick = {
+                        rotationPolicy?.turn(landscape = !isLandscape)
                     }) {
-                        Icon(Icons.Filled.ScreenRotation, contentDescription = "切换横竖屏", tint = Color.White)
+                        Icon(Icons.Filled.ScreenRotation, contentDescription = if (isLandscape) "竖屏观看" else "横屏观看", tint = Color.White)
                     }
                     androidx.compose.material3.IconButton(onClick = { openInPlayerSearch() }) {
                         Icon(Icons.Filled.Search, contentDescription = "播中搜索", tint = Color.White)
@@ -1090,33 +1154,10 @@ fun FullscreenPlayerScreenV2(
                         }
                     }
                 }
-                    if (showClock) Surface(
-                        modifier = Modifier.align(Alignment.Center),
-                        shape = androidx.compose.foundation.shape.CircleShape,
-                        color = Color.Black.copy(alpha = 0.58f),
-                        contentColor = Color.White,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            Text(currentClock, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            if (batteryPercent >= 0) {
-                                val batteryTint = when {
-                                    batteryPercent < 20 -> Color(0xFFF44336)
-                                    batteryPercent < 40 -> Color(0xFFFFC107)
-                                    else -> Color(0xFF4CAF50)
-                                }
-                                BatteryGlyphV2(batteryPercent, batteryCharging)
-                                Text("$batteryPercent%", color = batteryTint, fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium, maxLines = 1)
-                            }
-                        }
-                    }
                 }
             }
             Column(
+                Modifier.align(Alignment.BottomCenter)            Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .then(if (isLandscape || isTablet) Modifier.navigationBarsPadding() else Modifier)
                     .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.70f))))
@@ -1569,23 +1610,51 @@ private fun formatFullscreenSeekTimeV2(ms: Long): String {
 }
 
 @Composable
-private fun SeekPreviewOverlayV2(positionMs: Long, durationMs: Long, modifier: Modifier = Modifier) {
+private fun SeekPreviewOverlayV2(
+    positionMs: Long,
+    startPositionMs: Long,
+    bitmap: Bitmap?,
+    durationMs: Long,
+    modifier: Modifier = Modifier,
+) {
+    val delta = positionMs - startPositionMs
     Surface(
         modifier = modifier,
-        color = Color.Black.copy(alpha = 0.64f),
+        color = Color.Black.copy(alpha = 0.90f),
         contentColor = Color.White,
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(
-            Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text("进度预览", fontSize = 12.sp, color = Color.LightGray)
-            Text("${formatTimeV2(positionMs)} / ${formatTimeV2(durationMs)}", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                (if (delta >= 0L) "快进 " else "后退 ") + formatTimeV2(kotlin.math.abs(delta)),
+                color = Color(0xFFFF4242),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (bitmap != null && !bitmap.isRecycled) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "横滑真帧预览",
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                    modifier = Modifier.width(if (isPortraitPreviewV2(bitmap)) 112.dp else 160.dp)
+                        .height(if (isPortraitPreviewV2(bitmap)) 198.dp else 90.dp),
+                )
+            }
+            Text("${formatTimeV2(positionMs)} / ${formatTimeV2(durationMs)}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            androidx.compose.foundation.Canvas(Modifier.width(180.dp).height(3.dp)) {
+                drawRect(Color.White.copy(alpha = 0.25f))
+                val fraction = if (durationMs > 0L) positionMs.toFloat() / durationMs.toFloat() else 0f
+                drawRect(Color(0xFFFF4242), size = androidx.compose.ui.geometry.Size(size.width * fraction.coerceIn(0f, 1f), size.height))
+            }
         }
     }
 }
+
+private fun isPortraitPreviewV2(bitmap: Bitmap): Boolean = bitmap.height >= bitmap.width
 
 @Composable
 private fun BottomEpisodeBarV2(total: Int, onOpen: () -> Unit, modifier: Modifier = Modifier) {
@@ -1608,11 +1677,7 @@ private fun BottomEpisodeBarV2(total: Int, onOpen: () -> Unit, modifier: Modifie
 
 @Composable
 private fun BatteryGlyphV2(percent: Int, charging: Boolean) {
-    val tint = when {
-        charging -> Color(0xFFFFD54F)
-        percent in 0..20 -> Color(0xFFE57373)
-        else -> Color(0xFF9BD66E)
-    }
+    val tint = batteryIconColorV2(percent, charging)
     androidx.compose.foundation.Canvas(Modifier.size(22.dp, 13.dp)) {
         val strokeWidth = 1.1.dp.toPx()
         val bodyWidth = size.width * 0.82f
