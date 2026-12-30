@@ -43,8 +43,8 @@ class PlaybackLabCachePolicyTest {
                 .normalized().coreRangeCacheLimitMiB,
         )
         assertEquals(
-            8,
-            PlaybackLabConfig(cacheEngineId = CacheEngineMode.CORE_DIRECT.id, coreRangeCacheLimitMiB = 12)
+            64,
+            PlaybackLabConfig(cacheEngineId = CacheEngineMode.CORE_DIRECT.id, coreRangeCacheLimitMiB = 128)
                 .normalized().coreRangeCacheLimitMiB,
         )
         val restored = PlaybackLabConfig.fromJson(
