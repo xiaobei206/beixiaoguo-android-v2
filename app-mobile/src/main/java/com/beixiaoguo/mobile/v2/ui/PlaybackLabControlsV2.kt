@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.beixiaoguo.player.v2.CacheEngineMode
 import com.beixiaoguo.player.v2.DiskCacheMode
 import com.beixiaoguo.player.v2.EpisodeTransitionMode
 import com.beixiaoguo.player.v2.PlaybackLabConfig
@@ -84,11 +85,76 @@ internal fun PlaybackLabControlsV2(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text("播放与缓存设置", color = AdvancedLabGold, fontWeight = FontWeight.SemiBold)
+            Text("缓存引擎 · 移动数据与 Wi-Fi 独立保存", color = AdvancedLabText, fontWeight = FontWeight.Medium)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CacheEngineMode.entries.forEach { engine ->
+                    val selected = draft.cacheEngine == engine
+                    Surface(
+                        modifier = Modifier.weight(1f).clickable {
+                            draft = when (engine) {
+                                CacheEngineMode.CORE_DIRECT -> draft.copy(
+                                    profileId = "custom",
+                                    cacheEngineId = engine.id,
+                                    coreRangeCacheLimitMiB = if (draft.coreRangeCacheLimitMiB in 2..8) draft.coreRangeCacheLimitMiB else 4,
+                                    ramCacheEnabled = false,
+                                    diskModeId = DiskCacheMode.OFF.id,
+                                    diskLimitMiB = 0,
+                                    mediaPrefetchEnabled = false,
+                                    mediaPrefetchDepth = 0,
+                                    homeColdStartCacheModeId = "metadata_only",
+                                ).normalized()
+                                CacheEngineMode.DIRECT_RAM -> draft.copy(
+                                    profileId = "custom",
+                                    cacheEngineId = engine.id,
+                                    coreRangeCacheLimitMiB = 0,
+                                    ramCacheEnabled = true,
+                                ).normalized()
+                            }
+                            note = "已切换到「${engine.title}」，点击底部应用后生效"
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) Color(0xFF292315) else AdvancedLabPanel,
+                        border = BorderStroke(1.dp, if (selected) AdvancedLabGold else AdvancedLabDivider),
+                    ) {
+                        Column(Modifier.padding(9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(engine.title, color = if (selected) AdvancedLabGold else AdvancedLabText,
+                                fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(engine.subtitle, color = AdvancedLabMuted, fontSize = 9.sp)
+                            Text(if (selected) "已启用" else "点击切换",
+                                color = if (selected) AdvancedLabGold else AdvancedLabMuted, fontSize = 9.sp)
+                        }
+                    }
+                }
+            }
+            Text(
+                if (draft.cacheEngine == CacheEngineMode.DIRECT_RAM)
+                    "DirectRAM 已自动将 Rust Core Range 置为 0 MiB，避免双份缓存；堆外缓存额度受设备可用内存约束。"
+                else
+                    "Rust Core 直驱仅使用原生 Range 内存滑窗；Kotlin RAM 与视频闪存缓存关闭。",
+                color = AdvancedLabMuted, fontSize = 10.sp,
+            )
             Text("一键方案", color = AdvancedLabText, fontWeight = FontWeight.Medium)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 PlaybackLabPreset.oneTap.forEach { preset ->
-                    val presetConfig = PlaybackLabConfig.forPreset(preset).normalized()
-                    val selected = draft.profileId == preset.id && !dirty
+                    val presetConfig = (if (draft.cacheEngine == CacheEngineMode.CORE_DIRECT) {
+                        PlaybackLabConfig.forCoreDirectPreset(preset)
+                    } else {
+                        PlaybackLabConfig.forPreset(preset)
+                    }).normalized()
+                    val presetTitle = when {
+                        draft.cacheEngine == CacheEngineMode.CORE_DIRECT && preset == PlaybackLabPreset.DEFAULT -> "省流直通"
+                        draft.cacheEngine == CacheEngineMode.CORE_DIRECT && preset == PlaybackLabPreset.OPTIMIZED -> "均衡直驱"
+                        draft.cacheEngine == CacheEngineMode.CORE_DIRECT && preset == PlaybackLabPreset.FLAGSHIP -> "满血滑窗"
+                        preset == PlaybackLabPreset.DEFAULT -> "轻量大内存 1G"
+                        preset == PlaybackLabPreset.OPTIMIZED -> "均衡狂飙 3G"
+                        else -> "旗舰挥霍 6G · 0 写盘"
+                    }
+                    val presetDetail = if (draft.cacheEngine == CacheEngineMode.CORE_DIRECT) {
+                        "${presetConfig.coreRangeCacheLimitMiB} MiB Range / 流 · 预热 ${presetConfig.resourceDepth} 集"
+                    } else {
+                        "${presetConfig.ramLimitMiB} MiB DirectRAM · ${if (presetConfig.diskMode == DiskCacheMode.OFF) "0 写盘" else "闪存按需"}"
+                    }
+                    val selected = draft.profileId == preset.id && draft.cacheEngine == presetConfig.cacheEngine && !dirty
                     Surface(
                         modifier = Modifier.weight(1f).clickable {
                             draft = presetConfig
@@ -100,10 +166,9 @@ internal fun PlaybackLabControlsV2(
                         border = BorderStroke(1.dp, if (selected) AdvancedLabGold else AdvancedLabDivider),
                     ) {
                         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(preset.title, color = AdvancedLabText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                            Text("延时 ${presetConfig.delaySeconds}s · 预热 ${presetConfig.resourceDepth} 集",
-                                color = AdvancedLabMuted, fontSize = 10.sp)
-                            Text("起播缓存 ${presetConfig.coreRangeCacheLimitMiB} MiB / 流",
+                            Text(presetTitle, color = AdvancedLabText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(presetDetail, color = AdvancedLabMuted, fontSize = 10.sp)
+                            Text(if (draft.cacheEngine == CacheEngineMode.CORE_DIRECT) "仅 Core 内存缓存" else "堆外内存池",
                                 color = AdvancedLabGold, fontSize = 9.sp)
                         }
                     }
