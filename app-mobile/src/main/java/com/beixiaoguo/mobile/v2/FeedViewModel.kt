@@ -925,8 +925,6 @@ class FeedViewModel(
             HandoffPlayReplyV2(false, "failed", "手机未能在时限内进入实际播放态")
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (cancelled: CancellationException) {
-            throw cancelled
         } catch (error: Exception) {
             HandoffPlayReplyV2(false, "failed", "接力失败：" + safeCatalogFailureSummary(error))
         }
