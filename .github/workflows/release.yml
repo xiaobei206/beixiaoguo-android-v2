@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Existing source tag to publish (for example v2.0.0-alpha.1)
+        description: Existing source tag to publish (for example v1.0.0)
         required: true
         type: string
 
@@ -46,7 +46,7 @@ jobs:
             tag="${{ inputs.version }}"
           fi
           [[ "$tag" =~ ^v[0-9]+(\.[0-9]+){2}(-[0-9A-Za-z.-]+)?$ ]] || {
-            echo "::error::Expected a version tag like v2.0.0 or v2.0.0-alpha.1, got: $tag"
+            echo "::error::Expected a version tag like v1.0.0, got: $tag"
             exit 1
           }
           source_sha="$(git rev-parse HEAD)"
@@ -64,7 +64,10 @@ jobs:
           version="${tag#v}"
           echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
           echo "RELEASE_VERSION_NAME=$version" >> "$GITHUB_ENV"
-          echo "RELEASE_VERSION_CODE=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          # Keep release versionCode above the alpha.32 development build (32)
+          # and monotonically increasing for future signed releases.
+          release_version_code=$((100000 + GITHUB_RUN_NUMBER))
+          echo "RELEASE_VERSION_CODE=$release_version_code" >> "$GITHUB_ENV"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -196,8 +199,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          notes_file=".github/release-notes/${RELEASE_TAG}.md"
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --clobber
+          elif [[ -s "$notes_file" ]]; then
+            gh release create "$RELEASE_TAG" release-assets/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "贝小果 Android V2 $RELEASE_VERSION_NAME" \
+              --notes-file "$notes_file" \
+              --target "$(git rev-parse HEAD)"
           else
             gh release create "$RELEASE_TAG" release-assets/* \
               --repo "$GITHUB_REPOSITORY" \
