@@ -265,16 +265,8 @@ class FeedViewModel(
                     continue
                 }
 
-                val snapshot = mutableState.value
-                val card = snapshot.cards.getOrNull(snapshot.currentIndex) ?: continue
-                val prepared = preparedByKey[card.hardKey] ?: continue
-                if (!player.isActiveBinding(card.hardKey, prepared.media.streamId)) continue
-                if (position.episodeId != prepared.episode.id || position.positionMs <= 0L) continue
-                val existing = libraryStore.records.value[card.hardKey]
-                val sameEpisode = existing?.lastEpisodeId == prepared.episode.id
-                if (!sameEpisode || kotlin.math.abs(position.positionMs - (existing?.positionMs ?: 0L)) >= 8_000L) {
-                    persistProgress(card, prepared.episode, position.positionMs, existing)
-                }
+                // Home-feed playback is preview-only. Persist watch history only after
+                // the user opens the full-screen episode session above.
             }
         }
         viewModelScope.launch {
@@ -709,17 +701,8 @@ class FeedViewModel(
                     currentPosition.episodeId == full.media.episodeId && currentPosition.positionMs > 0L
                 ) {
                     persistProgress(full.card, full.episode, currentPosition.positionMs)
-                } else {
-                    val snapshot = mutableState.value
-                    val card = snapshot.cards.getOrNull(snapshot.currentIndex)
-                    val prepared = card?.let { preparedByKey[it.hardKey] }
-                    if (card != null && prepared != null &&
-                        player.isActiveBinding(card.hardKey, prepared.media.streamId) &&
-                        currentPosition.episodeId == prepared.episode.id && currentPosition.positionMs > 0L
-                    ) {
-                        persistProgress(card, prepared.episode, currentPosition.positionMs)
-                    }
                 }
+                // Deliberately do not flush the current home-feed preview into watch history.
                 libraryStore.flushNow()
             }
         }
