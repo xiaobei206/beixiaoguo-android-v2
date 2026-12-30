@@ -143,7 +143,7 @@ data class PlaybackLabConfig(
     )
 
     fun toJson(): JSONObject = JSONObject()
-        .put("schemaVersion", 10)
+        .put("schemaVersion", 11)
         .put("profileId", profileId)
         .put("coreRangeCacheLimitMiB", coreRangeCacheLimitMiB)
         .put("preferredVariantLabel", preferredVariantLabel)
