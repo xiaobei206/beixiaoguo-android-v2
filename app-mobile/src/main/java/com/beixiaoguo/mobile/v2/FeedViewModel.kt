@@ -153,6 +153,18 @@ class FeedViewModel(
     internal fun effectiveCoreRangeCacheBytes(config: com.beixiaoguo.player.v2.PlaybackLabConfig): Long =
         config.normalized().effectiveCoreRangeCacheLimitBytes
 
+    private suspend fun applyCoreNativeCacheConfig(
+        config: com.beixiaoguo.player.v2.PlaybackLabConfig,
+    ): Result<Unit> = runCatching {
+        val safe = config.normalized()
+        gateway.setMediaProxyCacheLimits(
+            effectiveCoreRangeCacheBytes(safe),
+            safe.effectiveCoreNativeTotalCacheBytes,
+        )
+        gateway.setMediaProxyStreamLimit(safe.coreProxyMaxActiveStreams)
+        Unit
+    }
+
     /** Single Playback Lab entry point; daily playback preferences remain in the library profile. */
     fun applyUnifiedPlaybackLabConfig(forWifi: Boolean, config: com.beixiaoguo.player.v2.PlaybackLabConfig) {
         val safe = config.copy(settingsMigrationComplete = true).normalized()
@@ -160,9 +172,7 @@ class FeedViewModel(
         viewModelScope.launch {
             awaitLibraryReady()
             if (forWifi == libraryStore.playbackSettings.value.activeNetworkIsWifi) {
-                val rangeCacheResult = runCatching {
-                    gateway.setMediaProxyCacheLimitBytes(effectiveCoreRangeCacheBytes(safe))
-                }
+                val rangeCacheResult = applyCoreNativeCacheConfig(safe)
                 mutableState.value = mutableState.value.copy(
                     coreRangeCacheWarning = rangeCacheResult.exceptionOrNull()?.let {
                         "Core Range 缓存设置失败（${it.javaClass.simpleName}）"
@@ -175,6 +185,8 @@ class FeedViewModel(
             val existing = libraryStore.playbackSettings.value.profileFor(forWifi)
             val synced = existing.copy(
                 coreRangeCacheLimitMiB = (effectiveCoreRangeCacheBytes(safe) / (1024L * 1024L)).toInt(),
+                coreNativeTotalCacheMiB = safe.coreNativeTotalCacheMiB,
+                coreProxyMaxActiveStreams = safe.coreProxyMaxActiveStreams,
                 preferredVariantLabel = safe.preferredVariantLabel,
                 prewarmEnabled = safe.prewarmEnabled,
                 resourcePrewarmDepth = if (safe.prewarmEnabled) safe.resourceDepth.coerceIn(1, 3) else 0,
@@ -245,8 +257,7 @@ class FeedViewModel(
             libraryStore.playbackSettings.collect { settings ->
                 player.playbackLabStore.setNetworkMode(settings.activeNetworkIsWifi)
                 val activeLab = player.playbackLabStore.state.value.configFor(settings.activeNetworkIsWifi).normalized()
-                val rangeCacheLimitBytes = effectiveCoreRangeCacheBytes(activeLab)
-                val rangeCacheResult = runCatching { gateway.setMediaProxyCacheLimitBytes(rangeCacheLimitBytes) }
+                val rangeCacheResult = applyCoreNativeCacheConfig(activeLab)
                 mutableState.value = mutableState.value.copy(
                     playbackSettings = settings,
                     coreRangeCacheWarning = rangeCacheResult.exceptionOrNull()?.let {
