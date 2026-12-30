@@ -247,15 +247,12 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
             }
             if (cap <= 0L) return@withContext 0L
             val buffer = ByteArray(64 * 1024)
-            while (true) {
+            var total = 0L
+            while (total < cap) {
                 currentCoroutineContext().ensureActive()
-                val total = ramCache.snapshot().cachedBytes - beforeCachedBytes
-                if (total >= cap) break
                 val read = source.read(buffer, 0, minOf(buffer.size.toLong(), cap - total).toInt())
                 if (read == C.RESULT_END_OF_INPUT) break
-                if (read > 0) {
-                    // The DataSource's RAM wrapper accounts for resource coverage; stop based on newly cached bytes.
-                }
+                if (read > 0) total += read.toLong()
             }
             val newlyCached = (ramCache.snapshot().cachedBytes - beforeCachedBytes).coerceAtLeast(0L)
             if (newlyCached > 0L) notePrefetchedBytes(newlyCached)
