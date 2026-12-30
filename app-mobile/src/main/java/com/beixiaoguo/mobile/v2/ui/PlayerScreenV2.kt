@@ -122,6 +122,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
@@ -444,6 +445,10 @@ fun FullscreenPlayerScreenV2(
         playbackLabState.activeConfig.transitionModeId != com.beixiaoguo.player.v2.EpisodeTransitionMode.DUAL_RELAY.id
     val hideSystemBars = isLandscape || (isTablet && !episodesVisible)
     var episodeSwipeOffset by remember(session.media.streamId) { mutableStateOf(0f) }
+    var episodeSwipeAnimJob by remember(session.media.streamId) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    DisposableEffect(session.media.streamId) {
+        onDispose { episodeSwipeAnimJob?.cancel() }
+    }
     androidx.compose.runtime.DisposableEffect(activity) {
         val window = activity?.window
         val controller = window?.let { WindowInsetsControllerCompat(it, it.decorView) }
@@ -568,7 +573,7 @@ fun FullscreenPlayerScreenV2(
     PlayerTheme {
     Box(Modifier.fillMaxSize().background(if (useUnderlyingFeedSurface) Color.Transparent else Color.Black)) {
         Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { translationY = if (useUnderlyingFeedSurface) 0f else episodeSwipeOffset }) {
+        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
         val vw = feedState.playerSnapshot.activeVideoWidth.takeIf { it > 0 }
             ?: playerState.videoWidth.takeIf { it > 0 } ?: session.media.width
         val vh = feedState.playerSnapshot.activeVideoHeight.takeIf { it > 0 }
@@ -578,54 +583,60 @@ fun FullscreenPlayerScreenV2(
             Modifier.align(Alignment.Center).aspectRatio(videoRatio, matchHeightConstraintsFirst = videoRatio < 1f)
         } else Modifier.fillMaxSize()
         if (!useUnderlyingFeedSurface) {
-            val activeSlotId = feedState.playerSnapshot.activeSlotId
-            val warmupSlotId = feedState.playerSnapshot.warmupSlotId
-            if (warmupSlotId.isNotBlank()) {
-                Box(Modifier.fillMaxSize()) {
-                    listOf("slot-A", "slot-B").forEach { slotId ->
-                        val isActiveSlot = slotId == activeSlotId
-                        val slotW = if (isActiveSlot) vw else feedState.playerSnapshot.warmupVideoWidth
-                        val slotH = if (isActiveSlot) vh else feedState.playerSnapshot.warmupVideoHeight
-                        val slotRatio = if (slotW > 0 && slotH > 0) slotW.toFloat() / slotH.toFloat() else videoRatio
-                        val slotVideoModifier = if (slotRatio != null && slotRatio > 0f) {
-                            Modifier.align(Alignment.Center).aspectRatio(slotRatio, matchHeightConstraintsFirst = slotRatio < 1f)
-                        } else Modifier.fillMaxSize()
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .zIndex(if (isActiveSlot) 1f else 0f)
-                                .background(if (isActiveSlot) Color.Black else Color.Transparent),
-                        ) {
-                            AndroidView(
-                                factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
-                                modifier = slotVideoModifier,
-                                update = { texture ->
-                                    if (isActiveSlot) fullscreenTexture = texture
-                                    texture.keepScreenOn = playerState.isPlaying
-                                    viewModel.attachFullscreenSlotTexture(slotId, texture)
-                                },
-                                onRelease = { released ->
-                                    if (fullscreenTexture === released) fullscreenTexture = null
-                                    viewModel.detachFullscreenTexture(released)
-                                },
-                            )
+            Box(
+                Modifier.fillMaxSize().graphicsLayer {
+                    translationY = episodeSwipeOffset
+                }
+            ) {
+                val activeSlotId = feedState.playerSnapshot.activeSlotId
+                val warmupSlotId = feedState.playerSnapshot.warmupSlotId
+                if (warmupSlotId.isNotBlank()) {
+                    Box(Modifier.fillMaxSize()) {
+                        listOf("slot-A", "slot-B").forEach { slotId ->
+                            val isActiveSlot = slotId == activeSlotId
+                            val slotW = if (isActiveSlot) vw else feedState.playerSnapshot.warmupVideoWidth
+                            val slotH = if (isActiveSlot) vh else feedState.playerSnapshot.warmupVideoHeight
+                            val slotRatio = if (slotW > 0 && slotH > 0) slotW.toFloat() / slotH.toFloat() else videoRatio
+                            val slotVideoModifier = if (slotRatio != null && slotRatio > 0f) {
+                                Modifier.align(Alignment.Center).aspectRatio(slotRatio, matchHeightConstraintsFirst = slotRatio < 1f)
+                            } else Modifier.fillMaxSize()
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(if (isActiveSlot) 1f else 0f)
+                                    .background(if (isActiveSlot) Color.Black else Color.Transparent),
+                            ) {
+                                AndroidView(
+                                    factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
+                                    modifier = slotVideoModifier,
+                                    update = { texture ->
+                                        if (isActiveSlot) fullscreenTexture = texture
+                                        texture.keepScreenOn = playerState.isPlaying
+                                        viewModel.attachFullscreenSlotTexture(slotId, texture)
+                                    },
+                                    onRelease = { released ->
+                                        if (fullscreenTexture === released) fullscreenTexture = null
+                                        viewModel.detachFullscreenTexture(released)
+                                    },
+                                )
+                            }
                         }
                     }
+                } else {
+                    AndroidView(
+                        factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
+                        modifier = videoModifier,
+                        update = {
+                            fullscreenTexture = it
+                            it.keepScreenOn = playerState.isPlaying
+                            viewModel.attachFullscreenTexture(session, it)
+                        },
+                        onRelease = { released ->
+                            if (fullscreenTexture === released) fullscreenTexture = null
+                            viewModel.detachFullscreenTexture(released)
+                        },
+                    )
                 }
-            } else {
-                AndroidView(
-                    factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
-                    modifier = videoModifier,
-                    update = {
-                        fullscreenTexture = it
-                        it.keepScreenOn = playerState.isPlaying
-                        viewModel.attachFullscreenTexture(session, it)
-                    },
-                    onRelease = { released ->
-                        if (fullscreenTexture === released) fullscreenTexture = null
-                        viewModel.detachFullscreenTexture(released)
-                    },
-                )
             }
         }
         val fullscreenError = playerState.errorMessage.ifBlank { feedState.playerSnapshot.activeErrorClass }
@@ -800,6 +811,8 @@ fun FullscreenPlayerScreenV2(
                                     val previousTarget = (session.episodeIndex - 1 downTo 0)
                                         .firstOrNull { session.detail.episodes[it].playable }
                                     fun targetFor(dy: Float): Int? = if (dy < 0f) nextTarget else previousTarget
+                                    episodeSwipeAnimJob?.cancel()
+                                    episodeSwipeAnimJob = null
 
                                     val tracker = VelocityTracker()
                                     tracker.addPosition(down.uptimeMillis, down.position)
@@ -834,12 +847,14 @@ fun FullscreenPlayerScreenV2(
                                     if (!lifted || targetIndex == null || !farEnough) {
                                         if (!useUnderlyingFeedSurface) {
                                             val initialOffset = episodeSwipeOffset
-                                            scope.launch {
+                                            episodeSwipeAnimJob?.cancel()
+                                            episodeSwipeAnimJob = scope.launch {
                                                 animate(
                                                     initialValue = initialOffset,
                                                     targetValue = 0f,
                                                     animationSpec = tween(150),
                                                 ) { value, _ -> episodeSwipeOffset = value }
+                                                episodeSwipeOffset = 0f
                                             }
                                         }
                                         gestureLabel = if (lifted && targetIndex == null && abs(dy) > 50.dp.toPx()) {
@@ -859,7 +874,8 @@ fun FullscreenPlayerScreenV2(
                                         } else {
                                             val initialOffset = episodeSwipeOffset
                                             val targetOffset = if (dy < 0f) -size.height.toFloat() else size.height.toFloat()
-                                            scope.launch {
+                                            episodeSwipeAnimJob?.cancel()
+                                            episodeSwipeAnimJob = scope.launch {
                                                 animate(
                                                     initialValue = initialOffset,
                                                     targetValue = targetOffset,
