@@ -133,7 +133,7 @@ class SeamlessEpisodeQueueController(
             nextMedia.setCacheScope(card.hardKey, nextEpisode.index)
             val itemId = "queued-ep:$nextIndex"
             val nextLogicalKey = keyPrefix + card.hardKey + "#" + nextEpisode.id
-            if (transitionModeProvider() == EpisodeTransitionMode.DUAL_RELAY.id) {
+            if (transitionModeProvider() == EpisodeTransitionMode.DUAL_RELAY.id && pool.supportsWarmup) {
                 queued = QueuedEpisode(itemId, card, detail, nextIndex, nextLogicalKey, nextMedia)
                 if (!pool.prepareWarmup(nextLogicalKey, nextMedia, 0L)) {
                     queued = null
