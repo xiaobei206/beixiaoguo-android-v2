@@ -108,7 +108,8 @@ fun PlaybackStatsOverlayV2(
         }
     }
 
-    val orderedSamples = samples.drop(sampleIndex) + samples.take(sampleIndex)
+    // Samples remain in fixed columns; sampleIndex is the live write head under the sweep cursor.
+    val fixedSamples = samples
     val width = snapshot.width.takeIf { it > 0 }
     val height = snapshot.height.takeIf { it > 0 }
     val resolution = if (width != null && height != null) "${width}×${height}" else resolutionFallback.ifBlank { "—" }
@@ -135,17 +136,17 @@ fun PlaybackStatsOverlayV2(
         StatsValueRowV2("Codecs", codecs)
         StatsValueRowV2("Decoder", decoder)
         StatsGraphRowV2(
-            "Connection speed", speed, orderedSamples.map { normalizeSpeedHistoryV2(it.speedBps) },
+            "Connection speed", speed, fixedSamples.map { normalizeSpeedHistoryV2(it.speedBps) },
             Color(0xFF42A5F5), PlaybackGraphStyleV2.LINE, fixedScale = 1f, sweepPosition = sweepPosition,
         )
         StatsGraphRowV2(
-            "Network activity", networkText, orderedSamples.map { normalizeNetworkActivityV2(it.networkBytes) },
+            "Network activity", networkText, fixedSamples.map { normalizeNetworkActivityV2(it.networkBytes) },
             Color(0xFFFFB74D), PlaybackGraphStyleV2.BARS, fixedScale = 1f, sweepPosition = sweepPosition,
-            barColors = orderedSamples.map { networkActivityColorV2(it.networkBytes) },
+            barColors = fixedSamples.map { networkActivityColorV2(it.networkBytes) },
         )
         StatsGraphRowV2(
             "Buffer health", String.format(Locale.ROOT, "%.1f s", bufferSeconds),
-            orderedSamples.map { normalizeBufferHealthV2(it.bufferSeconds) },
+            fixedSamples.map { normalizeBufferHealthV2(it.bufferSeconds) },
             bufferHealthColorV2(bufferSeconds), PlaybackGraphStyleV2.AREA, fixedScale = 1f, sweepPosition = sweepPosition,
         )
         StatsValueRowV2("Dropped frames", snapshot.droppedFrames.toString())
@@ -153,7 +154,7 @@ fun PlaybackStatsOverlayV2(
         StatsValueRowV2("副槽首帧", if (warmupFirstFrameRendered) "已预热" else if (warmupSlot.isBlank()) "空闲" else "预热中")
         StatsValueRowV2(
             "Core Range",
-            (if (coreRangeCacheLimitMiB <= 0) "关闭" else "$coreRangeCacheLimitMiB MiB / 流") + " · 命中计数暂未暴露",
+            (if (coreRangeCacheLimitMiB <= 0) "关闭" else "$coreRangeCacheLimitMiB MiB / 流"),
         )
         labStats?.let { stats ->
             fun bytes(value: Long): String = when {
