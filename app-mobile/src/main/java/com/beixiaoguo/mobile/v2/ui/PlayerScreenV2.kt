@@ -1193,7 +1193,7 @@ fun FullscreenPlayerScreenV2(
             ) {
                 FullscreenSeekBarOverlay(
                     positionFlow = viewModel.position,
-                    textureView = if (useUnderlyingFeedSurface) viewModel.activeTextureView() else fullscreenTexture,
+                    textureView = viewModel.activeTextureView(),
                     videoAspectRatio = videoRatio,
                     fallbackDurationMs = session.media.durationMs,
                     onSeek = viewModel::seekFullscreen,
