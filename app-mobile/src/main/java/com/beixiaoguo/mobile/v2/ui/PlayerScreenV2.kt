@@ -71,6 +71,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -88,6 +89,9 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -916,6 +920,7 @@ fun FullscreenPlayerScreenV2(
                 modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 74.dp),
             )
         }
+        with(this@Column) {
         AnimatedVisibility(
             visible = controlsVisible,
             enter = fadeIn(animationSpec = tween(180)),
@@ -1138,6 +1143,7 @@ fun FullscreenPlayerScreenV2(
                 )
             }
             }
+        }
         }
         }
         if (!isLandscape && !isTablet) {
