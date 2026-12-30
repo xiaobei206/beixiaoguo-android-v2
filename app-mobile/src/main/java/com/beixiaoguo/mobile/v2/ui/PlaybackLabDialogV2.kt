@@ -13,9 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -83,8 +81,19 @@ internal fun PlaybackLabDialogV2(
             val legacy = settings.profileFor(wifi)
             val current = labStore.state.value.configFor(wifi)
             if (!current.settingsMigrationComplete) {
+                val migratedTransitionMode = if (legacy.seamlessQueueEnabled) "queue" else "classic"
+                val hasLegacyOverrides =
+                    legacy.coreRangeCacheLimitMiB != current.coreRangeCacheLimitMiB ||
+                    legacy.preferredVariantLabel != current.preferredVariantLabel ||
+                    legacy.prewarmEnabled != current.prewarmEnabled ||
+                    legacy.resourcePrewarmDepth.coerceIn(1, 3) != current.resourceDepth ||
+                    legacy.resourcePrewarmDelaySeconds.coerceIn(0, 60) != current.delaySeconds ||
+                    legacy.warmupFirstFrameEnabled != current.relayPrerenderFirstFrame ||
+                    migratedTransitionMode != current.transitionModeId ||
+                    legacy.queueLeadSeconds.coerceIn(0, 120) != current.queueLeadSeconds ||
+                    legacy.suppressControlsOnAutoNext != current.suppressControlsOnAutoNext
                 val migrated = current.copy(
-                    profileId = "custom",
+                    profileId = if (hasLegacyOverrides) "custom" else current.profileId,
                     settingsMigrationComplete = true,
                     coreRangeCacheLimitMiB = legacy.coreRangeCacheLimitMiB,
                     preferredVariantLabel = legacy.preferredVariantLabel,
@@ -92,12 +101,12 @@ internal fun PlaybackLabDialogV2(
                     resourceDepth = legacy.resourcePrewarmDepth.coerceIn(1, 3),
                     delaySeconds = legacy.resourcePrewarmDelaySeconds.coerceIn(0, 60),
                     relayPrerenderFirstFrame = legacy.warmupFirstFrameEnabled,
-                    transitionModeId = if (legacy.seamlessQueueEnabled) "queue" else "classic",
+                    transitionModeId = migratedTransitionMode,
                     queueLeadSeconds = legacy.queueLeadSeconds.coerceIn(0, 120),
                     suppressControlsOnAutoNext = legacy.suppressControlsOnAutoNext,
                 ).normalized()
                 labStore.update(migrated, forWifi = wifi)
-            }
+            }}
         }
     }
     LaunchedEffect(onReadPlaybackLabStats) {
@@ -155,21 +164,21 @@ internal fun PlaybackLabDialogV2(
                     color = LabMutedV2, fontSize = 11.sp,
                 )
                 Spacer(Modifier.height(8.dp))
-                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
-                    PlaybackLabControlsV2(
-                        config = labState.configFor(editingWifi),
-                        stats = labStats,
-                        runtimeSummary = runtimeSummary,
-                        onApply = { config -> onApplyConfig(editingWifi, config.copy(settingsMigrationComplete = true)) },
-                        onRefreshRuntimeStatus = onRefreshRuntimeStatus,
-                        onClearCatalogCache = onClearCatalogCache,
-                        onClearRamCache = onClearRamCache,
-                        onClearDiskCache = onClearDiskCache,
-                        onResetNetworkPool = onResetNetworkPool,
-                        onClearPreparedResources = onClearPreparedResources,
-                        onClearHomeSnapshot = onClearHomeColdStartCache,
-                    )
-                }
+                PlaybackLabControlsV2(
+                    config = labState.configFor(editingWifi),
+                    stats = labStats,
+                    runtimeSummary = runtimeSummary,
+                    onApply = { config -> onApplyConfig(editingWifi, config.copy(settingsMigrationComplete = true)) },
+                    onRefreshRuntimeStatus = onRefreshRuntimeStatus,
+                    onClearCatalogCache = onClearCatalogCache,
+                    onClearRamCache = onClearRamCache,
+                    onClearDiskCache = onClearDiskCache,
+                    onResetNetworkPool = onResetNetworkPool,
+                    onClearPreparedResources = onClearPreparedResources,
+                    onClearHomeSnapshot = onClearHomeColdStartCache,
+                    networkConfigIsWifi = editingWifi,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                )
             }
         }
     }
@@ -245,7 +254,7 @@ private fun buildHumanRuntimeSummaryV2(context: Context, raw: String): List<Pair
         "倍速 / 缓冲" to "${String.format(Locale.ROOT, "%.2fx", playbackSpeed)} · ${bufferedAheadMs?.let { "$it ms" } ?: "—"}",
         "丢帧 / 重缓冲" to "${droppedVideoFrames?.toString() ?: "—"} / ${rebufferCount?.toString() ?: "—"}",
         "主槽 / 副槽" to "$mainFrame · $warmup",
-        "上次副槽预热耗时" to if (lastWarmupLatencyMs >= 0L) "$lastWarmupLatencyMs ms" else "暂无记录",
+        "上次切槽交接耗时" to if (lastWarmupLatencyMs >= 0L) "$lastWarmupLatencyMs ms" else "暂无记录",
         "Core 并发代理" to "活动流 $activeStreams / $maxStreams",
         "Range 缓存" to "${cachedBytes?.let { String.format(Locale.ROOT, "%.0f KiB", it / 1024.0) } ?: "—"} · 命中 ${rangeHits?.toString() ?: "—"} · 未命中 ${rangeMisses?.toString() ?: "—"}",
         "Core Range 上限" to "${actualRangeLimitBytes?.let(::mib) ?: "运行时未报告"} · 配置 ${configuredRangeLimitBytes?.let { "${mib(it)} / 流" } ?: "—"}",
