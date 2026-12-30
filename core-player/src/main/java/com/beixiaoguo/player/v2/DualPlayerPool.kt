@@ -216,7 +216,6 @@ class DualPlayerPool(
             protected = media.isProtected,
             headers = emptyMap(),
         )
-    }
 
     private fun createSlot(id: String, active: Boolean): Slot {
         val renderers = DefaultRenderersFactory(appContext)
