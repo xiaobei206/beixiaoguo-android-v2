@@ -35,4 +35,12 @@ class PlaybackLabCachePolicyTest {
         assertEquals(8192, normalized.ramLimitMiB)
         assertEquals(16 * 1024, normalized.diskLimitMiB)
     }
+    @Test
+    fun coreRangeCacheLimitIsBoundedAndRoundTripsThroughJson() {
+        assertEquals(0, PlaybackLabConfig(coreRangeCacheLimitMiB = -1).normalized().coreRangeCacheLimitMiB)
+        assertEquals(8, PlaybackLabConfig(coreRangeCacheLimitMiB = 12).normalized().coreRangeCacheLimitMiB)
+        val restored = PlaybackLabConfig.fromJson(PlaybackLabConfig(coreRangeCacheLimitMiB = 6).toJson())
+        assertEquals(6, restored.coreRangeCacheLimitMiB)
+    }
+
 }
