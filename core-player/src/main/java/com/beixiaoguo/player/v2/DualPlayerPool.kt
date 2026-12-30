@@ -213,6 +213,9 @@ class DualPlayerPool(
     fun isEpisodeFullyCachedInRam(workId: String, episodeIndex: Int): Boolean =
         mediaCache.isEpisodeFullyCached(workId, episodeIndex)
 
+    fun hasCachedWorkStartBytes(workId: String): Boolean =
+        mediaCache.hasCachedWorkStartBytes(workId)
+
     suspend fun prefetchMediaPrefix(media: PreparedMediaStream, maxBytes: Long): Long =
         mediaCache.prefetchRamPrefix(
             sourceUrl = media.playbackUrl,
