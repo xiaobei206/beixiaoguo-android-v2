@@ -103,8 +103,12 @@ data class PlaybackLabConfig(
     val profileId: String = PlaybackLabPreset.DEFAULT.id,
     /** Selected engine, persisted independently for mobile data and Wi-Fi. */
     val cacheEngineId: String = CacheEngineMode.DIRECT_RAM.id,
-    /** Core V2 native Range cache cap per stream; 0 disables and 8 MiB is the maximum. */
+    /** Core V2 native per-stream Range cache cap; DirectRAM uses this for metadata only (0..4 MiB). */
     val coreRangeCacheLimitMiB: Int = 4,
+    /** Aggregate native Range cache cap (64..512 MiB); zero follows a disabled per-stream cache. */
+    val coreNativeTotalCacheMiB: Int = 256,
+    /** Shared resident Core proxy stream limit, used by both engines. */
+    val coreProxyMaxActiveStreams: Int = 16,
     /** Per-network preferred quality; blank means automatic best available. */
     val preferredVariantLabel: String = "",
     /** Set after the legacy library profile has been migrated into PlaybackLabStore. */
@@ -141,12 +145,16 @@ data class PlaybackLabConfig(
     val cacheEngine: CacheEngineMode get() = CacheEngineMode.fromId(cacheEngineId)
     val diskMode: DiskCacheMode get() = DiskCacheMode.fromId(diskModeId)
     val effectiveCoreRangeCacheLimitBytes: Long
-        get() = if (cacheEngine == CacheEngineMode.DIRECT_RAM) 0L else coreRangeCacheLimitMiB.coerceIn(0, 8).toLong() * 1024L * 1024L
+        get() = coreRangeCacheLimitMiB.coerceIn(0, if (cacheEngine == CacheEngineMode.DIRECT_RAM) 4 else 64).toLong() * 1024L * 1024L
+    val effectiveCoreNativeTotalCacheBytes: Long
+        get() = if (effectiveCoreRangeCacheLimitBytes == 0L) 0L else coreNativeTotalCacheMiB.coerceIn(64, 512).toLong() * 1024L * 1024L
 
     fun normalized(): PlaybackLabConfig = copy(
         profileId = if (PlaybackLabPreset.values().any { it.id == profileId }) profileId else PlaybackLabPreset.CUSTOM.id,
         cacheEngineId = CacheEngineMode.fromId(cacheEngineId).id,
-        coreRangeCacheLimitMiB = if (cacheEngine == CacheEngineMode.DIRECT_RAM) 0 else coreRangeCacheLimitMiB.coerceIn(0, 8),
+        coreRangeCacheLimitMiB = coreRangeCacheLimitMiB.coerceIn(0, if (cacheEngine == CacheEngineMode.DIRECT_RAM) 4 else 64),
+        coreNativeTotalCacheMiB = if (coreRangeCacheLimitMiB.coerceAtLeast(0) == 0) 0 else coreNativeTotalCacheMiB.coerceIn(64, 512),
+        coreProxyMaxActiveStreams = coreProxyMaxActiveStreams.coerceIn(4, 64),
         preferredVariantLabel = preferredVariantLabel.trim().take(80),
         delaySeconds = delaySeconds.coerceIn(0, 60),
         // Keep persisted/model range compatible with old configs; FeedViewModel caps actual prewarm depth at 3.
@@ -179,10 +187,12 @@ data class PlaybackLabConfig(
     )
 
     fun toJson(): JSONObject = JSONObject()
-        .put("schemaVersion", 12)
+        .put("schemaVersion", 13)
         .put("profileId", profileId)
         .put("cacheEngineId", cacheEngineId)
         .put("coreRangeCacheLimitMiB", coreRangeCacheLimitMiB)
+        .put("coreNativeTotalCacheMiB", coreNativeTotalCacheMiB)
+        .put("coreProxyMaxActiveStreams", coreProxyMaxActiveStreams)
         .put("preferredVariantLabel", preferredVariantLabel)
         .put("settingsMigrationComplete", settingsMigrationComplete)
         .put("prewarmEnabled", prewarmEnabled)
@@ -219,7 +229,7 @@ data class PlaybackLabConfig(
             return PlaybackLabConfig(
                 profileId = selected.id,
                 cacheEngineId = CacheEngineMode.DIRECT_RAM.id,
-                coreRangeCacheLimitMiB = 0,
+                coreRangeCacheLimitMiB = 4,
 
                 prewarmEnabled = true,
                 delaySeconds = selected.delaySeconds,
@@ -279,14 +289,22 @@ data class PlaybackLabConfig(
         fun forCoreDirectPreset(preset: PlaybackLabPreset): PlaybackLabConfig {
             val selected = if (preset == PlaybackLabPreset.CUSTOM) PlaybackLabPreset.DEFAULT else preset
             val rangeMiB = when (selected) {
-                PlaybackLabPreset.DEFAULT -> 2
-                PlaybackLabPreset.OPTIMIZED -> 4
-                PlaybackLabPreset.FLAGSHIP -> 8
+                PlaybackLabPreset.DEFAULT -> 4
+                PlaybackLabPreset.OPTIMIZED -> 16
+                PlaybackLabPreset.FLAGSHIP -> 64
                 else -> 4
+            }
+            val totalMiB = when (selected) {
+                PlaybackLabPreset.DEFAULT -> 128
+                PlaybackLabPreset.OPTIMIZED -> 256
+                PlaybackLabPreset.FLAGSHIP -> 384
+                else -> 128
             }
             return forPreset(selected).copy(
                 cacheEngineId = CacheEngineMode.CORE_DIRECT.id,
                 coreRangeCacheLimitMiB = rangeMiB,
+                coreNativeTotalCacheMiB = totalMiB,
+                coreProxyMaxActiveStreams = 16,
                 ramCacheEnabled = false,
                 diskModeId = DiskCacheMode.OFF.id,
                 diskLimitMiB = 0,
@@ -303,6 +321,8 @@ data class PlaybackLabConfig(
                 profileId = id,
                 cacheEngineId = json.optString("cacheEngineId", base.cacheEngineId),
                 coreRangeCacheLimitMiB = json.optInt("coreRangeCacheLimitMiB", base.coreRangeCacheLimitMiB),
+                coreNativeTotalCacheMiB = json.optInt("coreNativeTotalCacheMiB", base.coreNativeTotalCacheMiB),
+                coreProxyMaxActiveStreams = json.optInt("coreProxyMaxActiveStreams", base.coreProxyMaxActiveStreams),
                 preferredVariantLabel = json.optString("preferredVariantLabel", base.preferredVariantLabel),
                 settingsMigrationComplete = json.optBoolean("settingsMigrationComplete", base.settingsMigrationComplete),
                 prewarmEnabled = json.optBoolean("prewarmEnabled", base.prewarmEnabled),
