@@ -29,7 +29,7 @@ if [[ "$CORE_RELEASE_REQUEST" == "latest" ]]; then
     RELEASE_API_URL="$CORE_API/releases/latest"
 else
     [[ "$CORE_RELEASE_REQUEST" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
-        echo "CORE_RELEASE must be 'latest' or an explicit Core tag such as v1.0.2." >&2
+        echo "CORE_RELEASE must be 'latest' or an explicit Core tag such as v1.0.3." >&2
         exit 2
     }
     RELEASE_API_URL="$CORE_API/releases/tags/$CORE_RELEASE_REQUEST"

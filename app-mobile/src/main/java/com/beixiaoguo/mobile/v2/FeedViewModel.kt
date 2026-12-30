@@ -1104,13 +1104,19 @@ class FeedViewModel(
         }
         onProgress("5/6 检查详情分集解析…")
         step("series_detail") {
-            val card = sampleCard ?: error("推荐目录为空")
-            val detail = catalog.getSeriesDetailModel(card)
-            val playable = detail.episodes.count { it.playable }
-            when {
-                detail.episodes.isEmpty() -> "WARN: series detail contains no episodes; workId=${card.id.take(80)}"
-                playable == 0 -> "WARN: series detail contains no playable episodes; workId=${card.id.take(80)}; episodes=${detail.episodes.size}"
-                else -> "workId=${card.id.take(80)}; episodes=${detail.episodes.size}; playable=$playable"
+            val card = sampleCard
+            if (card == null) {
+                // Discovery is the upstream dependency for this sample detail check.
+                // Do not report a second failure when discovery did not return a card.
+                "INFO: skipped because catalog_discover produced no sample card; inspect that step for the root result"
+            } else {
+                val detail = catalog.getSeriesDetailModel(card)
+                val playable = detail.episodes.count { it.playable }
+                when {
+                    detail.episodes.isEmpty() -> "WARN: series detail contains no episodes; workId=${card.id.take(80)}"
+                    playable == 0 -> "WARN: series detail contains no playable episodes; workId=${card.id.take(80)}; episodes=${detail.episodes.size}"
+                    else -> "workId=${card.id.take(80)}; episodes=${detail.episodes.size}; playable=$playable"
+                }
             }
         }
         onProgress("6/6 检查 Core V2 媒体代理…")
