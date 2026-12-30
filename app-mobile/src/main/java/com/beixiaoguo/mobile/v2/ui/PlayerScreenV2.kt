@@ -135,7 +135,6 @@ import coil.compose.AsyncImage
 import com.beixiaoguo.domain.v2.CatalogPageV2
 import com.beixiaoguo.domain.v2.CoreCatalogV2
 import com.beixiaoguo.domain.v2.LibraryPlaybackSettingsV2
-import com.beixiaoguo.domain.v2.PlaybackLabProfileV2
 import com.beixiaoguo.domain.v2.LibraryRecord
 import com.beixiaoguo.domain.v2.EpisodeV2
 import com.beixiaoguo.domain.v2.LibraryStoreV2
@@ -179,7 +178,7 @@ import com.beixiaoguo.mobile.v2.*
 import com.beixiaoguo.mobile.v2.secureArtworkUrl
 import com.beixiaoguo.player.v2.PlaybackStatus
 
-private enum class PlayerMorePageV2 { MAIN, TOOLS, SPEED, QUALITY, SLEEP }
+private enum class PlayerMorePageV2 { MAIN, SPEED, QUALITY, SLEEP }
 
 private sealed interface PlayerTouchOutcomeV2 {
     data object Up : PlayerTouchOutcomeV2
@@ -229,8 +228,6 @@ fun FullscreenPlayerScreenV2(
     onToggleFavorite: () -> Unit = {},
     onOpenSeries: () -> Unit = {},
     onCheckUpdate: () -> Unit = {},
-    onUpdatePlaybackSettings: (LibraryPlaybackSettingsV2) -> Unit = {},
-    onApplyNetworkProfile: ((Boolean, PlaybackLabProfileV2) -> Unit)? = null,
     watchedEpisodeIndices: Set<Int> = emptySet(),
 ) {
     val context = LocalContext.current
@@ -280,8 +277,7 @@ fun FullscreenPlayerScreenV2(
     var searchError by remember { mutableStateOf("") }
     var hotSearchTerms by remember { mutableStateOf<List<String>>(emptyList()) }
     var searchSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
-    var playbackLabVisible by remember { mutableStateOf(false) }
-    var playbackLabRuntimeStatus by remember { mutableStateOf("打开播放实验室后读取 Core V2 状态。") }
+    var resumeAfterSearch by remember { mutableStateOf(false) }
     var compactSpeedMenuVisible by remember { mutableStateOf(false) }
 
     fun choosePlaybackSpeed(speed: Float) {
@@ -289,6 +285,19 @@ fun FullscreenPlayerScreenV2(
         temporarilyFast = false
         if (abs(speed - 2f) >= 0.01f) speedBeforeDoubleLock = speed
         viewModel.setFullscreenSpeed(speed)
+    }
+    fun openInPlayerSearch() {
+        resumeAfterSearch = playerState.isPlaying
+        if (resumeAfterSearch) viewModel.pauseFullscreenPlayback()
+        searchDialogVisible = true
+        controlsVisible = true
+        moreMenuExpanded = false
+        compactSpeedMenuVisible = false
+    }
+    fun closePlayerSearch(resumePreviousPlayback: Boolean = true) {
+        searchDialogVisible = false
+        if (resumePreviousPlayback && resumeAfterSearch) viewModel.resumeFullscreenPlayback()
+        resumeAfterSearch = false
     }
     val playHandoffDevices = handoffDevices.filterNot { it.serviceType.trim().lowercase().startsWith("_kaixinguo-diagnostic._tcp") }
     LaunchedEffect(handoffDialogVisible, handoffNetwork) {
@@ -304,16 +313,8 @@ fun FullscreenPlayerScreenV2(
         val active = discoveryNetwork
         onDispose { active?.close() }
     }
-    LaunchedEffect(playbackLabVisible) {
-        if (playbackLabVisible) {
-            while (true) {
-                playbackLabRuntimeStatus = runCatching { onBuildDiagnostics() }
-                    .getOrElse { "读取 Core V2 状态失败：" + it.javaClass.simpleName }
-                delay(1_500L)
-            }
-        }
-    }
     BackHandler(enabled = episodesVisible && isTablet) { episodesVisible = false }
+    BackHandler(enabled = searchDialogVisible) { closePlayerSearch() }
 
     val sendHandoff: (HandoffDeviceV2) -> Unit = { target ->
         val network = activeHandoffNetwork
@@ -429,15 +430,15 @@ fun FullscreenPlayerScreenV2(
     LaunchedEffect(
         session.media.streamId, controlsVisible, playerState.isPlaying,
         moreMenuExpanded, compactSpeedMenuVisible, isSeeking, seekBarDragging, temporarilyFast, gestureActive,
-        handoffDialogVisible, searchDialogVisible, episodesVisible, playbackLabVisible, diagnosticsVisible,
+        handoffDialogVisible, searchDialogVisible, episodesVisible, diagnosticsVisible,
     ) {
         if (controlsVisible && playerState.isPlaying && !moreMenuExpanded && !compactSpeedMenuVisible &&
             !isSeeking && !seekBarDragging && !temporarilyFast && !gestureActive && !handoffDialogVisible && !searchDialogVisible &&
-            !episodesVisible && !playbackLabVisible && !diagnosticsVisible
+            !episodesVisible && !diagnosticsVisible
         ) {
-            delay(5_000L)
+            delay(3_000L)
             if (!moreMenuExpanded && !compactSpeedMenuVisible && !isSeeking && !seekBarDragging && !temporarilyFast && !gestureActive &&
-                !handoffDialogVisible && !searchDialogVisible && !episodesVisible && !playbackLabVisible && !diagnosticsVisible
+                !handoffDialogVisible && !searchDialogVisible && !episodesVisible && !diagnosticsVisible
             ) controlsVisible = false
         }
     }
@@ -894,6 +895,9 @@ fun FullscreenPlayerScreenV2(
                     }) {
                         Icon(Icons.Filled.ScreenRotation, contentDescription = "切换横竖屏", tint = Color.White)
                     }
+                    androidx.compose.material3.IconButton(onClick = { openInPlayerSearch() }) {
+                        Icon(Icons.Filled.Search, contentDescription = "播中搜索", tint = Color.White)
+                    }
                     androidx.compose.material3.IconButton(onClick = { handoffDialogVisible = true; controlsVisible = true }) {
                         Icon(Icons.Filled.Cast, contentDescription = "投屏 / 接力", tint = Color.White)
                     }
@@ -941,7 +945,7 @@ fun FullscreenPlayerScreenV2(
                                         inactiveTrackColor = Color(0xFF555555),
                                     ),
                                 )
-                                listOf(0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 5f).chunked(3).forEach { speeds ->
+                                listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 5f).chunked(3).forEach { speeds ->
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         speeds.forEach { speed ->
                                             val selectedSpeed = kotlin.math.abs(playbackSettings.speed - speed) < 0.01f
@@ -967,11 +971,11 @@ fun FullscreenPlayerScreenV2(
                         }
                     }
                     if (isTablet) androidx.compose.material3.IconButton(onClick = { episodesVisible = !episodesVisible }) {
-                        Text(if (episodesVisible) "×" else "集", color = Color.White)
+                        Icon(Icons.Filled.GridView, contentDescription = if (episodesVisible) "隐藏选集" else "显示选集", tint = Color.White)
                     }
                     Box {
                         androidx.compose.material3.IconButton(onClick = { morePage = PlayerMorePageV2.MAIN; moreMenuExpanded = true }) {
-                            Icon(Icons.Filled.MoreVert, contentDescription = "更多", tint = Color.White)
+                            Icon(Icons.Filled.MoreHoriz, contentDescription = "更多", tint = Color.White)
                         }
                         DropdownMenu(
                             modifier = Modifier.widthIn(min = 176.dp, max = 264.dp).heightIn(max = 440.dp),
@@ -982,7 +986,7 @@ fun FullscreenPlayerScreenV2(
                                 PlayerMorePageV2.MAIN -> {
                                     DropdownMenuItem(
                                         text = { Text("倍速") },
-                                        trailingIcon = { Text("${"%.1f".format(Locale.ROOT, playbackSettings.speed)}×") },
+                                        trailingIcon = { Text("${formatSpeedV2(playbackSettings.speed)}×") },
                                         onClick = { morePage = PlayerMorePageV2.SPEED },
                                     )
                                     if (session.media.variants.isNotEmpty()) DropdownMenuItem(
@@ -1014,52 +1018,8 @@ fun FullscreenPlayerScreenV2(
                                         onClick = { moreMenuExpanded = false; onOpenSeries() },
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("更多工具…") },
-                                        onClick = { morePage = PlayerMorePageV2.TOOLS },
-                                    )
-                                }
-                                PlayerMorePageV2.TOOLS -> {
-                                    DropdownMenuItem(
-                                        text = { Text("‹ 返回更多") },
-                                        onClick = { morePage = PlayerMorePageV2.MAIN },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("播中搜索") },
-                                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                                        onClick = { moreMenuExpanded = false; searchDialogVisible = true },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("投屏 / 接力") },
-                                        leadingIcon = { Icon(Icons.Filled.Cast, contentDescription = null) },
-                                        onClick = { moreMenuExpanded = false; handoffDialogVisible = true },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("播放实验室") },
-                                        onClick = { moreMenuExpanded = false; playbackLabVisible = true },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("检查更新") },
-                                        onClick = { moreMenuExpanded = false; onCheckUpdate() },
-                                    )
-                                    androidx.compose.material3.HorizontalDivider()
-                                    DropdownMenuItem(
                                         text = { Text(if (statsVisible) "关闭 Stats for nerds" else "Stats for nerds") },
-                                        onClick = { statsVisible = !statsVisible },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("诊断报告 / 复制") },
-                                        onClick = {
-                                            moreMenuExpanded = false
-                                            scope.launch {
-                                                diagnostics = runCatching { onBuildDiagnostics() }
-                                                    .getOrElse { "诊断失败：" + it.javaClass.simpleName }
-                                                diagnosticsVisible = true
-                                            }
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(if (episodesVisible) "隐藏选集" else "显示选集") },
-                                        onClick = { moreMenuExpanded = false; episodesVisible = !episodesVisible },
+                                        onClick = { statsVisible = !statsVisible; moreMenuExpanded = false },
                                     )
                                 }
                                 PlayerMorePageV2.SPEED -> {
@@ -1068,14 +1028,14 @@ fun FullscreenPlayerScreenV2(
                                         Modifier.width(260.dp).padding(horizontal = 12.dp, vertical = 8.dp),
                                         verticalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
-                                        Text("倍速：${"%.1f".format(Locale.ROOT, playbackSettings.speed)}×", fontWeight = FontWeight.SemiBold)
+                                        Text("倍速：${formatSpeedV2(playbackSettings.speed)}×", fontWeight = FontWeight.SemiBold)
                                         Slider(
                                             value = playbackSettings.speed.coerceIn(0.5f, 5f),
                                             onValueChange = { choosePlaybackSpeed(kotlin.math.round(it * 10f) / 10f) },
                                             valueRange = 0.5f..5f,
                                             steps = 44,
                                         )
-                                        listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f, 5f).chunked(3).forEach { speeds ->
+                                        listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 5f).chunked(3).forEach { speeds ->
                                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                                 speeds.forEach { speed ->
                                                     val selected = kotlin.math.abs(playbackSettings.speed - speed) < 0.01f
@@ -1185,19 +1145,6 @@ fun FullscreenPlayerScreenV2(
                     onForward = { viewModel.seekFullscreenBy(10_000L) },
                     modifier = Modifier.fillMaxWidth(),
                 )
-            if (playHandoffDevices.isNotEmpty()) {
-                    TextButton(onClick = { handoffDialogVisible = true }) {
-                        Text("投屏 / 接力（${playHandoffDevices.size} 台设备）", color = Color.White)
-                    }
-                }
-                if (diagnosticsVisible) {
-                    Text(diagnostics, color = Color.LightGray, fontSize = 9.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
-                    TextButton(onClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Beixiaoguo diagnostics", diagnostics))
-                        Toast.makeText(context, "已复制诊断报告", Toast.LENGTH_SHORT).show()
-                    }) { Text("复制诊断报告") }
-                }
             }
         }
         }
@@ -1227,30 +1174,6 @@ fun FullscreenPlayerScreenV2(
             onSend = sendHandoff,
             onDismiss = { handoffDialogVisible = false },
         )
-        if (playbackLabVisible) PlaybackLabDialogV2(
-            settings = playbackSettings,
-            activeNetworkIsWifi = playbackSettings.activeNetworkIsWifi,
-            runtimeStatus = playbackLabRuntimeStatus,
-            labStore = viewModel.playbackLabStore,
-            onApplyConfig = viewModel::applyUnifiedPlaybackLabConfig,
-            onClearCatalogCache = { catalog.clearMemoryCaches() },
-            onClearPreparedResources = { viewModel.clearPrewarmedResources() },
-            onResetNetworkPool = {
-                scope.launch {
-                    runCatching { viewModel.resetNetworkPool() }
-                        .onFailure { Toast.makeText(context, "重置网络池失败：${it.javaClass.simpleName}", Toast.LENGTH_SHORT).show() }
-                }
-            },
-            onRefreshRuntimeStatus = {
-                scope.launch {
-                    playbackLabRuntimeStatus = runCatching { onBuildDiagnostics() }
-                        .getOrElse { "读取 Core V2 状态失败：" + it.javaClass.simpleName }
-                }
-            },
-            onReadPlaybackLabStats = { viewModel.playbackLabStats() },
-            onClearHomeColdStartCache = { viewModel.clearHomeFeedCache() },
-            onDismiss = { playbackLabVisible = false },
-        )
         if (searchDialogVisible) SearchInPlayerDialogV2(
             query = searchQuery,
             results = searchResults,
@@ -1262,10 +1185,11 @@ fun FullscreenPlayerScreenV2(
             suggestions = searchSuggestions,
             onChooseTerm = { term -> searchQuery = term; runInPlayerSearch(term) },
             onOpenResult = { result ->
+                resumeAfterSearch = false
                 searchDialogVisible = false
                 viewModel.loadDetailAndStartFullscreen(result)
             },
-            onDismiss = { searchDialogVisible = false },
+            onDismiss = { closePlayerSearch() },
         )
         if (episodesVisible && isTablet) {
             Surface(
@@ -1668,14 +1592,16 @@ private fun BottomEpisodeBarV2(total: Int, onOpen: () -> Unit, modifier: Modifie
     Surface(
         onClick = onOpen,
         modifier = modifier.height(44.dp),
-        shape = RoundedCornerShape(7.dp),
+        shape = MaterialTheme.shapes.medium,
         color = Color(0xFF262626),
         contentColor = Color.White,
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.GridView, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
             Text(if (total > 0) "选集 · 全 $total 集" else "选集", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
-            Text("⌃", fontSize = 18.sp)
+            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = null, tint = Color.White)
         }
     }
 }

@@ -338,10 +338,6 @@ fun MobileShellV2(
                     viewModel.closeFullscreenPlayback(allowHandBackToFeed = false)
                 },
                 onCheckUpdate = onCheckUpdate,
-                onUpdatePlaybackSettings = { updated -> uiScope.launch { libraryStore.updatePlaybackSettings(updated) } },
-                onApplyNetworkProfile = { forWifi, profile ->
-                    uiScope.launch { libraryStore.updateNetworkProfile(forWifi, profile) }
-                },
                 watchedEpisodeIndices = records[activeSession.card.hardKey]?.watchedEpisodeIndices.orEmpty(),
             )
         }
