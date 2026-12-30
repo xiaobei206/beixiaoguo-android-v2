@@ -174,6 +174,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Forward10
@@ -283,6 +284,7 @@ fun FullscreenPlayerScreenV2(
     var searchError by remember { mutableStateOf("") }
     var hotSearchTerms by remember { mutableStateOf<List<String>>(emptyList()) }
     var searchSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    var seriesSeasons by remember(session.card.id) { mutableStateOf(emptyList<SeriesSeasonV2>()) }
     var resumeAfterSearch by remember { mutableStateOf(false) }
     var compactSpeedMenuVisible by remember { mutableStateOf(false) }
 
@@ -304,6 +306,17 @@ fun FullscreenPlayerScreenV2(
         searchDialogVisible = false
         if (resumePreviousPlayback && resumeAfterSearch) viewModel.resumeFullscreenPlayback()
         resumeAfterSearch = false
+    }
+    fun selectSeason(season: SeriesSeasonV2) {
+        episodesVisible = false
+        viewModel.loadDetailAndStartFullscreen(
+            session.card.copy(
+                id = season.seriesId,
+                title = season.title,
+                coverUrl = season.coverUrl,
+                episodeCount = season.episodeCount,
+            )
+        )
     }
     val playHandoffDevices = handoffDevices.filterNot { it.serviceType.trim().lowercase().startsWith("_kaixinguo-diagnostic._tcp") }
     LaunchedEffect(handoffDialogVisible, handoffNetwork) {
@@ -445,6 +458,9 @@ fun FullscreenPlayerScreenV2(
         activity?.window?.decorView?.keepScreenOn = playerState.isPlaying
     }
     LaunchedEffect(session.episodeIndex) { episodeSegment = session.episodeIndex / 100 }
+    LaunchedEffect(session.card.id) {
+        seriesSeasons = runCatching { catalog.getSeriesSeasons(session.card.id) }.getOrDefault(emptyList())
+    }
     LaunchedEffect(
         session.media.streamId, controlsVisible, playerState.isPlaying,
         moreMenuExpanded, compactSpeedMenuVisible, isSeeking, seekBarDragging, temporarilyFast, gestureActive,
@@ -1242,6 +1258,10 @@ fun FullscreenPlayerScreenV2(
                 shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp),
             ) {
                 EpisodePickerContentsV2(
+                    seriesTitle = session.card.title,
+                    currentSeriesId = session.card.id,
+                    seasons = seriesSeasons,
+                    onSelectSeason = ::selectSeason,
                     episodes = session.detail.episodes,
                     currentEpisodeIndex = session.episodeIndex,
                     watchedEpisodeIndices = watchedEpisodeIndices,
@@ -1261,6 +1281,10 @@ fun FullscreenPlayerScreenV2(
                 dragHandle = { androidx.compose.material3.BottomSheetDefaults.DragHandle(color = Color(0xFF777983)) },
             ) {
                 EpisodePickerContentsV2(
+                    seriesTitle = session.card.title,
+                    currentSeriesId = session.card.id,
+                    seasons = seriesSeasons,
+                    onSelectSeason = ::selectSeason,
                     episodes = session.detail.episodes,
                     currentEpisodeIndex = session.episodeIndex,
                     watchedEpisodeIndices = watchedEpisodeIndices,
@@ -1279,6 +1303,10 @@ fun FullscreenPlayerScreenV2(
 
 @Composable
 private fun EpisodePickerContentsV2(
+    seriesTitle: String,
+    currentSeriesId: String,
+    seasons: List<SeriesSeasonV2>,
+    onSelectSeason: (SeriesSeasonV2) -> Unit,
     episodes: List<EpisodeV2>,
     currentEpisodeIndex: Int,
     watchedEpisodeIndices: Set<Int>,
@@ -1294,6 +1322,15 @@ private fun EpisodePickerContentsV2(
     val safeSegment = selectedSegment.coerceIn(0, segmentCount - 1)
     val segmentStart = safeSegment * 100
     val visibleEpisodes = episodes.drop(segmentStart).take(100)
+    val gridState = rememberLazyGridState()
+    LaunchedEffect(currentEpisodeIndex, safeSegment, episodeCount) {
+        val wantedSegment = (currentEpisodeIndex / 100).coerceIn(0, segmentCount - 1)
+        if (wantedSegment != safeSegment) {
+            onSegmentChange(wantedSegment)
+        } else if (visibleEpisodes.isNotEmpty()) {
+            gridState.scrollToItem((currentEpisodeIndex - segmentStart).coerceIn(0, visibleEpisodes.lastIndex))
+        }
+    }
     Column(
         modifier = if (sidePanel) modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp)
             else modifier.fillMaxWidth().heightIn(max = 560.dp).padding(horizontal = 12.dp),
@@ -1301,11 +1338,25 @@ private fun EpisodePickerContentsV2(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column {
-                Text("选集", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text("共 $episodeCount 集", color = Color.LightGray, fontSize = 11.sp)
+                Text(seriesTitle, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("第 ${currentEpisodeIndex + 1} 集 / 共 $episodeCount 集", color = Color.LightGray, fontSize = 11.sp)
             }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onDismiss) { Text("关闭") }
+        }
+        if (seasons.size > 1) {
+            androidx.compose.foundation.lazy.LazyRow(
+                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items(seasons, key = { it.seriesId }) { season ->
+                    FilterChip(
+                        selected = season.seriesId == currentSeriesId,
+                        onClick = { if (season.seriesId != currentSeriesId) onSelectSeason(season) },
+                        label = { Text(season.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+            }
         }
         if (segmentCount > 1) {
             androidx.compose.foundation.lazy.LazyRow(
@@ -1320,6 +1371,7 @@ private fun EpisodePickerContentsV2(
             }
         }
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Adaptive(minSize = 40.dp),
             modifier = Modifier.fillMaxWidth()
                 .then(if (sidePanel) Modifier.weight(1f) else Modifier.heightIn(min = 180.dp, max = 470.dp))
@@ -1331,20 +1383,28 @@ private fun EpisodePickerContentsV2(
             gridItemsIndexed(visibleEpisodes, key = { _, episode -> episode.id }) { localIndex, episode ->
                 val index = segmentStart + localIndex
                 val watched = index in watchedEpisodeIndices
-                Column(
+                Box(
                     Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(6.dp))
                         .background(if (index == currentEpisodeIndex) Color(0xFF30452C) else Color(0xFF24242A))
                         .clickable(enabled = episode.playable) { onPlayEpisode(index) },
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        if (index == currentEpisodeIndex) "▶ " + (index + 1) else (if (watched) "✓ " else "") + (index + 1),
+                        (index + 1).toString(),
                         color = if (index == currentEpisodeIndex) Color(0xFFB8E5C5) else if (watched) Color(0xFF9BD66E) else if (episode.playable) Color.White else Color(0xFFECA6A6),
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
                     )
-                    if (!episode.playable) Text("🔒", fontSize = 8.sp, lineHeight = 9.sp)
+                    if (!episode.playable) {
+                        Icon(Icons.Filled.Lock, contentDescription = "不可播放", tint = Color(0xFFECA6A6),
+                            modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(12.dp))
+                    } else if (index == currentEpisodeIndex) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = "当前集", tint = Color(0xFFB8E5C5),
+                            modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(12.dp))
+                    } else if (watched) {
+                        Icon(Icons.Filled.Check, contentDescription = "已观看", tint = Color(0xFF9BD66E),
+                            modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(10.dp))
+                    }
                 }
             }
         }
