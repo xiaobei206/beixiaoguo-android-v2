@@ -19,13 +19,13 @@ enum class DiskCacheMode(val id: String, val title: String, val summary: String)
 enum class EpisodeTransitionMode(val id: String, val title: String, val summary: String) {
     CLASSIC("classic", "经典切集（默认）", "按播放结束事件切换下一集，兼容性最好。"),
     QUEUE("queue", "队列预排（方案 A）", "单播放器提前预排下一集；媒体仍经 Core V2 代理，不额外缓存媒体正文。"),
-    DUAL_RELAY("dual_relay", "双槽首帧预热", "只用于 Feed 副槽预热；正片暂不宣称双播放器无缝交接。");
+    DUAL_RELAY("dual_relay", "双核接力（方案 B）", "由副播放器提前准备下一集；只有首帧就绪时才执行槽位交接。");
 
     val shortTitle: String
         get() = when (this) {
             CLASSIC -> "经典切集"
             QUEUE -> "队列预排"
-            DUAL_RELAY -> "双槽首帧预热"
+            DUAL_RELAY -> "双核接力"
         }
 
     companion object {
@@ -126,17 +126,14 @@ data class PlaybackLabConfig(
         homeFeedBodyDepth = homeFeedBodyDepth.coerceIn(0, 20),
         homeFeedBodyCapMiB = if (homeFeedBodyCapMiB in setOf(0, 4, 8, 16, 32, 64, 128)) homeFeedBodyCapMiB else 4,
         homeFeedBackCacheWorks = homeFeedBackCacheWorks.coerceIn(0, 20),
-        homeColdStartCacheModeId = if (homeColdStartCacheModeId == "off") "off" else "metadata_only",
+        homeColdStartCacheModeId = if (homeColdStartCacheModeId in setOf("off", "metadata_only", "metadata_and_starter")) homeColdStartCacheModeId else "metadata_only",
         homeColdStartStarterLimitMiB = homeColdStartStarterLimitMiB.coerceIn(8, 256),
         diskModeId = DiskCacheMode.fromId(diskModeId).id,
         diskLimitMiB = diskLimitMiB.coerceIn(0, 16 * 1024),
         prefetchLimitMiB = prefetchLimitMiB.coerceIn(0, 1024),
         mediaPrefetchDepth = mediaPrefetchDepth.coerceIn(0, 50),
         backCacheEpisodes = backCacheEpisodes.coerceIn(0, 50),
-        transitionModeId = when (EpisodeTransitionMode.fromId(transitionModeId)) {
-            EpisodeTransitionMode.CLASSIC -> EpisodeTransitionMode.CLASSIC.id
-            EpisodeTransitionMode.QUEUE, EpisodeTransitionMode.DUAL_RELAY -> EpisodeTransitionMode.QUEUE.id
-        },
+        transitionModeId = EpisodeTransitionMode.fromId(transitionModeId).id,
         queueLeadSeconds = queueLeadSeconds.coerceIn(0, 120),
         relayLeadSeconds = relayLeadSeconds.coerceIn(3, 60),
         relayHandoffLeadMs = (((relayHandoffLeadMs.coerceIn(0, 300) + 5) / 10) * 10).coerceIn(0, 300)
