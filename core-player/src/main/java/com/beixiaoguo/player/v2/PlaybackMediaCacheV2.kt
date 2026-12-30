@@ -187,6 +187,13 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     fun hasClearStartBytes(sourceUrl: String, scopeKey: String): Boolean =
         ramCache.hasCoveredByte(playbackResourceKey(sourceUrl, false, scopeKey, ::canonicalCacheKey), scopeKey, 0L)
 
+    /** Feed cover suppression must only trust data held in the active DirectRAM cache. */
+    fun hasCachedWorkStartBytes(workId: String): Boolean =
+        workId.isNotBlank() &&
+            config.cacheEngine == CacheEngineMode.DIRECT_RAM &&
+            config.ramCacheEnabled &&
+            ramCache.countWorksWithStartBytes(setOf(workId)) > 0
+
     fun availableRamBudgetBytes(): Long {
         refreshRamBudget()
         val snapshot = ramCache.snapshot()
