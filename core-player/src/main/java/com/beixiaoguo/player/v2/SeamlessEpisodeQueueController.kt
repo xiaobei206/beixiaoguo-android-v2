@@ -196,6 +196,10 @@ class SeamlessEpisodeQueueController(
         }
     }
 
+    fun hasPendingRelayFor(logicalKey: String): Boolean =
+        transitionModeProvider() == EpisodeTransitionMode.DUAL_RELAY.id &&
+            queued?.logicalKey?.isNotBlank() == true && activeLogicalKey == logicalKey
+
     /** Cancel a stale look-ahead item without stopping the current media item. */
     fun cancelPendingQueue() {
         generation += 1L
