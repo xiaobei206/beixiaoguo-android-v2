@@ -11,7 +11,6 @@ import androidx.media3.common.C
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.Cache
 import androidx.media3.datasource.cache.CacheDataSink
@@ -181,6 +180,9 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
         if(forceApply||effective!=ramCache.snapshot().effectiveBudgetBytes)ramCache.configure(effective)
     }
     fun isProtectedResourceFullyCached(scopeKey:String)=ramCache.isFullyCached("cenc-loopback:$scopeKey",scopeKey)
+    fun isEpisodeFullyCached(workId: String, episodeIndex: Int): Boolean =
+        config.cacheEngine == CacheEngineMode.DIRECT_RAM && config.ramCacheEnabled &&
+            ramCache.isEpisodeFullyCached(workId, episodeIndex)
     fun hasProtectedStartBytes(scopeKey:String)=ramCache.hasCoveredByte("cenc-loopback:$scopeKey",scopeKey,0L)
     fun hasClearStartBytes(sourceUrl: String, scopeKey: String): Boolean =
         ramCache.hasCoveredByte(playbackResourceKey(sourceUrl, false, scopeKey, ::canonicalCacheKey), scopeKey, 0L)
@@ -202,7 +204,10 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     ): Long = withContext(Dispatchers.IO) {
         refreshRamBudget()
         if (!config.ramCacheEnabled || scopeKey.isBlank()) return@withContext 0L
+        val resourceKey = playbackResourceKey(sourceUrl, protected, scopeKey, ::canonicalCacheKey)
+        if (ramCache.isFullyCached(resourceKey, scopeKey)) return@withContext 0L
         val before = ramCache.snapshot()
+        val beforeCachedBytes = before.cachedBytes
         val free = (before.effectiveBudgetBytes - before.allocatedBytes).coerceAtLeast(0L)
         if (free < RamByteCache.DEFAULT_CHUNK_BYTES.toLong()) return@withContext 0L
         if (protected && !isLoopbackHttp(sourceUrl)) return@withContext 0L
@@ -216,10 +221,7 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
         if (requestLimit <= 0L) return@withContext 0L
         val upstreamFactory = DefaultDataSource.Factory(
             appContext,
-            DefaultHttpDataSource.Factory()
-                .setConnectTimeoutMs(8_000)
-                .setReadTimeoutMs(15_000)
-                .setAllowCrossProtocolRedirects(false)
+            androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(LoopbackOkHttpFactory.client)
                 .setDefaultRequestProperties(headers),
         )
         val source = wrap(upstreamFactory, sourceUrl, protected, headers, scopeKey, ramOnly = true).createDataSource()
@@ -237,20 +239,27 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
             val cap = if (maxBytes > 0L) {
                 requestLimit
             } else {
-                if (!canPrefetchWholeResource(declaredLength, free)) return@withContext 0L
-                declaredLength
+                when {
+                    declaredLength == C.LENGTH_UNSET.toLong() -> minOf(free, 256L * MIB)
+                    !canPrefetchWholeResource(declaredLength, free) -> return@withContext 0L
+                    else -> declaredLength
+                }
             }
             if (cap <= 0L) return@withContext 0L
             val buffer = ByteArray(64 * 1024)
-            var total = 0L
-            while (total < cap) {
+            while (true) {
                 currentCoroutineContext().ensureActive()
+                val total = ramCache.snapshot().cachedBytes - beforeCachedBytes
+                if (total >= cap) break
                 val read = source.read(buffer, 0, minOf(buffer.size.toLong(), cap - total).toInt())
                 if (read == C.RESULT_END_OF_INPUT) break
-                if (read > 0) total += read.toLong()
+                if (read > 0) {
+                    // The DataSource's RAM wrapper accounts for resource coverage; stop based on newly cached bytes.
+                }
             }
-            if (total > 0L) notePrefetchedBytes(total)
-            total
+            val newlyCached = (ramCache.snapshot().cachedBytes - beforeCachedBytes).coerceAtLeast(0L)
+            if (newlyCached > 0L) notePrefetchedBytes(newlyCached)
+            newlyCached
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Throwable) {
