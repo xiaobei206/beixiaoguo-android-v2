@@ -574,6 +574,8 @@ fun FullscreenPlayerScreenV2(
                                     // Hold at 2x; swipe down to lock, then swipe up on a later hold to unlock.
                                     val wasLocked = doubleSpeedGestureLocked || abs(savedSpeed - 2f) < 0.01f
                                     val baseSpeed = if (wasLocked) speedBeforeDoubleLock else savedSpeed
+                                    // Resume first: resumePlayback applies the persistent speed, so apply temporary 2x afterward.
+                                    if (!activePlayingState) viewModel.resumeFullscreenPlayback()
                                     if (!wasLocked) {
                                         speedBeforeDoubleLock = baseSpeed
                                         temporarilyFast = true
@@ -583,7 +585,6 @@ fun FullscreenPlayerScreenV2(
                                         temporarilyFast = false
                                         gestureLabel = "2× 已锁定 · 上滑取消"
                                     }
-                                    if (!activePlayingState) viewModel.resumeFullscreenPlayback()
                                     localView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
 
                                     val threshold = 40.dp.toPx()
