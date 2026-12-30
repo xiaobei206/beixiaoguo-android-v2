@@ -436,7 +436,7 @@ fun FullscreenPlayerScreenV2(
     DisposableEffect(rotationPolicy) { onDispose { rotationPolicy?.close() } }
     var fullscreenTexture by remember { mutableStateOf<TextureView?>(null) }
     val useUnderlyingFeedSurface = session.seamlessFromFeed && !isLandscape && !isTablet &&
-        viewModel.playbackLabStore.activeConfig.transitionModeId != com.beixiaoguo.player.v2.EpisodeTransitionMode.DUAL_RELAY.id
+        playbackLabState.activeConfig.transitionModeId != com.beixiaoguo.player.v2.EpisodeTransitionMode.DUAL_RELAY.id
     val hideSystemBars = isLandscape || (isTablet && !episodesVisible)
     var episodeSwipeOffset by remember(session.media.streamId) { mutableStateOf(0f) }
     androidx.compose.runtime.DisposableEffect(activity) {
@@ -550,14 +550,21 @@ fun FullscreenPlayerScreenV2(
                 Box(Modifier.fillMaxSize()) {
                     listOf("slot-A", "slot-B").forEach { slotId ->
                         val isActiveSlot = slotId == activeSlotId
+                        val slotW = if (isActiveSlot) vw else feedState.playerSnapshot.warmupVideoWidth
+                        val slotH = if (isActiveSlot) vh else feedState.playerSnapshot.warmupVideoHeight
+                        val slotRatio = if (slotW > 0 && slotH > 0) slotW.toFloat() / slotH.toFloat() else videoRatio
+                        val slotVideoModifier = if (slotRatio != null && slotRatio > 0f) {
+                            Modifier.align(Alignment.Center).aspectRatio(slotRatio, matchHeightConstraintsFirst = slotRatio < 1f)
+                        } else Modifier.fillMaxSize()
                         Box(
-                            modifier = videoModifier
+                            modifier = Modifier
+                                .fillMaxSize()
                                 .zIndex(if (isActiveSlot) 1f else 0f)
                                 .background(if (isActiveSlot) Color.Black else Color.Transparent),
                         ) {
                             AndroidView(
                                 factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = slotVideoModifier,
                                 update = { texture ->
                                     if (isActiveSlot) fullscreenTexture = texture
                                     texture.keepScreenOn = playerState.isPlaying
@@ -1393,7 +1400,7 @@ private fun EpisodePickerContentsV2(
         }
         LazyVerticalGrid(
             state = gridState,
-            columns = GridCells.Adaptive(minSize = 40.dp),
+            columns = GridCells.Adaptive(minSize = 50.dp),
             modifier = Modifier.fillMaxWidth()
                 .then(if (sidePanel) Modifier.weight(1f) else Modifier.heightIn(min = 180.dp, max = 470.dp))
                 .padding(bottom = 20.dp),
