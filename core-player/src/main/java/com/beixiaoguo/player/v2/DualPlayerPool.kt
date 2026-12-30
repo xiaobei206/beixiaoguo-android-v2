@@ -311,6 +311,16 @@ class DualPlayerPool(
 
     fun activeKey(): String = activeSlot.boundKey
 
+    fun isWarmupReady(expectedKey: String): Boolean {
+        val slot = warmupSlot ?: return false
+        return slot.boundKey == expectedKey && slot.player.playbackState == Player.STATE_READY
+    }
+
+    fun isWarmupFirstFrameRendered(expectedKey: String): Boolean {
+        val slot = warmupSlot ?: return false
+        return slot.boundKey == expectedKey && slot.firstFrameRendered
+    }
+
     fun isActiveBinding(key: String, streamId: String): Boolean =
         activeSlot.boundKey == key && activeSlot.boundStreamId == streamId
 
