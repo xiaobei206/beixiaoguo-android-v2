@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,11 +23,22 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
@@ -79,28 +91,36 @@ fun SeriesScreenV2(
     var selectedSeasonId by remember(card.hardKey) { mutableStateOf(card.id) }
     var chooseSeason by remember { mutableStateOf(false) }
     var episodeSegment by rememberSaveable(card.hardKey) { mutableIntStateOf(0) }
+    var segmentMenuExpanded by remember { mutableStateOf(false) }
     val segmentCount = ((detail.episodes.size + 99) / 100).coerceAtLeast(1)
     val safeSegment = episodeSegment.coerceIn(0, segmentCount - 1)
     val colors = MaterialTheme.colorScheme
     val resumeEpisodeIndex = detail.episodes.indexOfFirst { it.id == record?.lastEpisodeId && it.playable }
         .takeIf { it >= 0 } ?: detail.episodes.indexOfFirst { it.playable }.takeIf { it >= 0 } ?: 0
     val selectedEpisodes = detail.episodes.drop(safeSegment * 100).take(100)
-    val visibleEpisodes = selectedEpisodes.chunked(5)
+    val listState = rememberLazyListState()
+    val showScrolledTitle = listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 160
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize().background(colors.background),
-        contentPadding = PaddingValues(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp),
-    ) {
-        item(key = "series-top-bar") {
-            Row(
-                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = onBack) { Text("‹ 返回", color = colors.onBackground) }
-                Spacer(Modifier.weight(1f))
-            }
-        }
+    Column(Modifier.fillMaxSize().background(colors.background)) {
+        TopAppBar(
+            title = {
+                if (showScrolledTitle) {
+                    Text(card.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            },
+            navigationIcon = {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                }
+            },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+        )
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
+        ) {
         item(key = "series-hero") {
             Box(Modifier.fillMaxWidth().height(250.dp).background(colors.background)) {
                 val safeCover = secureArtworkUrl(card.coverUrl)
@@ -127,6 +147,9 @@ fun SeriesScreenV2(
         }
         item(key = "series-synopsis") {
             ExpandableSynopsisV2(detail.synopsis.ifBlank { card.description })
+        }
+        item(key = "series-synopsis-divider") {
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
         }
         item(key = "series-actions") {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -163,6 +186,9 @@ fun SeriesScreenV2(
                 }
             }
         }
+        item(key = "series-actions-divider") {
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
+        }
         if (seasons.size > 1) {
             item(key = "series-seasons-heading") {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -191,11 +217,42 @@ fun SeriesScreenV2(
             }
         }
         if (segmentCount > 1) item(key = "episode-segments") {
-            androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                items((0 until segmentCount).toList(), key = { it }) { segment ->
-                    val start = segment * 100 + 1
-                    val end = minOf((segment + 1) * 100, detail.episodes.size)
-                    SeriesFilterPillV2("$start–$end 集", safeSegment == segment) { episodeSegment = segment }
+            if (segmentCount <= 3) {
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    (0 until segmentCount).forEachIndexed { index, segment ->
+                        val start = segment * 100 + 1
+                        val end = minOf((segment + 1) * 100, detail.episodes.size)
+                        SegmentedButton(
+                            selected = safeSegment == segment,
+                            onClick = { episodeSegment = segment },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = segmentCount),
+                            label = { Text("$start–$end 集", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        )
+                    }
+                }
+            } else {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+                    val start = safeSegment * 100 + 1
+                    val end = minOf((safeSegment + 1) * 100, detail.episodes.size)
+                    OutlinedButton(onClick = { segmentMenuExpanded = true }) {
+                        Text("第 ${safeSegment + 1} 段：$start–$end 集")
+                    }
+                    DropdownMenu(
+                        expanded = segmentMenuExpanded,
+                        onDismissRequest = { segmentMenuExpanded = false },
+                    ) {
+                        (0 until segmentCount).forEach { segment ->
+                            val from = segment * 100 + 1
+                            val to = minOf((segment + 1) * 100, detail.episodes.size)
+                            DropdownMenuItem(
+                                text = { Text("$from–$to 集") },
+                                trailingIcon = { if (safeSegment == segment) Icon(Icons.Filled.Check, contentDescription = null) },
+                                onClick = { episodeSegment = segment; segmentMenuExpanded = false },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -207,24 +264,37 @@ fun SeriesScreenV2(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
-        itemsIndexed(visibleEpisodes, key = { rowIndex, _ -> "episodes-$safeSegment-row-$rowIndex" }) { rowIndex, row ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                row.forEachIndexed { colIndex, episode ->
-                    val index = safeSegment * 100 + rowIndex * 5 + colIndex
-                    val watched = index in (record?.watchedEpisodeIndices ?: emptySet())
-                    val active = record?.lastEpisodeId == episode.id
-                    EpisodeChipV2(
-                        number = index + 1,
-                        playable = episode.playable,
-                        current = active,
-                        watched = watched,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onPlayEpisode(index) },
-                        onLongClick = { onMarkWatched(index, !watched) },
-                    )
+        item(key = "episodes-grid-divider") {
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
+        }
+        item(key = "episodes-grid-$safeSegment") {
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp)) {
+                val spacing = 7.dp
+                val minCellWidth = if (maxWidth >= 600.dp) 58.dp else 50.dp
+                val columns = ((maxWidth + spacing) / (minCellWidth + spacing)).toInt().coerceAtLeast(1)
+                Column(verticalArrangement = Arrangement.spacedBy(spacing)) {
+                    selectedEpisodes.chunked(columns).forEachIndexed { rowIndex, row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(spacing)) {
+                            row.forEachIndexed { colIndex, episode ->
+                                val index = safeSegment * 100 + rowIndex * columns + colIndex
+                                val watched = index in (record?.watchedEpisodeIndices ?: emptySet())
+                                val active = record?.lastEpisodeId == episode.id
+                                EpisodeChipV2(
+                                    number = index + 1,
+                                    playable = episode.playable,
+                                    current = active,
+                                    watched = watched,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { onPlayEpisode(index) },
+                                    onLongClick = { onMarkWatched(index, !watched) },
+                                )
+                            }
+                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
                 }
-                repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
             }
+        }
         }
     }
 }
