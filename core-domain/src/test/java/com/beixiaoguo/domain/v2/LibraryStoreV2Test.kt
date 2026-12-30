@@ -78,6 +78,8 @@ class LibraryStoreV2Test {
                 speed = 1.5f,
                 preferredVariantLabel = "720p",
                 coreRangeCacheLimitMiB = 2,
+                coreNativeTotalCacheMiB = 128,
+                coreProxyMaxActiveStreams = 24,
                 prewarmEnabled = true,
                 resourcePrewarmDepth = 1,
                 resourcePrewarmDelaySeconds = 0,
@@ -89,6 +91,8 @@ class LibraryStoreV2Test {
                 speed = 2.75f,
                 preferredVariantLabel = "1080p",
                 coreRangeCacheLimitMiB = 7,
+                coreNativeTotalCacheMiB = 384,
+                coreProxyMaxActiveStreams = 32,
                 prewarmEnabled = true,
                 resourcePrewarmDepth = 3,
                 resourcePrewarmDelaySeconds = 7,
@@ -100,6 +104,8 @@ class LibraryStoreV2Test {
         assertTrue(store.playbackSettings.value.activeNetworkIsWifi)
         assertEquals(2.75f, store.playbackSettings.value.speed)
         assertEquals(7, store.playbackSettings.value.coreRangeCacheLimitMiB)
+        assertEquals(384, store.playbackSettings.value.coreNativeTotalCacheMiB)
+        assertEquals(32, store.playbackSettings.value.coreProxyMaxActiveStreams)
         assertEquals(3, store.playbackSettings.value.resourcePrewarmDepth)
         assertFalse(store.playbackSettings.value.warmupFirstFrameEnabled)
         assertTrue(store.playbackSettings.value.seamlessQueueEnabled)
@@ -110,6 +116,8 @@ class LibraryStoreV2Test {
         assertEquals(1.5f, mobile.speed)
         assertEquals("720p", mobile.preferredVariantLabel)
         assertEquals(2, mobile.coreRangeCacheLimitMiB)
+        assertEquals(128, mobile.coreNativeTotalCacheMiB)
+        assertEquals(24, mobile.coreProxyMaxActiveStreams)
         assertEquals(1, mobile.resourcePrewarmDepth)
         assertEquals(0, mobile.resourcePrewarmDelaySeconds)
         store.updatePlaybackSettings(mobile)
@@ -120,11 +128,15 @@ class LibraryStoreV2Test {
         assertFalse(restored.playbackSettings.value.activeNetworkIsWifi)
         assertEquals(1.5f, restored.playbackSettings.value.speed)
         assertEquals(2, restored.playbackSettings.value.coreRangeCacheLimitMiB)
+        assertEquals(128, restored.playbackSettings.value.coreNativeTotalCacheMiB)
+        assertEquals(24, restored.playbackSettings.value.coreProxyMaxActiveStreams)
         val restoredWifi = restored.playbackSettings.value.withActiveProfile(true)
         assertTrue(restoredWifi.activeNetworkIsWifi)
         assertEquals(2.75f, restoredWifi.speed)
         assertEquals("1080p", restoredWifi.preferredVariantLabel)
         assertEquals(7, restoredWifi.coreRangeCacheLimitMiB)
+        assertEquals(384, restoredWifi.coreNativeTotalCacheMiB)
+        assertEquals(32, restoredWifi.coreProxyMaxActiveStreams)
         assertEquals(3, restoredWifi.resourcePrewarmDepth)
         assertEquals(7, restoredWifi.resourcePrewarmDelaySeconds)
         assertTrue(restoredWifi.prewarmEnabled)
