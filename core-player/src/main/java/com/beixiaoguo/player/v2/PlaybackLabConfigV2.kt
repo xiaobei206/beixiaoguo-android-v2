@@ -17,9 +17,16 @@ enum class DiskCacheMode(val id: String, val title: String, val summary: String)
 }
 
 enum class EpisodeTransitionMode(val id: String, val title: String, val summary: String) {
-    CLASSIC("classic", "经典切集", "按原有播放结束事件切换下一集。"),
-    QUEUE("queue", "队列预排 · 方案 A", "按 Core V2 的分集顺序预排队列；包括 CENC 在内的媒体仍走 Core 代理与受保护流隔离。"),
-    DUAL_RELAY("dual_relay", "双核接力 · 方案 B", "当前候选先采用安全预热回退，不宣称已启用第二播放器双核渲染。");
+    CLASSIC("classic", "经典切集（默认）", "按播放结束事件切换下一集，兼容性最好。"),
+    QUEUE("queue", "队列预排（方案 A）", "单播放器提前预排下一集；媒体仍经 Core V2 代理，不额外缓存媒体正文。"),
+    DUAL_RELAY("dual_relay", "双槽首帧预热", "只用于 Feed 副槽预热；正片暂不宣称双播放器无缝交接。");
+
+    val shortTitle: String
+        get() = when (this) {
+            CLASSIC -> "经典切集"
+            QUEUE -> "队列预排"
+            DUAL_RELAY -> "双槽首帧预热"
+        }
 
     companion object {
         fun fromId(id: String): EpisodeTransitionMode =
@@ -70,6 +77,8 @@ enum class PlaybackLabPreset(
 
 data class PlaybackLabConfig(
     val profileId: String = PlaybackLabPreset.DEFAULT.id,
+    /** Core V2 native Range cache cap per stream; 0 disables and 8 MiB is the maximum. */
+    val coreRangeCacheLimitMiB: Int = 4,
     val prewarmEnabled: Boolean = true,
     val delaySeconds: Int = 9,
     val resourceDepth: Int = 1,
@@ -103,32 +112,37 @@ data class PlaybackLabConfig(
 
     fun normalized(): PlaybackLabConfig = copy(
         profileId = if (PlaybackLabPreset.values().any { it.id == profileId }) profileId else PlaybackLabPreset.CUSTOM.id,
+        coreRangeCacheLimitMiB = coreRangeCacheLimitMiB.coerceIn(0, 8),
         delaySeconds = delaySeconds.coerceIn(0, 60),
-        resourceDepth = resourceDepth.coerceIn(1, 20),
+        resourceDepth = resourceDepth.coerceIn(1, 3),
         homeFeedBufferCount = homeFeedBufferCount.coerceIn(0, 8),
         ramLimitMiB = ramLimitMiB.coerceIn(64, 8192),
         homeFeedPrewarmEnabled = homeFeedPrewarmEnabled,
         homeFeedTransitionModeId = if (homeFeedTransitionModeId in setOf("classic", "instant_ram")) homeFeedTransitionModeId else "instant_ram",
-        homeFeedMetaDepth = homeFeedMetaDepth.coerceIn(0, 30),
+        homeFeedMetaDepth = homeFeedMetaDepth.coerceIn(0, 24),
         homeFeedBodyDepth = homeFeedBodyDepth.coerceIn(0, 20),
         homeFeedBodyCapMiB = if (homeFeedBodyCapMiB in setOf(0, 4, 8, 16, 32, 64, 128)) homeFeedBodyCapMiB else 4,
         homeFeedBackCacheWorks = homeFeedBackCacheWorks.coerceIn(0, 20),
-        homeColdStartCacheModeId = if (homeColdStartCacheModeId in setOf("off", "metadata_only", "metadata_and_clear_starter")) homeColdStartCacheModeId else "metadata_only",
+        homeColdStartCacheModeId = if (homeColdStartCacheModeId == "off") "off" else "metadata_only",
         homeColdStartStarterLimitMiB = homeColdStartStarterLimitMiB.coerceIn(8, 256),
         diskModeId = DiskCacheMode.fromId(diskModeId).id,
         diskLimitMiB = diskLimitMiB.coerceIn(0, 16 * 1024),
         prefetchLimitMiB = prefetchLimitMiB.coerceIn(0, 1024),
         mediaPrefetchDepth = mediaPrefetchDepth.coerceIn(0, 50),
         backCacheEpisodes = backCacheEpisodes.coerceIn(0, 50),
-        transitionModeId = EpisodeTransitionMode.fromId(transitionModeId).id,
+        transitionModeId = when (EpisodeTransitionMode.fromId(transitionModeId)) {
+            EpisodeTransitionMode.CLASSIC -> EpisodeTransitionMode.CLASSIC.id
+            EpisodeTransitionMode.QUEUE, EpisodeTransitionMode.DUAL_RELAY -> EpisodeTransitionMode.QUEUE.id
+        },
         queueLeadSeconds = queueLeadSeconds.coerceIn(0, 120),
         relayLeadSeconds = relayLeadSeconds.coerceIn(3, 60),
         relayHandoffLeadMs = (((relayHandoffLeadMs.coerceIn(0, 300) + 5) / 10) * 10).coerceIn(0, 300)
     )
 
     fun toJson(): JSONObject = JSONObject()
-        .put("schemaVersion", 9)
+        .put("schemaVersion", 10)
         .put("profileId", profileId)
+        .put("coreRangeCacheLimitMiB", coreRangeCacheLimitMiB)
         .put("prewarmEnabled", prewarmEnabled)
         .put("delaySeconds", delaySeconds)
         .put("resourceDepth", resourceDepth)
@@ -162,6 +176,11 @@ data class PlaybackLabConfig(
             val selected = if (preset == PlaybackLabPreset.CUSTOM) PlaybackLabPreset.DEFAULT else preset
             return PlaybackLabConfig(
                 profileId = selected.id,
+                coreRangeCacheLimitMiB = when (selected) {
+                    PlaybackLabPreset.FLAGSHIP -> 8
+                    PlaybackLabPreset.OPTIMIZED -> 6
+                    else -> 4
+                },
                 prewarmEnabled = true,
                 delaySeconds = selected.delaySeconds,
                 resourceDepth = selected.resourceDepth,
@@ -219,6 +238,7 @@ data class PlaybackLabConfig(
             val base = forPreset(PlaybackLabPreset.fromId(id))
             return base.copy(
                 profileId = id,
+                coreRangeCacheLimitMiB = json.optInt("coreRangeCacheLimitMiB", base.coreRangeCacheLimitMiB),
                 prewarmEnabled = json.optBoolean("prewarmEnabled", base.prewarmEnabled),
                 delaySeconds = json.optInt("delaySeconds", base.delaySeconds),
                 resourceDepth = json.optInt("resourceDepth", base.resourceDepth),
