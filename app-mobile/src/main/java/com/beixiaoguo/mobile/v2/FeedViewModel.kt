@@ -1395,6 +1395,11 @@ class FeedViewModel(
         val settings = libraryStore.playbackSettings.value
         val lab = playbackLabStore.activeConfig
         val depth = effectiveFeedResourceDepth(settings)
+        val backDepth = lab.homeFeedBackCacheWorks.coerceIn(0, 20)
+        val startIndex = if (backDepth == 0) 0 else (snapshot.currentIndex - backDepth).coerceAtLeast(0)
+        val endIndex = (snapshot.currentIndex + maxOf(depth, lab.homeFeedBufferCount) + 1).coerceAtMost(snapshot.cards.size)
+        val cacheWindow = snapshot.cards.subList(startIndex, endIndex).mapTo(LinkedHashSet()) { it.hardKey }
+        player.pool.updateFeedCacheWindow(cacheWindow, unlimitedBack = backDepth == 0)
         requestPrepared(current)
         if (depth == 0) {
             resourcePrewarmJob?.cancel()
