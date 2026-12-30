@@ -105,7 +105,7 @@ data class PlaybackLabConfig(
     val cacheEngineId: String = CacheEngineMode.DIRECT_RAM.id,
     /** Core V2 native per-stream Range cache cap; DirectRAM uses this for metadata only (0..4 MiB). */
     val coreRangeCacheLimitMiB: Int = 4,
-    /** Aggregate native Range cache cap (64..512 MiB); zero follows a disabled per-stream cache. */
+    /** Aggregate native Range cache cap (64..1024 MiB); zero follows a disabled per-stream cache. */
     val coreNativeTotalCacheMiB: Int = 256,
     /** Shared resident Core proxy stream limit, used by both engines. */
     val coreProxyMaxActiveStreams: Int = 16,
@@ -147,13 +147,13 @@ data class PlaybackLabConfig(
     val effectiveCoreRangeCacheLimitBytes: Long
         get() = coreRangeCacheLimitMiB.coerceIn(0, if (cacheEngine == CacheEngineMode.DIRECT_RAM) 4 else 64).toLong() * 1024L * 1024L
     val effectiveCoreNativeTotalCacheBytes: Long
-        get() = if (effectiveCoreRangeCacheLimitBytes == 0L) 0L else coreNativeTotalCacheMiB.coerceIn(64, 512).toLong() * 1024L * 1024L
+        get() = if (effectiveCoreRangeCacheLimitBytes == 0L) 0L else coreNativeTotalCacheMiB.coerceIn(64, 1024).toLong() * 1024L * 1024L
 
     fun normalized(): PlaybackLabConfig = copy(
         profileId = if (PlaybackLabPreset.values().any { it.id == profileId }) profileId else PlaybackLabPreset.CUSTOM.id,
         cacheEngineId = CacheEngineMode.fromId(cacheEngineId).id,
         coreRangeCacheLimitMiB = coreRangeCacheLimitMiB.coerceIn(0, if (cacheEngine == CacheEngineMode.DIRECT_RAM) 4 else 64),
-        coreNativeTotalCacheMiB = if (coreRangeCacheLimitMiB.coerceAtLeast(0) == 0) 0 else coreNativeTotalCacheMiB.coerceIn(64, 512),
+        coreNativeTotalCacheMiB = if (coreRangeCacheLimitMiB.coerceAtLeast(0) == 0) 0 else coreNativeTotalCacheMiB.coerceIn(64, 1024),
         coreProxyMaxActiveStreams = coreProxyMaxActiveStreams.coerceIn(4, 64),
         preferredVariantLabel = preferredVariantLabel.trim().take(80),
         delaySeconds = delaySeconds.coerceIn(0, 60),
@@ -289,10 +289,10 @@ data class PlaybackLabConfig(
         fun forCoreDirectPreset(preset: PlaybackLabPreset): PlaybackLabConfig {
             val selected = if (preset == PlaybackLabPreset.CUSTOM) PlaybackLabPreset.DEFAULT else preset
             val rangeMiB = when (selected) {
-                PlaybackLabPreset.DEFAULT -> 4
+                PlaybackLabPreset.DEFAULT -> 16
                 PlaybackLabPreset.OPTIMIZED -> 16
                 PlaybackLabPreset.FLAGSHIP -> 64
-                else -> 4
+                else -> 16
             }
             val totalMiB = when (selected) {
                 PlaybackLabPreset.DEFAULT -> 128

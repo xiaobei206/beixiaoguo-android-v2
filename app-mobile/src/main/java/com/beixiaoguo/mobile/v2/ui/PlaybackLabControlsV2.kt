@@ -116,7 +116,7 @@ internal fun PlaybackLabControlsV2(
                                 CacheEngineMode.CORE_DIRECT -> draft.copy(
                                     profileId = "custom",
                                     cacheEngineId = engine.id,
-                                    coreRangeCacheLimitMiB = if (draft.coreRangeCacheLimitMiB in 1..64) draft.coreRangeCacheLimitMiB else 4,
+                                    coreRangeCacheLimitMiB = if (draft.cacheEngine == CacheEngineMode.DIRECT_RAM) 16 else draft.coreRangeCacheLimitMiB.coerceIn(4, 64),
                                     ramCacheEnabled = false,
                                     diskModeId = DiskCacheMode.OFF.id,
                                     diskLimitMiB = 0,
@@ -231,7 +231,7 @@ internal fun PlaybackLabControlsV2(
                     change {
                         it.copy(
                             coreRangeCacheLimitMiB = raw.roundToInt().coerceIn(0, perStreamMaximum),
-                            coreNativeTotalCacheMiB = if (raw.roundToInt() <= 0) 0 else it.coreNativeTotalCacheMiB.coerceIn(64, 512),
+                            coreNativeTotalCacheMiB = if (raw.roundToInt() <= 0) 0 else it.coreNativeTotalCacheMiB.coerceIn(64, 1024),
                         )
                     }
                 },
@@ -242,13 +242,13 @@ internal fun PlaybackLabControlsV2(
             if (geekExpanded) {
                 SliderLineV2(
                     title = "原生全局缓存总上限",
-                    valueText = if (draft.coreRangeCacheLimitMiB == 0) "单流缓存已关闭" else "${draft.coreNativeTotalCacheMiB.coerceIn(64, 512)} MiB",
-                    value = draft.coreNativeTotalCacheMiB.coerceIn(64, 512).toFloat(),
-                    range = 64f..512f,
-                    steps = 6,
+                    valueText = if (draft.coreRangeCacheLimitMiB == 0) "单流缓存已关闭" else "${draft.coreNativeTotalCacheMiB.coerceIn(64, 1024)} MiB",
+                    value = draft.coreNativeTotalCacheMiB.coerceIn(64, 1024).toFloat(),
+                    range = 64f..1024f,
+                    steps = 14,
                     enabled = draft.coreRangeCacheLimitMiB > 0,
                     onValueChange = { raw ->
-                        change { it.copy(coreNativeTotalCacheMiB = raw.roundToInt().coerceIn(64, 512)) }
+                        change { it.copy(coreNativeTotalCacheMiB = raw.roundToInt().coerceIn(64, 1024)) }
                     },
                 )
                 SliderLineV2(

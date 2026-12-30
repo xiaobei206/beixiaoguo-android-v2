@@ -91,7 +91,7 @@ class LibraryStoreV2Test {
                 speed = 2.75f,
                 preferredVariantLabel = "1080p",
                 coreRangeCacheLimitMiB = 7,
-                coreNativeTotalCacheMiB = 384,
+                coreNativeTotalCacheMiB = 1024,
                 coreProxyMaxActiveStreams = 32,
                 prewarmEnabled = true,
                 resourcePrewarmDepth = 3,
@@ -104,7 +104,7 @@ class LibraryStoreV2Test {
         assertTrue(store.playbackSettings.value.activeNetworkIsWifi)
         assertEquals(2.75f, store.playbackSettings.value.speed)
         assertEquals(7, store.playbackSettings.value.coreRangeCacheLimitMiB)
-        assertEquals(384, store.playbackSettings.value.coreNativeTotalCacheMiB)
+        assertEquals(1024, store.playbackSettings.value.coreNativeTotalCacheMiB)
         assertEquals(32, store.playbackSettings.value.coreProxyMaxActiveStreams)
         assertEquals(3, store.playbackSettings.value.resourcePrewarmDepth)
         assertFalse(store.playbackSettings.value.warmupFirstFrameEnabled)
@@ -135,7 +135,7 @@ class LibraryStoreV2Test {
         assertEquals(2.75f, restoredWifi.speed)
         assertEquals("1080p", restoredWifi.preferredVariantLabel)
         assertEquals(7, restoredWifi.coreRangeCacheLimitMiB)
-        assertEquals(384, restoredWifi.coreNativeTotalCacheMiB)
+        assertEquals(1024, restoredWifi.coreNativeTotalCacheMiB)
         assertEquals(32, restoredWifi.coreProxyMaxActiveStreams)
         assertEquals(3, restoredWifi.resourcePrewarmDepth)
         assertEquals(7, restoredWifi.resourcePrewarmDelaySeconds)

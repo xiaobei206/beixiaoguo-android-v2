@@ -62,7 +62,7 @@ class PlaybackLabConfigV2Test {
         val balanced = PlaybackLabConfig.forCoreDirectPreset(PlaybackLabPreset.OPTIMIZED).normalized()
         val flagship = PlaybackLabConfig.forCoreDirectPreset(PlaybackLabPreset.FLAGSHIP).normalized()
 
-        assertEquals(4, saver.coreRangeCacheLimitMiB)
+        assertEquals(16, saver.coreRangeCacheLimitMiB)
         assertEquals(128, saver.coreNativeTotalCacheMiB)
         assertEquals(16, saver.coreProxyMaxActiveStreams)
         assertEquals(16, balanced.coreRangeCacheLimitMiB)
@@ -70,6 +70,17 @@ class PlaybackLabConfigV2Test {
         assertEquals(64, flagship.coreRangeCacheLimitMiB)
         assertEquals(384, flagship.coreNativeTotalCacheMiB)
         assertEquals(64L * 1024L * 1024L, flagship.effectiveCoreRangeCacheLimitBytes)
+
+        val manuallyTuned = PlaybackLabConfig(
+            cacheEngineId = CacheEngineMode.CORE_DIRECT.id,
+            coreRangeCacheLimitMiB = 64,
+            coreNativeTotalCacheMiB = 1024,
+        ).normalized()
+        assertEquals(64, manuallyTuned.coreRangeCacheLimitMiB)
+        assertEquals(1024, manuallyTuned.coreNativeTotalCacheMiB)
+        assertEquals(1024L * 1024L * 1024L, manuallyTuned.effectiveCoreNativeTotalCacheBytes)
+        val restoredManual = PlaybackLabConfig.fromJson(manuallyTuned.toJson())
+        assertEquals(1024, restoredManual.coreNativeTotalCacheMiB)
 
         val restored = PlaybackLabConfig.fromJson(flagship.toJson())
         assertEquals(384, restored.coreNativeTotalCacheMiB)
