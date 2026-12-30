@@ -1229,9 +1229,10 @@ fun FullscreenPlayerScreenV2(
         )
         if (playbackLabVisible) PlaybackLabDialogV2(
             settings = playbackSettings,
+            activeNetworkIsWifi = playbackSettings.activeNetworkIsWifi,
             runtimeStatus = playbackLabRuntimeStatus,
-            onUpdateSettings = onUpdatePlaybackSettings,
-            onApplyNetworkProfile = onApplyNetworkProfile,
+            labStore = viewModel.playbackLabStore,
+            onApplyConfig = viewModel::applyUnifiedPlaybackLabConfig,
             onClearCatalogCache = { catalog.clearMemoryCaches() },
             onClearPreparedResources = { viewModel.clearPrewarmedResources() },
             onResetNetworkPool = {
@@ -1246,10 +1247,7 @@ fun FullscreenPlayerScreenV2(
                         .getOrElse { "读取 Core V2 状态失败：" + it.javaClass.simpleName }
                 }
             },
-            legacyLabStore = viewModel.playbackLabStore,
             onReadPlaybackLabStats = { viewModel.playbackLabStats() },
-            onClearMediaRamCache = { viewModel.clearMediaRamCache() },
-            onClearMediaDiskCache = { viewModel.clearMediaDiskCache() },
             onClearHomeColdStartCache = { viewModel.clearHomeFeedCache() },
             onDismiss = { playbackLabVisible = false },
         )
