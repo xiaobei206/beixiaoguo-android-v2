@@ -85,6 +85,7 @@ internal fun PlaybackLabDialogV2(
                     profileId = "custom",
                     settingsMigrationComplete = true,
                     coreRangeCacheLimitMiB = legacy.coreRangeCacheLimitMiB,
+                    preferredVariantLabel = legacy.preferredVariantLabel,
                     prewarmEnabled = legacy.prewarmEnabled,
                     resourceDepth = legacy.resourcePrewarmDepth.coerceIn(1, 3),
                     delaySeconds = legacy.resourcePrewarmDelaySeconds.coerceIn(0, 60),
