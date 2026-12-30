@@ -80,9 +80,10 @@ internal fun PlaybackLabDialogV2(
         listOf(true, false).forEach { wifi ->
             val legacy = settings.profileFor(wifi)
             val current = labStore.state.value.configFor(wifi)
-            if (current.profileId == "default") {
+            if (!current.settingsMigrationComplete) {
                 val migrated = current.copy(
                     profileId = "custom",
+                    settingsMigrationComplete = true,
                     coreRangeCacheLimitMiB = legacy.coreRangeCacheLimitMiB,
                     prewarmEnabled = legacy.prewarmEnabled,
                     resourceDepth = legacy.resourcePrewarmDepth.coerceIn(1, 3),
@@ -156,7 +157,7 @@ internal fun PlaybackLabDialogV2(
                         config = labState.configFor(editingWifi),
                         stats = labStats,
                         runtimeSummary = runtimeSummary,
-                        onApply = { config -> onApplyConfig(editingWifi, config) },
+                        onApply = { config -> onApplyConfig(editingWifi, config.copy(settingsMigrationComplete = true)) },
                         onRefreshRuntimeStatus = onRefreshRuntimeStatus,
                         onClearCatalogCache = onClearCatalogCache,
                         onResetNetworkPool = onResetNetworkPool,

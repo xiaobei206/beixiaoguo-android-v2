@@ -79,6 +79,8 @@ data class PlaybackLabConfig(
     val profileId: String = PlaybackLabPreset.DEFAULT.id,
     /** Core V2 native Range cache cap per stream; 0 disables and 8 MiB is the maximum. */
     val coreRangeCacheLimitMiB: Int = 4,
+    /** Set after the legacy library profile has been migrated into PlaybackLabStore. */
+    val settingsMigrationComplete: Boolean = false,
     val prewarmEnabled: Boolean = true,
     val delaySeconds: Int = 9,
     val resourceDepth: Int = 1,
@@ -143,6 +145,7 @@ data class PlaybackLabConfig(
         .put("schemaVersion", 10)
         .put("profileId", profileId)
         .put("coreRangeCacheLimitMiB", coreRangeCacheLimitMiB)
+        .put("settingsMigrationComplete", settingsMigrationComplete)
         .put("prewarmEnabled", prewarmEnabled)
         .put("delaySeconds", delaySeconds)
         .put("resourceDepth", resourceDepth)
@@ -239,6 +242,7 @@ data class PlaybackLabConfig(
             return base.copy(
                 profileId = id,
                 coreRangeCacheLimitMiB = json.optInt("coreRangeCacheLimitMiB", base.coreRangeCacheLimitMiB),
+                settingsMigrationComplete = json.optBoolean("settingsMigrationComplete", base.settingsMigrationComplete),
                 prewarmEnabled = json.optBoolean("prewarmEnabled", base.prewarmEnabled),
                 delaySeconds = json.optInt("delaySeconds", base.delaySeconds),
                 resourceDepth = json.optInt("resourceDepth", base.resourceDepth),

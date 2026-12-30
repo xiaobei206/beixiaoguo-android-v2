@@ -147,7 +147,7 @@ class FeedViewModel(
 
     /** Single Playback Lab entry point; daily playback preferences remain in the library profile. */
     fun applyUnifiedPlaybackLabConfig(forWifi: Boolean, config: com.beixiaoguo.player.v2.PlaybackLabConfig) {
-        val safe = config.normalized()
+        val safe = config.copy(settingsMigrationComplete = true).normalized()
         playbackLabStore.update(safe, forWifi = forWifi)
         viewModelScope.launch {
             awaitLibraryReady()
