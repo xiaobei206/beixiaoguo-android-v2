@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -524,11 +525,13 @@ class DualPlayerPool(
         if (playbackLabStore.activeConfig.relayPrerenderFirstFrame && !warm.firstFrameRendered) return false
         val switchStarted = SystemClock.elapsedRealtime()
         val oldActive = activeSlot
+        val previousKey = oldActive.boundKey
         oldActive.player.playWhenReady = false
         oldActive.player.pause()
         oldActive.player.volume = 0f
         oldActive.player.setAudioAttributes(mediaAudioAttributes, false)
         oldActive.isActiveRole = false
+        oldActive.firstFrameRendered = false
         warm.isActiveRole = true
         activeSlot = warm
         warmupSlot = oldActive
@@ -541,6 +544,23 @@ class DualPlayerPool(
         activeSlot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.5f, 5f)))
         activeSlot.player.playWhenReady = true
         activeSlot.player.play()
+        cacheScope.launch(Dispatchers.Main) {
+            delay(80L)
+            if (warmupSlot === oldActive && oldActive.boundKey == previousKey) {
+                oldActive.player.stop()
+                oldActive.player.clearMediaItems()
+                oldActive.boundKey = ""
+                oldActive.boundStreamId = ""
+                oldActive.boundEpisodeId = ""
+                oldActive.cacheWorkId = ""
+                oldActive.cacheEpisodeIndex = 0
+                oldActive.errorClass = ""
+                oldActive.errorCode = 0
+                oldActive.videoWidth = 0
+                oldActive.videoHeight = 0
+                publishSnapshot()
+            }
+        }
         publishSnapshot()
         return true
     }
