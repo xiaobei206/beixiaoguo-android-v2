@@ -140,6 +140,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.beixiaoguo.domain.v2.CatalogPageV2
 import com.beixiaoguo.domain.v2.CoreCatalogV2
@@ -541,19 +542,41 @@ fun FullscreenPlayerScreenV2(
             Modifier.align(Alignment.Center).aspectRatio(videoRatio, matchHeightConstraintsFirst = videoRatio < 1f)
         } else Modifier.fillMaxSize()
         if (!useUnderlyingFeedSurface) {
-            AndroidView(
-                factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
-                modifier = videoModifier,
-                update = {
-                    fullscreenTexture = it
-                    it.keepScreenOn = playerState.isPlaying
-                    viewModel.attachFullscreenTexture(session, it)
-                },
-                onRelease = { released ->
-                    if (fullscreenTexture === released) fullscreenTexture = null
-                    viewModel.detachFullscreenTexture(released)
-                },
-            )
+            val activeSlotId = feedState.playerSnapshot.activeSlotId
+            val warmupSlotId = feedState.playerSnapshot.warmupSlotId
+            if (warmupSlotId.isNotBlank()) {
+                Box(Modifier.fillMaxSize()) {
+                    listOf("slot-A", "slot-B").forEach { slotId ->
+                        AndroidView(
+                            factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
+                            modifier = videoModifier.zIndex(if (slotId == activeSlotId) 1f else 0f),
+                            update = { texture ->
+                                if (slotId == activeSlotId) fullscreenTexture = texture
+                                texture.keepScreenOn = playerState.isPlaying
+                                viewModel.attachFullscreenSlotTexture(slotId, texture)
+                            },
+                            onRelease = { released ->
+                                if (fullscreenTexture === released) fullscreenTexture = null
+                                viewModel.detachFullscreenTexture(released)
+                            },
+                        )
+                    }
+                }
+            } else {
+                AndroidView(
+                    factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
+                    modifier = videoModifier,
+                    update = {
+                        fullscreenTexture = it
+                        it.keepScreenOn = playerState.isPlaying
+                        viewModel.attachFullscreenTexture(session, it)
+                    },
+                    onRelease = { released ->
+                        if (fullscreenTexture === released) fullscreenTexture = null
+                        viewModel.detachFullscreenTexture(released)
+                    },
+                )
+            }
         }
         val fullscreenError = playerState.errorMessage.ifBlank { feedState.playerSnapshot.activeErrorClass }
         if (fullscreenError.isNotBlank()) {
@@ -844,7 +867,7 @@ fun FullscreenPlayerScreenV2(
                                             if (lastSeekRequestMs == Long.MIN_VALUE || now - lastSeekRequestMs >= 140L) {
                                                 lastSeekRequestMs = now
                                                 viewModel.seekFullscreen(target)
-                                                val texture = if (useUnderlyingFeedSurface) viewModel.activeTextureView() else fullscreenTexture
+                                                val texture = viewModel.activeTextureView()
                                                 if (texture != null && texture.isAvailable) {
                                                     seekCaptureJob?.cancel()
                                                     val captureWidth = if (isLandscape) 192 else 144
