@@ -253,6 +253,7 @@ fun FullscreenPlayerScreenV2(
     val scope = rememberCoroutineScope()
     val playerState by viewModel.playbackUiState.collectAsState()
     val feedState by viewModel.state.collectAsState()
+    val playbackLabState by viewModel.playbackLabStore.state.collectAsState()
     val savedSpeed by androidx.compose.runtime.rememberUpdatedState(playbackSettings.speed)
     val activePlayingState by androidx.compose.runtime.rememberUpdatedState(playerState.isPlaying)
     var discoveryNetwork by remember { mutableStateOf<LanHandoffNetworkV2?>(null) }
@@ -954,7 +955,8 @@ fun FullscreenPlayerScreenV2(
                 warmupSlot = feedState.playerSnapshot.warmupKey,
                 activeFirstFrameRendered = feedState.playerSnapshot.activeFirstFrameRendered,
                 warmupFirstFrameRendered = feedState.playerSnapshot.warmupFirstFrameRendered,
-                coreRangeCacheLimitMiB = playbackSettings.profileFor(playbackSettings.activeNetworkIsWifi).coreRangeCacheLimitMiB,
+                coreRangeCacheLimitMiB = playbackLabState.activeConfig.coreRangeCacheLimitMiB,
+                cacheEngine = playbackLabState.activeConfig.cacheEngine,
                 onReadPlaybackLabStats = { viewModel.playbackLabStats() },
                 modifier = Modifier.align(Alignment.TopStart).padding(start = 8.dp, top = 74.dp),
             )

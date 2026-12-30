@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beixiaoguo.player.v2.LivePlaybackMetricsV2
 import com.beixiaoguo.player.v2.PlaybackPosition
+import com.beixiaoguo.player.v2.CacheEngineMode
 import com.beixiaoguo.player.v2.PlaybackLabStats
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -60,6 +61,7 @@ fun PlaybackStatsOverlayV2(
     activeFirstFrameRendered: Boolean,
     warmupFirstFrameRendered: Boolean,
     coreRangeCacheLimitMiB: Int,
+    cacheEngine: CacheEngineMode,
     onReadPlaybackLabStats: () -> PlaybackLabStats,
     modifier: Modifier = Modifier,
 ) {
@@ -150,10 +152,12 @@ fun PlaybackStatsOverlayV2(
         StatsValueRowV2("Dropped frames", snapshot.droppedFrames.toString())
         StatsValueRowV2("主槽首帧", if (activeFirstFrameRendered) "已呈现" else "等待首帧")
         StatsValueRowV2("副槽首帧", if (warmupFirstFrameRendered) "已预热" else if (warmupSlot.isBlank()) "空闲" else "预热中")
-        StatsValueRowV2(
-            "Core Range",
-            (if (coreRangeCacheLimitMiB <= 0) "关闭" else "$coreRangeCacheLimitMiB MiB / 流"),
-        )
+        if (cacheEngine == CacheEngineMode.CORE_DIRECT) {
+            StatsValueRowV2(
+                "Rust Core Range",
+                if (coreRangeCacheLimitMiB <= 0) "关闭" else "$coreRangeCacheLimitMiB MiB / 流",
+            )
+        }
         labStats?.let { stats ->
             fun bytes(value: Long): String = when {
                 value >= 1024L * 1024L * 1024L -> String.format(Locale.ROOT, "%.2f GiB", value / (1024.0 * 1024.0 * 1024.0))
@@ -162,13 +166,14 @@ fun PlaybackStatsOverlayV2(
                 else -> "$value B"
             }
             StatsValueRowV2("资源预解析", "${stats.resourceCacheEntries} 项 · ${bytes(stats.resourceCacheBytesEstimate)}")
-            StatsValueRowV2("RAM 视频缓存", "${bytes(stats.memoryCachedBytes)} 已缓存 / ${bytes(stats.memoryEffectiveBudgetBytes)} 预算")
-            StatsValueRowV2("RAM 占用 / 命中", "${bytes(stats.memoryAllocatedBytes)} · ${bytes(stats.memoryHitBytes)} 命中")
-            StatsValueRowV2("RAM 缓存剧集", "${stats.memoryCachedEpisodes} 集 · 首页 ${stats.homeFeedWarmedWorks} 部已预热")
-            StatsValueRowV2("闪存视频缓存", "${bytes(stats.diskUsedBytes)} / ${bytes(stats.diskLimitBytes)} · ${if (stats.diskCacheInitialized) "已启用" else "未初始化"}")
-            StatsValueRowV2("闪存读取命中", bytes(stats.diskHitBytes))
-            StatsValueRowV2("正文预取", bytes(stats.prefetchedBytes))
-            StatsValueRowV2("闪存状态", stats.diskStatus)
+            if (cacheEngine == CacheEngineMode.DIRECT_RAM) {
+                StatsValueRowV2("DirectRAM 已缓存", "${bytes(stats.memoryCachedBytes)} / ${bytes(stats.memoryEffectiveBudgetBytes)} 预算")
+                StatsValueRowV2("堆外占用 / 命中", "${bytes(stats.memoryAllocatedBytes)} · ${bytes(stats.memoryHitBytes)} 命中")
+                StatsValueRowV2("RAM 缓存剧集", "${stats.memoryCachedEpisodes} 集")
+                StatsValueRowV2("闪存视频缓存", "${bytes(stats.diskUsedBytes)} / ${bytes(stats.diskLimitBytes)}")
+                StatsValueRowV2("正文预取", bytes(stats.prefetchedBytes))
+                StatsValueRowV2("闪存状态", stats.diskStatus)
+            }
             StatsValueRowV2("设备物理内存", "${bytes(stats.deviceAvailableMemoryBytes)} 可用 / ${bytes(stats.deviceTotalMemoryBytes)} 总计")
         }
     }
