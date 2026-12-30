@@ -26,6 +26,35 @@ class PlaybackOrchestrator(
     override val uiState = mutableUiState.asStateFlow()
     override val position = mutablePosition.asStateFlow()
 
+    /**
+     * Resolves using the requested quality first, then falls back to Core's automatic
+     * best-stream selection only when strict quality filtering finds no compatible stream.
+     */
+    suspend fun prepareEpisodePreferred(
+        episodeId: String,
+        preferredQuality: String = "",
+        preferredCodecs: List<String>? = null,
+        updateForegroundState: Boolean = true,
+    ): PreparedMediaStream {
+        val normalizedQuality = preferredQuality.trim().take(80)
+        return try {
+            prepareEpisode(
+                episodeId = episodeId,
+                optionsJson = Media3CodecCapabilitiesV2.playbackOptionsJson(normalizedQuality, preferredCodecs),
+                updateForegroundState = updateForegroundState,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (normalizedQuality.isBlank() || !isNoCompatibleStreamError(error)) throw error
+            prepareEpisode(
+                episodeId = episodeId,
+                optionsJson = Media3CodecCapabilitiesV2.playbackOptionsJson("", preferredCodecs),
+                updateForegroundState = updateForegroundState,
+            )
+        }
+    }
+
     suspend fun prepareEpisode(
         episodeId: String,
         optionsJson: String = "{}",
@@ -115,6 +144,16 @@ class PlaybackOrchestrator(
 
     fun updateUiState(transform: (PlaybackUiState) -> PlaybackUiState) {
         mutableUiState.value = transform(mutableUiState.value)
+    }
+}
+
+internal fun isNoCompatibleStreamError(error: Throwable): Boolean {
+    return generateSequence(error) { it.cause }.take(6).any { cause ->
+        val message = cause.message.orEmpty().lowercase(java.util.Locale.ROOT)
+        message.contains("no_compatible_stream") ||
+            message.contains("nocompatiblestream") ||
+            message.contains("no compatible") ||
+            message.contains("did not select a playable stream")
     }
 }
 

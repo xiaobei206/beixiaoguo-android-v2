@@ -65,6 +65,13 @@ class MainActivity : ComponentActivity() {
             val status = intent.getIntExtra(AppUpdater.EXTRA_INSTALL_STATUS, PackageInstaller.STATUS_FAILURE)
             val message = intent.getStringExtra(AppUpdater.EXTRA_INSTALL_MESSAGE).orEmpty()
             val info = updateInfoForCurrentState() ?: return
+            val currentState = updateUiState
+            if (currentState !is UpdateUiState.Installing &&
+                currentState !is UpdateUiState.AwaitingConfirmation &&
+                currentState !is UpdateUiState.Failed
+            ) return
+            val expectedSessionId = currentInstallSessionId()
+            if (expectedSessionId != null && sessionId >= 0 && sessionId != expectedSessionId) return
             when (status) {
                 PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                     updateUiState = if (sessionId >= 0) UpdateUiState.AwaitingConfirmation(info, sessionId)
@@ -383,6 +390,8 @@ class MainActivity : ComponentActivity() {
                 } else if (manual) {
                     Toast.makeText(this@MainActivity, "当前已是最新稳定版", Toast.LENGTH_SHORT).show()
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 if (manual) Toast.makeText(
                     this@MainActivity,
@@ -427,7 +436,12 @@ class MainActivity : ComponentActivity() {
             try {
                 updateUiState = UpdateUiState.Downloading(info, 0)
                 val apk = AppUpdater.download(this@MainActivity, info) { progress ->
-                    runOnUiThread { updateUiState = UpdateUiState.Downloading(info, progress) }
+                    runOnUiThread {
+                        val current = updateUiState
+                        if (current is UpdateUiState.Downloading && current.info == info) {
+                            updateUiState = UpdateUiState.Downloading(info, progress)
+                        }
+                    }
                 }
                 updateUiState = UpdateUiState.Installing(info)
                 val sessionId = withContext(Dispatchers.IO) { AppUpdater.install(this@MainActivity, apk) }

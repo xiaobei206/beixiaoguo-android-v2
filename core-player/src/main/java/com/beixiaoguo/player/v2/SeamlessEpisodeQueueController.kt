@@ -114,9 +114,9 @@ class SeamlessEpisodeQueueController(
 
             val requestedQuality = preferredQualityProvider().substringBefore(" · ").trim()
             val nextMedia = try {
-                orchestrator.prepareEpisode(
+                orchestrator.prepareEpisodePreferred(
                     episodeId = nextEpisode.id,
-                    optionsJson = Media3CodecCapabilitiesV2.playbackOptionsJson(quality = requestedQuality),
+                    preferredQuality = requestedQuality,
                     updateForegroundState = false,
                 )
             } catch (cancelled: CancellationException) {

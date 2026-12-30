@@ -519,13 +519,13 @@ private fun TvShelfV2(
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Text(title, color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(cards.take(24), key = { it.hardKey }) { card ->
+            itemsIndexed(cards.take(24), key = { _, card -> card.hardKey }) { index, card ->
                 TvShelfCardV2(
                     card = card,
                     favorite = card.hardKey in state.favoriteKeys,
                     following = card.hardKey in state.followingKeys,
                     onOpen = { onOpen(card) },
-                    rank = if (title.contains("榜")) cards.indexOf(card) + 1 else null,
+                    rank = if (title.contains("榜")) index + 1 else null,
                     onPlay = { onPlay(card) },
                     onToggleFavorite = { viewModel.toggleFavorite(card) },
                     onToggleFollowing = { viewModel.toggleFollowing(card) },
@@ -621,7 +621,7 @@ private fun TvImmersivePlayerOverlay(
     }
 
     LaunchedEffect(controlsVisible, diagnosticsVisible, episodesVisible, episodePickerVisible, qualityPickerVisible, speedPickerVisible, state.selectedCard?.hardKey) {
-        if (diagnosticsVisible || episodesVisible || episodePickerVisible || qualityPickerVisible || speedPickerVisible) {
+        if (diagnosticsVisible || episodePickerVisible || qualityPickerVisible || speedPickerVisible) {
             return@LaunchedEffect
         }
         if (controlsVisible) {

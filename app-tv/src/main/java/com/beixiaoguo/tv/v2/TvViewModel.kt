@@ -129,13 +129,21 @@ class TvViewModel(
                 }
                 if (!snapshot.autoPlayNext || autoNextHandledKey == handled) return
                 autoNextHandledKey = handled
+                val expectedGeneration = playGeneration
                 viewModelScope.launch {
                     val nextIndex = ((snapshot.selectedEpisodeIndex + 1) until detail.episodes.size)
                         .firstOrNull { detail.episodes[it].playable }
                     if (nextIndex != null) {
                         playEpisode(nextIndex)
                     } else {
-                        val seasons = runCatching { catalog.getSeriesSeasons(card.id) }.getOrDefault(emptyList())
+                        val seasons = try {
+                            catalog.getSeriesSeasons(card.id)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                        if (playGeneration != expectedGeneration) return@launch
                         val currentSeasonIndex = seasons.indexOfFirst { it.seriesId == card.id }
                         val nextSeason = if (currentSeasonIndex >= 0) seasons.getOrNull(currentSeasonIndex + 1) else null
                         if (nextSeason != null) {
@@ -488,9 +496,9 @@ class TvViewModel(
                 )
                 val preferred = libraryStore.playbackSettings.value.preferredVariantLabel.trim()
                 val requestedQuality = preferred.substringBefore(" · ").trim()
-                val media = playback.prepareEpisode(
-                    episode.id,
-                    Media3CodecCapabilitiesV2.playbackOptionsJson(quality = requestedQuality),
+                val media = playback.prepareEpisodePreferred(
+                    episodeId = episode.id,
+                    preferredQuality = requestedQuality,
                     updateForegroundState = false,
                 )
                 resolved = media
@@ -616,9 +624,10 @@ class TvViewModel(
                 val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
                 val quality = target.definition.ifBlank { target.quality }
                 val codecs = target.codec.takeIf { it.isNotBlank() }?.let(::listOf)
-                val replacement = playback.prepareEpisode(
-                    oldMedia.episodeId,
-                    Media3CodecCapabilitiesV2.playbackOptionsJson(quality, codecs),
+                val replacement = playback.prepareEpisodePreferred(
+                    episodeId = oldMedia.episodeId,
+                    preferredQuality = quality,
+                    preferredCodecs = codecs,
                     updateForegroundState = false,
                 )
                 resolved = replacement
@@ -708,9 +717,10 @@ class TvViewModel(
             try {
                 val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
                 val quality = oldMedia.definition
-                val fallback = playback.prepareEpisode(
-                    oldMedia.episodeId,
-                    Media3CodecCapabilitiesV2.playbackOptionsJson(quality, listOf("h264")),
+                val fallback = playback.prepareEpisodePreferred(
+                    episodeId = oldMedia.episodeId,
+                    preferredQuality = quality,
+                    preferredCodecs = listOf("h264"),
                     updateForegroundState = false,
                 )
                 resolved = fallback

@@ -116,6 +116,21 @@ class PlayerViewModel(
         return prepared
     }
 
+    suspend fun prepareEpisodePreferred(
+        episodeId: String,
+        preferredQuality: String = "",
+        preferredCodecs: List<String>? = null,
+    ): PreparedMediaStream {
+        val prepared = playback.prepareEpisodePreferred(
+            episodeId = episodeId,
+            preferredQuality = preferredQuality,
+            preferredCodecs = preferredCodecs,
+            updateForegroundState = false,
+        )
+        registerPreparedStream(prepared)
+        return prepared
+    }
+
     /** Register stream metadata resolved by Core or inserted into the seamless queue. */
     fun registerPreparedStream(media: PreparedMediaStream) {
         episodeByStreamId[media.streamId] = media.episodeId
@@ -250,7 +265,7 @@ class PlayerViewModel(
             val quality = target.definition.ifBlank { target.quality }
             val codecs = target.codec.takeIf { it.isNotBlank() }?.let(::listOf)
             val replacement = try {
-                prepareEpisode(current.episodeId, Media3CodecCapabilitiesV2.playbackOptionsJson(quality, codecs))
+                prepareEpisodePreferred(current.episodeId, quality, codecs)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -295,9 +310,10 @@ class PlayerViewModel(
             try {
                 val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
                 val quality = previous.definition
-                val fallback = prepareEpisode(
-                    episodeId,
-                    Media3CodecCapabilitiesV2.playbackOptionsJson(quality, listOf("h264")),
+                val fallback = prepareEpisodePreferred(
+                    episodeId = episodeId,
+                    preferredQuality = quality,
+                    preferredCodecs = listOf("h264"),
                 )
                 if (token != replacementGeneration || !pool.isActiveBinding(key, oldStreamId)) {
                     if (fallback.streamId != oldStreamId) runCatching { releaseMediaStream(fallback.streamId) }

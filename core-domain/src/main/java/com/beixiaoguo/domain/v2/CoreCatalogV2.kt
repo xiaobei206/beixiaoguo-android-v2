@@ -45,7 +45,7 @@ class CoreCatalogV2(
 
     /** Kept for integrations that explicitly require Core's raw JSON response. */
     suspend fun search(query: String, cursor: String = "", pageSize: Int = 20): String =
-        gateway.searchCatalog(query, cursor, pageSize.coerceIn(1, 100))
+        gateway.searchCatalog(query, cursor, pageSize.coerceIn(1, 50))
 
     /** Raw ShortRank payload for its own dynamic contents/boards taxonomy. */
     suspend fun shortRankRawJson(content: String, board: String = "", cursor: String = ""): String =

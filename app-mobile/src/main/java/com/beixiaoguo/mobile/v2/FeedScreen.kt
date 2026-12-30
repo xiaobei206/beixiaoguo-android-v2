@@ -115,7 +115,7 @@ fun FeedScreen(
     var resumeAfterFeedScrub by remember { mutableStateOf(false) }
     var feedScrubbing by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.selectedChannel, state.cards.firstOrNull()?.hardKey) {
+    LaunchedEffect(state.selectedChannel, state.listRevision) {
         pagerRestored = false
         if (state.cards.isNotEmpty()) {
             val target = state.currentIndex.coerceIn(0, state.cards.lastIndex)

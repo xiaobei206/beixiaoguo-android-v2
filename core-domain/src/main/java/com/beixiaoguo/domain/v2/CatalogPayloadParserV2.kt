@@ -171,7 +171,8 @@ object CatalogPayloadParserV2 {
                     "episodes_count", "total_episodes", "serial_count"),
                 sourceId = sourceId,
                 online = firstText(itemRows, "online", "online_status", "onlineStatus", "status"),
-                publishAt = firstText(itemRows, "publish_at", "publishAt", "publish_date", "publishDate", "date"),
+                publishAt = firstText(itemRows, "publish_at", "publishAt", "publish_date", "publishDate", "date")
+                    .takeUnless { it.startsWith("0001-01-01") }.orEmpty(),
                 heat = firstText(itemRows, "search_score", "searchScore", "heat", "heat_value", "heatValue",
                     "score", "play_count", "playCount", "rec_text", "recText", "card_tips", "cardTips"),
                 note = firstText(itemRows, "note", "status_text", "statusText", "tag", "tag_text"),

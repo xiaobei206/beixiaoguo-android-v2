@@ -207,8 +207,10 @@ internal class RamCachingDataSource(
         parseTotalLengthFromContentRange(source.responseHeaders)?.let{total->
             cache.setResourceLength(resourceKey,scopeKey,total)
             if(remaining==C.LENGTH_UNSET.toLong())remaining=(total-position).coerceAtLeast(0L)
-        }?:if(original.length==C.LENGTH_UNSET.toLong()&&len!=C.LENGTH_UNSET.toLong()){
-            if(remaining==C.LENGTH_UNSET.toLong())remaining=len
+        }?:if(len!=C.LENGTH_UNSET.toLong()&&(
+            original.length==C.LENGTH_UNSET.toLong()||(position==0L&&len<original.length)
+        )){
+            if(remaining==C.LENGTH_UNSET.toLong()||len<remaining)remaining=len
             cache.setResourceLength(resourceKey,scopeKey,position+len)
         }else Unit
         return source

@@ -296,6 +296,7 @@ fun FullscreenPlayerScreenV2(
     var searchResults by remember { mutableStateOf<List<WorkCardV2>>(emptyList()) }
     var searchLoading by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf("") }
+    var inPlayerSearchSeq by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var hotSearchTerms by remember { mutableStateOf<List<String>>(emptyList()) }
     var searchSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     var seriesSeasons by remember(session.card.id) { mutableStateOf(emptyList<SeriesSeasonV2>()) }
@@ -509,14 +510,24 @@ fun FullscreenPlayerScreenV2(
     fun runInPlayerSearch(term: String = searchQuery) {
         val normalized = term.trim()
         if (normalized.isBlank()) return
+        val requestSeq = ++inPlayerSearchSeq
         searchQuery = normalized
         searchLoading = true
         searchError = ""
         scope.launch {
-            runCatching { catalog.searchPage(normalized) }
-                .onSuccess { searchResults = it.items.take(30) }
-                .onFailure { searchError = "搜索失败：" + it.javaClass.simpleName; searchResults = emptyList() }
-            searchLoading = false
+            try {
+                val page = catalog.searchPage(normalized)
+                if (requestSeq == inPlayerSearchSeq) searchResults = page.items.take(30)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (requestSeq == inPlayerSearchSeq) {
+                    searchError = "搜索失败：" + failure.javaClass.simpleName
+                    searchResults = emptyList()
+                }
+            } finally {
+                if (requestSeq == inPlayerSearchSeq) searchLoading = false
+            }
         }
     }
 
@@ -528,12 +539,23 @@ fun FullscreenPlayerScreenV2(
         if (searchQuery.isBlank()) {
             searchSuggestions = emptyList()
             if (hotSearchTerms.isEmpty()) {
-                hotSearchTerms = runCatching { parseHotSearchTermsInPlayerV2(catalog.hotSearchJson()) }.getOrDefault(emptyList())
+                hotSearchTerms = try {
+                    parseHotSearchTermsInPlayerV2(catalog.hotSearchJson())
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
             }
         } else {
             delay(220L)
-            searchSuggestions = runCatching { parseSuggestionTermsInPlayerV2(catalog.searchSuggestionsJson(searchQuery)) }
-                .getOrDefault(emptyList())
+            searchSuggestions = try {
+                parseSuggestionTermsInPlayerV2(catalog.searchSuggestionsJson(searchQuery))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                emptyList()
+            }
         }
     }
 
@@ -608,7 +630,22 @@ fun FullscreenPlayerScreenV2(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("正片播放失败：${fullscreenError.take(160)}", color = Color(0xFFFFB4AB))
-                Button(onClick = { onPlayEpisode(session.episodeIndex) }) { Text("重试当前集") }
+                Button(onClick = {
+                    onPlayEpisode(feedState.failedFullscreenEpisodeIndex ?: session.episodeIndex)
+                }) { Text(if (feedState.failedFullscreenEpisodeIndex != null) "重试该集" else "重试当前集") }
+            }
+        } else if (feedState.fullscreenNotice.isNotBlank()) {
+            androidx.compose.material3.Surface(
+                modifier = Modifier.align(Alignment.Center),
+                color = Color(0xDD111116),
+                contentColor = Color.White,
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text(
+                    feedState.fullscreenNotice,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    fontSize = 14.sp,
+                )
             }
         }
         if (danmakuEnabled && danmaku.isNotEmpty()) {
@@ -897,7 +934,7 @@ fun FullscreenPlayerScreenV2(
                                                     seekCaptureJob = scope.launch {
                                                         delay(75L)
                                                         val frame = runCatching { texture.getBitmap(captureWidth, captureHeight) }.getOrNull()
-                                                        if (isSeeking && frame != null) seekPreviewBitmap = frame
+                                                        if (isSeeking && frame != null) seekPreviewBitmap = frame else frame?.recycle()
                                                     }
                                                 }
                                             }
@@ -1020,7 +1057,7 @@ fun FullscreenPlayerScreenV2(
                         }
                     }
                     if (isLandscape || touchLocked || rotationPolicy?.locked == true) androidx.compose.material3.IconButton(onClick = {
-                        val locked = rotationPolicy?.toggleLock() ?: !touchLocked
+                        val locked = rotationPolicy?.setLocked(!touchLocked) ?: !touchLocked
                         touchLocked = locked
                     }) {
                         Icon(

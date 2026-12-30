@@ -412,6 +412,8 @@ fun SearchScreenV2(
                 if (hotBoards.isEmpty() && fallbackHotTerms.isEmpty()) {
                     primaryFailure = "热搜接口未识别到榜单（${CatalogPayloadParserV2.summarizePayloadSchema(hotRaw)}）"
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (failure: Exception) {
                 primaryFailure = "热搜榜加载失败：${safeCatalogFailureSummary(failure)}"
                 hotBoards = emptyList()
@@ -598,7 +600,7 @@ fun SearchScreenV2(
                 }
                 if (hotBoards.size > 1) fullLine("hot-board-tabs") {
                     FilterChipRow(selectedIndex = selectedHotBoard, horizontalPadding = 0.dp) {
-                        itemsIndexed(hotBoards, key = { _, board -> board.name }) { index, board ->
+                        itemsIndexed(hotBoards, key = { index, board -> "${index}:${board.name}" }) { index, board ->
                             FilterChipPill(board.name, selectedHotBoard == index) { selectedHotBoard = index }
                         }
                     }

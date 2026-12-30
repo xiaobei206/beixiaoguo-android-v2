@@ -134,7 +134,15 @@ fun MobileShellV2(
             detailError = ""
             try {
                 detail = catalog.getSeriesDetailModel(card)
-                seasons = runCatching { catalog.getSeriesSeasons(card.id) }.getOrDefault(emptyList())
+                seasons = try {
+                    catalog.getSeriesSeasons(card.id)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 detail = null
                 detailError = "详情加载失败（" + error.javaClass.simpleName + "）"
