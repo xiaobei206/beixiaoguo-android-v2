@@ -37,6 +37,7 @@ class PlayerViewModel(
     val applicationContext: Context get() = pool.applicationContext
 
     fun playbackLabStats(): PlaybackLabStats = pool.playbackLabStats()
+    fun hasCachedWorkStartBytes(workId: String): Boolean = pool.hasCachedWorkStartBytes(workId)
     fun clearMediaRamCache() = pool.clearMediaRamCache()
     fun clearMediaDiskCache() = pool.clearMediaDiskCache()
     fun updateFeedCacheWindow(keepWorkIds: Set<String>, unlimitedBack: Boolean) =
