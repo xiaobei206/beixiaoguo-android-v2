@@ -2,6 +2,8 @@
 
 package com.beixiaoguo.mobile.v2.ui
 
+import com.beixiaoguo.mobile.v2.safeCatalogFailureSummary as safeCatalogFailureSummaryCore
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -735,19 +737,8 @@ private fun parseRankContentGroupsV2(raw: String): List<RankContentGroupV2> {
     return output.values.toList()
 }
 
-internal fun safeCatalogFailureSummary(failure: Throwable): String {
-    val detail = failure.message.orEmpty()
-        .replace(Regex("""https?://[^\s"'<>]+"""), "[链接已隐藏]")
-        .replace(Regex("""(?i)Bearer\s+[^\s,}]+"""), "Bearer [已隐藏]")
-        .replace(Regex("""(?i)(authorization|cookie|token|signature|key_material)\s*[:=]\s*[^\s,}]+""")) {
-            "${it.groupValues[1]}=[已隐藏]"
-        }
-        .replace(Regex("[\r\n\t]+"), " ")
-        .trim()
-        .take(140)
-    return if (detail.isBlank()) failure.javaClass.simpleName
-    else "${failure.javaClass.simpleName}: $detail"
-}
+internal fun safeCatalogFailureSummary(failure: Throwable): String =
+    safeCatalogFailureSummaryCore(failure)
 
 private fun parseHotSearchTermsV2(raw: String): List<String> = CatalogPayloadParserV2.parseHotTerms(raw)
 private fun parseSuggestionTermsV2(raw: String): List<String> = CatalogPayloadParserV2.parseHotTerms(raw, "suggestions")
