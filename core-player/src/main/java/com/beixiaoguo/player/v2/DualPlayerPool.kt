@@ -8,7 +8,6 @@ import android.media.MediaFormat
 import android.os.SystemClock
 import android.view.TextureView
 import android.app.ActivityManager
-import android.content.Context
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
