@@ -106,7 +106,7 @@ internal fun PlaybackLabDialogV2(
                     suppressControlsOnAutoNext = legacy.suppressControlsOnAutoNext,
                 ).normalized()
                 labStore.update(migrated, forWifi = wifi)
-            }}
+            }
         }
     }
     LaunchedEffect(onReadPlaybackLabStats) {
