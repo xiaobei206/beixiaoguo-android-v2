@@ -159,11 +159,11 @@ private fun MineMenuSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+        Modifier.fillMaxWidth().height(44.dp).clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(label, maxLines = 1)
+        Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
         Spacer(Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
@@ -314,8 +314,9 @@ fun MineScreenV2(
                     Icon(Icons.Filled.MoreVert, contentDescription = "更多")
                 }
                 DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                    DropdownMenuItem(text = { Text("播放实验室") }, onClick = { menuExpanded = false; settingsDialog = true })
+                    DropdownMenuItem(modifier = Modifier.height(46.dp), text = { Text("播放实验室") }, onClick = { menuExpanded = false; settingsDialog = true })
                     DropdownMenuItem(
+                        modifier = Modifier.height(46.dp),
                         text = { Text("主题外观：${themeMode.label}") },
                         onClick = {
                             val next = when (themeMode) {
@@ -327,7 +328,7 @@ fun MineScreenV2(
                             menuExpanded = false
                         },
                     )
-                    DropdownMenuItem(text = { Text("检查更新") }, onClick = { menuExpanded = false; onCheckUpdate() })
+                    DropdownMenuItem(modifier = Modifier.height(46.dp), text = { Text("检查更新") }, onClick = { menuExpanded = false; onCheckUpdate() })
                     MineMenuSwitchRow(
                         label = "局域网接力",
                         checked = handoffEnabled,
@@ -338,14 +339,14 @@ fun MineScreenV2(
                         checked = diagnosticsEnabled,
                         onCheckedChange = { onDiagnosticsEnabledChange(it); menuExpanded = false },
                     )
-                    DropdownMenuItem(text = { Text("诊断与日志中心") }, onClick = {
+                    DropdownMenuItem(modifier = Modifier.height(46.dp), text = { Text("诊断与日志中心") }, onClick = {
                         menuExpanded = false
                         scope.launch { diagnosticReport = runCatching { viewModel.buildDiagnosticsReport() }.getOrElse { "诊断生成失败：" + it.javaClass.simpleName }; diagnosticsVisible = true }
                     })
-                    DropdownMenuItem(text = { Text("诊断收件箱") }, onClick = { menuExpanded = false; inboxVisible = true })
-                    DropdownMenuItem(text = { Text("数据备份与恢复") }, onClick = { menuExpanded = false; backupDialog = true })
-                    DropdownMenuItem(text = { Text("更换匿名设备…") }, onClick = { menuExpanded = false; resetConfirm = true })
-                    DropdownMenuItem(text = { Text("关于贝小果") }, onClick = { menuExpanded = false; aboutDialog = true })
+                    DropdownMenuItem(modifier = Modifier.height(46.dp), text = { Text("诊断收件箱") }, onClick = { menuExpanded = false; inboxVisible = true })
+                    DropdownMenuItem(modifier = Modifier.height(46.dp), text = { Text("数据备份与恢复") }, onClick = { menuExpanded = false; backupDialog = true })
+                    DropdownMenuItem(modifier = Modifier.height(46.dp), text = { Text("更换匿名设备…") }, onClick = { menuExpanded = false; resetConfirm = true })
+                    DropdownMenuItem(modifier = Modifier.height(46.dp), text = { Text("关于贝小果") }, onClick = { menuExpanded = false; aboutDialog = true })
                 }
             }
         },

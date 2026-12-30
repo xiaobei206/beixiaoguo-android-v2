@@ -62,8 +62,9 @@ internal fun AboutDialogV2(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 AboutInfoRowV2("应用名称", "贝小果 V2")
+                AboutInfoRowV2("作者", "Edison")
                 AboutInfoRowV2("版本号", "$versionName (${com.beixiaoguo.mobile.v2.BuildConfig.VERSION_CODE})")
                 AboutInfoRowV2("引擎版本", "beixiaoguo-core-rust-v2 · ABI v2")
                 AboutInfoRowV2("应用包名", "com.beixiaoguo.mobile.v2")
