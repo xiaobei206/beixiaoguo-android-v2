@@ -22,6 +22,7 @@ import com.beixiaoguo.player.v2.PlayerPoolSnapshot
 import com.beixiaoguo.player.v2.PreparedMediaStream
 import com.beixiaoguo.player.v2.PlaybackLabStats
 import com.beixiaoguo.player.v2.PlaybackLabStore
+import com.beixiaoguo.player.v2.effectiveCoreRangeCacheBytes
 import com.beixiaoguo.player.v2.EpisodeTransitionMode
 import com.beixiaoguo.player.v2.PlaybackStatus
 import com.beixiaoguo.player.v2.SeamlessEpisodeQueueController
@@ -395,7 +396,7 @@ class FeedViewModel(
             } catch (error: Exception) {
                 mutableState.value = mutableState.value.copy(
                     loading = false,
-                    error = "换一批失败（" + error.javaClass.simpleName + "）",
+                    error = "换一批失败（" + safeCatalogFailureSummary(error) + "）",
                 )
             } finally {
                 refreshInProgress = false
@@ -1175,7 +1176,7 @@ class FeedViewModel(
             .put("rebufferCount", metrics.rebufferCount)
             .put(
                 "coreRangeCacheLimitConfiguredBytes",
-                mutableState.value.playbackSettings.coreRangeCacheLimitMiB.coerceIn(0, 8).toLong() * 1024L * 1024L,
+                effectiveCoreRangeCacheBytes(playbackLabStore.activeConfig),
             )
             .put("coreRangeCacheWarning", mutableState.value.coreRangeCacheWarning)
             .put(
@@ -1204,6 +1205,7 @@ class FeedViewModel(
                     )
                     .put("activeFirstFrame", poolSnap.activeFirstFrameRendered)
                     .put("warmupState", if (poolSnap.warmupFirstFrameRendered) "ready" else if (poolSnap.warmupKey.isBlank()) "idle" else "warming")
+                    .put("lastSwitchLatencyMs", poolSnap.lastSwitchLatencyMs ?: -1L)
                     .put("activePlaybackState", poolSnap.activeState),
             )
             .put("mediaProxyStatus", com.beixiaoguo.player.v2.DiagnosticsSanitizerV2.sanitizeJsonObject(proxyStatus))
@@ -1359,6 +1361,7 @@ class FeedViewModel(
             delay(lab.delaySeconds.coerceIn(0, 60) * 1_000L)
             for (episode in upcoming) {
                 if (!isActive || mutableFullscreenPlayback.value?.media?.streamId != currentStreamId) break
+                if (player.pool.isEpisodeFullyCachedInRam(card.hardKey, episode.index)) continue
                 var media: PreparedMediaStream? = null
                 try {
                     val preferred = libraryStore.playbackSettings.value.preferredVariantLabel.trim()
