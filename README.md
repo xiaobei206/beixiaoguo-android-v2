@@ -13,7 +13,7 @@
 - [ ] M3 TV/接力：TV 页面、播放控制、诊断和接力实现已存在；遥控器焦点、真实播放、双向接力等设备验收尚未形成完整记录。
 - [ ] 发布闭环：确认正式签名 secrets，构建并验证手机/TV 签名 Release，执行安装升级和应用内更新实测。
 
-当前不使用未逐项复核的百分比代表完成率。源码存在、CI 成功、真实设备通过和正式发布是不同状态，必须分别记录。2026-12-30 已将 Core v1.0.3 原生 HTTP 读请求恢复与诊断改进接入播放实验室与 Wi-Fi/移动网络独立配置；手机/TV 开发版本同步升至 `2.0.0-alpha.27` / code `27`。播放手势按 V1/Kaixinguo 实际实现恢复：上/下滑在距离或速度达到阈值时切换分集；上半屏左右滑调亮度、下半屏左右滑调进度；长按临时 2×，按住下滑锁定 2×，锁定后长按上滑解除并恢复原倍速。最新源码及其 CI 结论以与 main HEAD SHA 完全一致的 [Android V2 CI](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/workflows/android-ci.yml) 运行为准。Core 默认动态解析最新稳定正式 Release，验证 GitHub SHA-256 并保留精确 tag/source SHA provenance；正式签名发布从成功 CI artifact 取用精确 Core tag/source SHA，防止构建期间 `latest` 漂移。主动自检现已区分 INFO/WARN/PASS；目录发现失败时会尝试从热搜榜取样验证详情，仍没有样本才跳过依赖该目录的检查。网络切换会重置 Core 连接池，手动重试显示脱敏后的原生 HTTP 阶段；Android 不再叠加另一层通用传输重试。双槽接力、下一集预取、DirectRAM 内存预算及引擎专属设置已更新，但真实设备播放、内存压力与切网行为仍须实测。手机/TV 真机视觉、播放/遥控器/接力验收与签名发布闭环仍需独立确认。当前状态与验收证据见 [docs/README.md](docs/README.md)、[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)、[docs/V1_TO_V2_UI_MIGRATION.md](docs/V1_TO_V2_UI_MIGRATION.md) 和 [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md)。
+当前不使用未逐项复核的百分比代表完成率。源码存在、CI 成功、真实设备通过和正式发布是不同状态，必须分别记录。2026-12-30 已将 Core v1.0.3 原生 HTTP 读请求恢复与诊断改进接入播放实验室与 Wi-Fi/移动网络独立配置；手机/TV 开发版本同步升至 `2.0.0-alpha.28` / code `28`。播放手势按 V1/Kaixinguo 实际实现恢复：上/下滑在距离或速度达到阈值时切换分集；上半屏左右滑调亮度、下半屏左右滑调进度；长按临时 2×，按住下滑锁定 2×，锁定后长按上滑解除并恢复原倍速。最新源码及其 CI 结论以与 main HEAD SHA 完全一致的 [Android V2 CI](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/workflows/android-ci.yml) 运行为准。Core 默认动态解析最新稳定正式 Release，验证 GitHub SHA-256 并保留精确 tag/source SHA provenance；正式签名发布从成功 CI artifact 取用精确 Core tag/source SHA，防止构建期间 `latest` 漂移。主动自检现已区分 INFO/WARN/PASS；目录发现失败时会尝试从热搜榜取样验证详情，仍没有样本才跳过依赖该目录的检查。网络切换会重置 Core 连接池，手动重试显示脱敏后的原生 HTTP 阶段；Android 不再叠加另一层通用传输重试。双槽接力、下一集预取、DirectRAM 内存预算及引擎专属设置已更新，但真实设备播放、内存压力与切网行为仍须实测。手机/TV 真机视觉、播放/遥控器/接力验收与签名发布闭环仍需独立确认。当前状态与验收证据见 [docs/README.md](docs/README.md)、[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)、[docs/V1_TO_V2_UI_MIGRATION.md](docs/V1_TO_V2_UI_MIGRATION.md) 和 [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md)。
 
 ## Core V2 契约
 
@@ -43,3 +43,8 @@ CI 会动态解析最新稳定 Core Release、核验 AAR digest 与 manifest 后
 ## 许可证说明
 
 本仓库自有 Android 源码按 MIT License 提供；Core V2 仓库当前标注 GPL-3.0-only，其 AAR 是单独的第三方依赖。组合 APK 的分发必须另外满足该依赖适用的 GPL 义务，不能把包含该 AAR 的组合产物描述为“仅 MIT 许可”。详见 [DEPENDENCY-LICENSES.md](DEPENDENCY-LICENSES.md)。
+
+
+## 2026-12-30 alpha.28 审计修复
+
+本轮针对 alpha.27 的播放/预取、切槽诊断、目录错误脱敏、网络重连与播放实验室交互完成源码修复，并新增 RAM 整集覆盖、脱敏与 DirectRAM 15 档映射单测。该分支仍需匹配其最终 SHA 的 Android V2 CI 通过；双槽画面、断点续播、真实网络恢复、堆外内存压力与触屏/TV 设备体验必须继续单独实测，不将源码变更视为真机验收。
