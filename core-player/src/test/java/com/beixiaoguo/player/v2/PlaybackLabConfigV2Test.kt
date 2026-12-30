@@ -6,6 +6,53 @@ import org.junit.Test
 
 class PlaybackLabConfigV2Test {
     @Test
+    fun cacheEngineIsPersistedAndStrictlyMutuallyExclusive() {
+        val directRam = PlaybackLabConfig(
+            cacheEngineId = CacheEngineMode.DIRECT_RAM.id,
+            coreRangeCacheLimitMiB = 8,
+            ramCacheEnabled = true,
+            diskModeId = DiskCacheMode.ACTIVE.id,
+        ).normalized()
+        assertEquals(0, directRam.coreRangeCacheLimitMiB)
+        assertTrue(directRam.ramCacheEnabled)
+        assertEquals(CacheEngineMode.DIRECT_RAM.id, PlaybackLabConfig.fromJson(directRam.toJson()).cacheEngineId)
+
+        val coreDirect = PlaybackLabConfig(
+            cacheEngineId = CacheEngineMode.CORE_DIRECT.id,
+            coreRangeCacheLimitMiB = 4,
+            ramCacheEnabled = true,
+            diskModeId = DiskCacheMode.ACTIVE.id,
+            mediaPrefetchEnabled = true,
+            homeColdStartCacheModeId = "metadata_and_starter",
+        ).normalized()
+        assertEquals(4, coreDirect.coreRangeCacheLimitMiB)
+        assertEquals(false, coreDirect.ramCacheEnabled)
+        assertEquals(DiskCacheMode.OFF.id, coreDirect.diskModeId)
+        assertEquals(false, coreDirect.mediaPrefetchEnabled)
+        assertEquals("metadata_only", coreDirect.homeColdStartCacheModeId)
+        val restored = PlaybackLabConfig.fromJson(coreDirect.toJson())
+        assertEquals(CacheEngineMode.CORE_DIRECT.id, restored.cacheEngineId)
+        assertEquals(4, restored.coreRangeCacheLimitMiB)
+        assertEquals(0L, directRam.effectiveCoreRangeCacheLimitBytes)
+        assertEquals(4L * 1024L * 1024L, coreDirect.effectiveCoreRangeCacheLimitBytes)
+    }
+
+    @Test
+    fun flagshipPresetIsDirectRamDualRelayAndZeroDisk() {
+        val flagship = PlaybackLabConfig.forPreset(PlaybackLabPreset.FLAGSHIP).normalized()
+        assertEquals(CacheEngineMode.DIRECT_RAM, flagship.cacheEngine)
+        assertEquals(6144, flagship.ramLimitMiB)
+        assertEquals(0, flagship.coreRangeCacheLimitMiB)
+        assertEquals(EpisodeTransitionMode.DUAL_RELAY.id, flagship.transitionModeId)
+        assertEquals(20, flagship.mediaPrefetchDepth)
+        assertTrue(flagship.mediaPrefetchEnabled)
+        assertEquals(0, flagship.backCacheEpisodes)
+        assertEquals(DiskCacheMode.OFF.id, flagship.diskModeId)
+        assertEquals("metadata_and_starter", flagship.homeColdStartCacheModeId)
+        assertEquals(128, flagship.homeColdStartStarterLimitMiB)
+    }
+
+    @Test
     fun dualRelaySurvivesNormalizationAndJsonRoundTrip() {
         val config = PlaybackLabConfig(
             transitionModeId = EpisodeTransitionMode.DUAL_RELAY.id,

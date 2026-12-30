@@ -16,6 +16,30 @@ enum class DiskCacheMode(val id: String, val title: String, val summary: String)
     }
 }
 
+enum class CacheEngineMode(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val summary: String,
+) {
+    CORE_DIRECT(
+        "core_direct",
+        "Rust 核心直驱",
+        "原生零拷贝 · 省流低占",
+        "仅使用 Rust Core 原生 Range 内存滑窗；关闭 Kotlin RAM 与视频闪存缓存。",
+    ),
+    DIRECT_RAM(
+        "direct_ram",
+        "DirectRAM 引擎",
+        "堆外大内存 · 0 写闪存",
+        "使用 DirectByteBuffer 堆外内存缓存媒体正文；Core Range 自动置 0，避免双份占用。",
+    );
+
+    companion object {
+        fun fromId(id: String): CacheEngineMode = entries.firstOrNull { it.id == id } ?: DIRECT_RAM
+    }
+}
+
 enum class EpisodeTransitionMode(val id: String, val title: String, val summary: String) {
     CLASSIC("classic", "经典切集（默认）", "按播放结束事件切换下一集，兼容性最好。"),
     QUEUE("queue", "队列预排（方案 A）", "单播放器提前预排下一集；媒体仍经 Core V2 代理，不额外缓存媒体正文。"),
@@ -60,8 +84,8 @@ enum class PlaybackLabPreset(
     ),
     FLAGSHIP(
         "flagship", "旗舰性能",
-        "更早准备更多后续集；启用 4 GiB 目标 RAM 预算并关闭视频闪存缓存。",
-        2, 8, 8, 4096, true, DiskCacheMode.OFF.id, 0, true, 0
+        "6 GiB DirectRAM + 方案 B 双核接力 + 0 写闪存；后台预取 20 集并保留首页明文片头。",
+        2, 5, 8, 6144, true, DiskCacheMode.OFF.id, 0, true, 0
     ),
     CUSTOM(
         "custom", "自定义",
@@ -77,6 +101,8 @@ enum class PlaybackLabPreset(
 
 data class PlaybackLabConfig(
     val profileId: String = PlaybackLabPreset.DEFAULT.id,
+    /** Selected engine, persisted independently for mobile data and Wi-Fi. */
+    val cacheEngineId: String = CacheEngineMode.DIRECT_RAM.id,
     /** Core V2 native Range cache cap per stream; 0 disables and 8 MiB is the maximum. */
     val coreRangeCacheLimitMiB: Int = 4,
     /** Per-network preferred quality; blank means automatic best available. */
@@ -112,24 +138,36 @@ data class PlaybackLabConfig(
     val homeColdStartStarterLimitMiB: Int = 64
 ) {
     val profile: PlaybackLabPreset get() = PlaybackLabPreset.fromId(profileId)
+    val cacheEngine: CacheEngineMode get() = CacheEngineMode.fromId(cacheEngineId)
     val diskMode: DiskCacheMode get() = DiskCacheMode.fromId(diskModeId)
+    val effectiveCoreRangeCacheLimitBytes: Long
+        get() = if (cacheEngine == CacheEngineMode.DIRECT_RAM) 0L else coreRangeCacheLimitMiB.coerceIn(0, 8).toLong() * 1024L * 1024L
 
     fun normalized(): PlaybackLabConfig = copy(
         profileId = if (PlaybackLabPreset.values().any { it.id == profileId }) profileId else PlaybackLabPreset.CUSTOM.id,
-        coreRangeCacheLimitMiB = coreRangeCacheLimitMiB.coerceIn(0, 8),
+        cacheEngineId = CacheEngineMode.fromId(cacheEngineId).id,
+        coreRangeCacheLimitMiB = if (cacheEngine == CacheEngineMode.DIRECT_RAM) 0 else coreRangeCacheLimitMiB.coerceIn(0, 8),
         preferredVariantLabel = preferredVariantLabel.trim().take(80),
         delaySeconds = delaySeconds.coerceIn(0, 60),
         // Keep persisted/model range compatible with old configs; FeedViewModel caps actual prewarm depth at 3.
         resourceDepth = resourceDepth.coerceIn(1, 20),
         homeFeedBufferCount = homeFeedBufferCount.coerceIn(0, 8),
         ramLimitMiB = ramLimitMiB.coerceIn(64, 8192),
+        ramCacheEnabled = cacheEngine == CacheEngineMode.DIRECT_RAM && ramCacheEnabled,
+        diskModeId = if (cacheEngine == CacheEngineMode.CORE_DIRECT) DiskCacheMode.OFF.id else DiskCacheMode.fromId(diskModeId).id,
+        diskLimitMiB = if (cacheEngine == CacheEngineMode.CORE_DIRECT) 0 else diskLimitMiB.coerceIn(0, 16 * 1024),
+        mediaPrefetchEnabled = cacheEngine == CacheEngineMode.DIRECT_RAM && mediaPrefetchEnabled,
         homeFeedPrewarmEnabled = homeFeedPrewarmEnabled,
         homeFeedTransitionModeId = if (homeFeedTransitionModeId in setOf("classic", "instant_ram")) homeFeedTransitionModeId else "instant_ram",
         homeFeedMetaDepth = homeFeedMetaDepth.coerceIn(0, 24),
         homeFeedBodyDepth = homeFeedBodyDepth.coerceIn(0, 20),
         homeFeedBodyCapMiB = if (homeFeedBodyCapMiB in setOf(0, 4, 8, 16, 32, 64, 128)) homeFeedBodyCapMiB else 4,
         homeFeedBackCacheWorks = homeFeedBackCacheWorks.coerceIn(0, 20),
-        homeColdStartCacheModeId = if (homeColdStartCacheModeId in setOf("off", "metadata_only", "metadata_and_starter")) homeColdStartCacheModeId else "metadata_only",
+        homeColdStartCacheModeId = when {
+            homeColdStartCacheModeId !in setOf("off", "metadata_only", "metadata_and_starter") -> "metadata_only"
+            cacheEngine == CacheEngineMode.CORE_DIRECT && homeColdStartCacheModeId == "metadata_and_starter" -> "metadata_only"
+            else -> homeColdStartCacheModeId
+        },
         homeColdStartStarterLimitMiB = homeColdStartStarterLimitMiB.coerceIn(8, 256),
         diskModeId = DiskCacheMode.fromId(diskModeId).id,
         diskLimitMiB = diskLimitMiB.coerceIn(0, 16 * 1024),
@@ -143,8 +181,9 @@ data class PlaybackLabConfig(
     )
 
     fun toJson(): JSONObject = JSONObject()
-        .put("schemaVersion", 11)
+        .put("schemaVersion", 12)
         .put("profileId", profileId)
+        .put("cacheEngineId", cacheEngineId)
         .put("coreRangeCacheLimitMiB", coreRangeCacheLimitMiB)
         .put("preferredVariantLabel", preferredVariantLabel)
         .put("settingsMigrationComplete", settingsMigrationComplete)
@@ -181,11 +220,9 @@ data class PlaybackLabConfig(
             val selected = if (preset == PlaybackLabPreset.CUSTOM) PlaybackLabPreset.DEFAULT else preset
             return PlaybackLabConfig(
                 profileId = selected.id,
-                coreRangeCacheLimitMiB = when (selected) {
-                    PlaybackLabPreset.FLAGSHIP -> 8
-                    PlaybackLabPreset.OPTIMIZED -> 6
-                    else -> 4
-                },
+                cacheEngineId = CacheEngineMode.DIRECT_RAM.id,
+                coreRangeCacheLimitMiB = 0,
+
                 prewarmEnabled = true,
                 delaySeconds = selected.delaySeconds,
                 resourceDepth = selected.resourceDepth,
@@ -198,13 +235,14 @@ data class PlaybackLabConfig(
                 prefetchLimitMiB = selected.prefetchLimitMiB,
                 mediaPrefetchDepth = when (selected) {
                     PlaybackLabPreset.OPTIMIZED -> 2
-                    PlaybackLabPreset.FLAGSHIP -> 8
+                    PlaybackLabPreset.FLAGSHIP -> 20
                     else -> 0
                 },
+                transitionModeId = if (selected == PlaybackLabPreset.FLAGSHIP) EpisodeTransitionMode.DUAL_RELAY.id else EpisodeTransitionMode.CLASSIC.id,
                 backCacheEpisodes = when (selected) {
                     PlaybackLabPreset.DEFAULT -> 1
                     PlaybackLabPreset.OPTIMIZED -> 3
-                    PlaybackLabPreset.FLAGSHIP -> 10
+                    PlaybackLabPreset.FLAGSHIP -> 0
                     else -> 1
                 },
                 homeFeedPrewarmEnabled = true,
@@ -233,9 +271,31 @@ data class PlaybackLabConfig(
                     PlaybackLabPreset.FLAGSHIP -> 10
                     else -> 1
                 },
+                homeColdStartCacheModeId = if (selected == PlaybackLabPreset.FLAGSHIP) "metadata_and_starter" else "metadata_only",
+                homeColdStartStarterLimitMiB = if (selected == PlaybackLabPreset.FLAGSHIP) 128 else 64,
+                relayPrerenderFirstFrame = true,
+            ).normalized()
+        }
+
+        /** Three compact one-tap plans for the Rust Core direct engine. */
+        fun forCoreDirectPreset(preset: PlaybackLabPreset): PlaybackLabConfig {
+            val selected = if (preset == PlaybackLabPreset.CUSTOM) PlaybackLabPreset.DEFAULT else preset
+            val rangeMiB = when (selected) {
+                PlaybackLabPreset.DEFAULT -> 2
+                PlaybackLabPreset.OPTIMIZED -> 4
+                PlaybackLabPreset.FLAGSHIP -> 8
+                else -> 4
+            }
+            return forPreset(selected).copy(
+                cacheEngineId = CacheEngineMode.CORE_DIRECT.id,
+                coreRangeCacheLimitMiB = rangeMiB,
+                ramCacheEnabled = false,
+                diskModeId = DiskCacheMode.OFF.id,
+                diskLimitMiB = 0,
+                mediaPrefetchEnabled = false,
+                mediaPrefetchDepth = 0,
                 homeColdStartCacheModeId = "metadata_only",
-                homeColdStartStarterLimitMiB = 64
-            )
+            ).normalized()
         }
 
         fun fromJson(json: JSONObject): PlaybackLabConfig {
@@ -243,6 +303,7 @@ data class PlaybackLabConfig(
             val base = forPreset(PlaybackLabPreset.fromId(id))
             return base.copy(
                 profileId = id,
+                cacheEngineId = json.optString("cacheEngineId", base.cacheEngineId),
                 coreRangeCacheLimitMiB = json.optInt("coreRangeCacheLimitMiB", base.coreRangeCacheLimitMiB),
                 preferredVariantLabel = json.optString("preferredVariantLabel", base.preferredVariantLabel),
                 settingsMigrationComplete = json.optBoolean("settingsMigrationComplete", base.settingsMigrationComplete),
@@ -349,7 +410,7 @@ class PlaybackLabStore(context: Context) {
         runCatching {
             file.parentFile?.mkdirs()
             val json = JSONObject()
-                .put("schemaVersion", 9)
+                .put("schemaVersion", 10)
                 .put("mobileConfig", current.mobileConfig.toJson())
                 .put("wifiConfig", current.wifiConfig.toJson())
             val tmp = File(file.parentFile, file.name + ".tmp")

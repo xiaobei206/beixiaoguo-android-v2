@@ -136,10 +136,19 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     }
 
     fun configure(next: PlaybackLabConfig) {
-        config = next.normalized()
-        evictor.updateMaxBytes(config.diskLimitMiB.toLong() * MIB)
-        refreshRamBudget(forceApply=true)
-        if(activeScopeWorkId.isNotBlank()&&activeScopeIndex>=0)ramCache.setActiveEpisode(activeScopeWorkId,activeScopeIndex,config.backCacheEpisodes,effectiveForwardCacheEpisodes())
+        val normalized = next.normalized()
+        val engineChanged = config.cacheEngine != normalized.cacheEngine
+        config = normalized
+        evictor.updateMaxBytes(if (config.cacheEngine == CacheEngineMode.DIRECT_RAM) config.diskLimitMiB.toLong() * MIB else 0L)
+        if (config.cacheEngine == CacheEngineMode.CORE_DIRECT || engineChanged) {
+            // configure(0) clears all Kotlin off-heap chunks. Core-direct must never
+            // retain or serve a second copy of the stream in this process-local cache.
+            ramCache.configure(0L)
+        }
+        refreshRamBudget(forceApply = true)
+        if (config.cacheEngine == CacheEngineMode.DIRECT_RAM && activeScopeWorkId.isNotBlank() && activeScopeIndex >= 0) {
+            ramCache.setActiveEpisode(activeScopeWorkId, activeScopeIndex, config.backCacheEpisodes, effectiveForwardCacheEpisodes())
+        }
     }
 
     fun setActiveEpisode(workId:String,episodeIndex:Int,backCacheEpisodes:Int,forwardCacheEpisodes:Int=effectiveForwardCacheEpisodes()){
@@ -308,6 +317,7 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     }
 
     private fun shouldUseDisk(): Boolean =
+        config.cacheEngine == CacheEngineMode.DIRECT_RAM &&
         diskError.isBlank() && config.diskLimitMiB > 0 && when (config.diskMode) {
             DiskCacheMode.OFF -> false
             DiskCacheMode.ACTIVE -> true
