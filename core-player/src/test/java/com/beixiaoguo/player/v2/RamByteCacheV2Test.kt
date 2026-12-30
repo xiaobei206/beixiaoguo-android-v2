@@ -8,7 +8,13 @@ import androidx.media3.datasource.TransferListener
 import java.io.IOException
 import org.junit.Assert.*
 import org.junit.Test
-class RamByteCacheTest{class RamByteCacheTest{
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35])
+class RamByteCacheTest {
  @Test fun directBuffersAndExactCoverage(){
   val c=RamByteCache(16);c.configure(128);c.put("r","w#0",4,"abcd".toByteArray(),0,4);c.put("r","w#0",8,"efgh".toByteArray(),0,4)
   assertTrue(c.usesDirectBuffers());val b=ByteArray(8);assertEquals(8,c.read("r","w#0",4,b,0,8));assertArrayEquals("abcdefgh".toByteArray(),b);assertEquals(0,c.read("r","w#0",3,b,0,1))
