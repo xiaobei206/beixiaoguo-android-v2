@@ -28,8 +28,8 @@ class PlaybackMediaCacheV2Test {
     @Test
     fun largeMemoryBudgetUses35PercentTotalAnd60PercentAvailableCaps() {
         val gib = 1024L * 1024L * 1024L
-        assertEquals(5_600L * 1024L * 1024L, computeEffectiveRamBudgetBytes(8L * gib, 16L * gib, 10L * gib, true))
-        assertEquals(2_400L * 1024L * 1024L, computeEffectiveRamBudgetBytes(8L * gib, 24L * gib, 4L * gib, true))
+        assertEquals(16L * gib * 35L / 100L, computeEffectiveRamBudgetBytes(8L * gib, 16L * gib, 10L * gib, true))
+        assertEquals(4L * gib * 60L / 100L, computeEffectiveRamBudgetBytes(8L * gib, 24L * gib, 4L * gib, true))
     }
 
     @Test
