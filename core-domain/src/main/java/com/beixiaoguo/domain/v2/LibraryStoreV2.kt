@@ -62,8 +62,10 @@ data class PlaybackLabProfileV2(
     val danmakuEnabled: Boolean = true,
     val suppressControlsOnAutoNext: Boolean = true,
     val preferredVariantLabel: String = "",
-    /** Core V2 native per-stream media Range cache cap; 0 disables, 4 MiB is default, 8 MiB is max. */
+    /** Core V2 native per-stream Range cache cap (DirectRAM keeps this at metadata-only 4 MiB). */
     val coreRangeCacheLimitMiB: Int = 4,
+    val coreNativeTotalCacheMiB: Int = 256,
+    val coreProxyMaxActiveStreams: Int = 16,
     val prewarmEnabled: Boolean = true,
     val resourcePrewarmDepth: Int = 1,
     val resourcePrewarmDelaySeconds: Int = 0,
@@ -74,7 +76,9 @@ data class PlaybackLabProfileV2(
     fun normalized(): PlaybackLabProfileV2 = copy(
         speed = speed.takeIf { it.isFinite() }?.coerceIn(0.5f, 5.0f) ?: 1.0f,
         preferredVariantLabel = preferredVariantLabel.trim().take(120),
-        coreRangeCacheLimitMiB = coreRangeCacheLimitMiB.coerceIn(0, 8),
+        coreRangeCacheLimitMiB = coreRangeCacheLimitMiB.coerceIn(0, 64),
+        coreNativeTotalCacheMiB = if (coreRangeCacheLimitMiB <= 0) 0 else coreNativeTotalCacheMiB.coerceIn(64, 512),
+        coreProxyMaxActiveStreams = coreProxyMaxActiveStreams.coerceIn(4, 64),
         resourcePrewarmDepth = resourcePrewarmDepth.coerceIn(0, 3),
         resourcePrewarmDelaySeconds = resourcePrewarmDelaySeconds.coerceIn(0, 60),
         queueLeadSeconds = queueLeadSeconds.coerceIn(0, 120),
@@ -87,8 +91,10 @@ data class LibraryPlaybackSettingsV2(
     val danmakuEnabled: Boolean = true,
     val suppressControlsOnAutoNext: Boolean = true,
     val preferredVariantLabel: String = "",
-    /** Core V2 native per-stream media Range cache cap; 0 disables, 4 MiB is default, 8 MiB is max. */
+    /** Core V2 native per-stream Range cache cap (DirectRAM keeps this at metadata-only 4 MiB). */
     val coreRangeCacheLimitMiB: Int = 4,
+    val coreNativeTotalCacheMiB: Int = 256,
+    val coreProxyMaxActiveStreams: Int = 16,
     val prewarmEnabled: Boolean = true,
     val resourcePrewarmDepth: Int = 1,
     val resourcePrewarmDelaySeconds: Int = 0,
@@ -102,7 +108,9 @@ data class LibraryPlaybackSettingsV2(
     fun normalized(): LibraryPlaybackSettingsV2 = copy(
         speed = speed.takeIf { it.isFinite() }?.coerceIn(0.5f, 5.0f) ?: 1.0f,
         preferredVariantLabel = preferredVariantLabel.trim().take(120),
-        coreRangeCacheLimitMiB = coreRangeCacheLimitMiB.coerceIn(0, 8),
+        coreRangeCacheLimitMiB = coreRangeCacheLimitMiB.coerceIn(0, 64),
+        coreNativeTotalCacheMiB = if (coreRangeCacheLimitMiB <= 0) 0 else coreNativeTotalCacheMiB.coerceIn(64, 512),
+        coreProxyMaxActiveStreams = coreProxyMaxActiveStreams.coerceIn(4, 64),
         resourcePrewarmDepth = resourcePrewarmDepth.coerceIn(0, 3),
         resourcePrewarmDelaySeconds = resourcePrewarmDelaySeconds.coerceIn(0, 60),
         queueLeadSeconds = queueLeadSeconds.coerceIn(0, 120),
@@ -122,6 +130,8 @@ data class LibraryPlaybackSettingsV2(
             suppressControlsOnAutoNext = profile.suppressControlsOnAutoNext,
             preferredVariantLabel = profile.preferredVariantLabel,
             coreRangeCacheLimitMiB = profile.coreRangeCacheLimitMiB,
+            coreNativeTotalCacheMiB = profile.coreNativeTotalCacheMiB,
+            coreProxyMaxActiveStreams = profile.coreProxyMaxActiveStreams,
             prewarmEnabled = profile.prewarmEnabled,
             resourcePrewarmDepth = profile.resourcePrewarmDepth,
             resourcePrewarmDelaySeconds = profile.resourcePrewarmDelaySeconds,
@@ -143,6 +153,8 @@ data class LibraryPlaybackSettingsV2(
                 suppressControlsOnAutoNext = safe.suppressControlsOnAutoNext,
                 preferredVariantLabel = safe.preferredVariantLabel,
                 coreRangeCacheLimitMiB = safe.coreRangeCacheLimitMiB,
+                coreNativeTotalCacheMiB = safe.coreNativeTotalCacheMiB,
+                coreProxyMaxActiveStreams = safe.coreProxyMaxActiveStreams,
                 prewarmEnabled = safe.prewarmEnabled,
                 resourcePrewarmDepth = safe.resourcePrewarmDepth,
                 resourcePrewarmDelaySeconds = safe.resourcePrewarmDelaySeconds,
@@ -160,6 +172,8 @@ data class LibraryPlaybackSettingsV2(
         suppressControlsOnAutoNext = suppressControlsOnAutoNext,
         preferredVariantLabel = preferredVariantLabel,
         coreRangeCacheLimitMiB = coreRangeCacheLimitMiB,
+        coreNativeTotalCacheMiB = coreNativeTotalCacheMiB,
+        coreProxyMaxActiveStreams = coreProxyMaxActiveStreams,
         prewarmEnabled = prewarmEnabled,
         resourcePrewarmDepth = resourcePrewarmDepth,
         resourcePrewarmDelaySeconds = resourcePrewarmDelaySeconds,
@@ -182,7 +196,9 @@ private fun PlaybackLabProfileV2.toJsonObject(): JSONObject = JSONObject()
     .put("danmakuEnabled", danmakuEnabled)
     .put("suppressControlsOnAutoNext", suppressControlsOnAutoNext)
     .put("preferredVariantLabel", preferredVariantLabel.trim().take(120))
-    .put("coreRangeCacheLimitMiB", coreRangeCacheLimitMiB.coerceIn(0, 8))
+    .put("coreRangeCacheLimitMiB", coreRangeCacheLimitMiB.coerceIn(0, 64))
+    .put("coreNativeTotalCacheMiB", coreNativeTotalCacheMiB)
+    .put("coreProxyMaxActiveStreams", coreProxyMaxActiveStreams)
     .put("prewarmEnabled", prewarmEnabled)
     .put("resourcePrewarmDepth", resourcePrewarmDepth.coerceIn(0, 3))
     .put("resourcePrewarmDelaySeconds", resourcePrewarmDelaySeconds.coerceIn(0, 60))
@@ -199,6 +215,8 @@ private fun JSONObject.toPlaybackLabProfile(fallback: PlaybackLabProfileV2): Pla
         suppressControlsOnAutoNext = optBoolean("suppressControlsOnAutoNext", fallback.suppressControlsOnAutoNext),
         preferredVariantLabel = optString("preferredVariantLabel", fallback.preferredVariantLabel).take(120),
         coreRangeCacheLimitMiB = optInt("coreRangeCacheLimitMiB", fallback.coreRangeCacheLimitMiB),
+        coreNativeTotalCacheMiB = optInt("coreNativeTotalCacheMiB", fallback.coreNativeTotalCacheMiB),
+        coreProxyMaxActiveStreams = optInt("coreProxyMaxActiveStreams", fallback.coreProxyMaxActiveStreams),
         prewarmEnabled = optBoolean("prewarmEnabled", fallback.prewarmEnabled),
         resourcePrewarmDepth = optInt("resourcePrewarmDepth", fallback.resourcePrewarmDepth),
         resourcePrewarmDelaySeconds = optInt("resourcePrewarmDelaySeconds", fallback.resourcePrewarmDelaySeconds),
@@ -513,7 +531,9 @@ class LibraryStoreV2(
                 .put("danmakuEnabled", settings.danmakuEnabled)
                 .put("suppressControlsOnAutoNext", settings.suppressControlsOnAutoNext)
                 .put("preferredVariantLabel", settings.preferredVariantLabel.trim().take(120))
-                .put("coreRangeCacheLimitMiB", settings.coreRangeCacheLimitMiB.coerceIn(0, 8))
+                .put("coreRangeCacheLimitMiB", settings.coreRangeCacheLimitMiB.coerceIn(0, 64))
+                .put("coreNativeTotalCacheMiB", settings.coreNativeTotalCacheMiB)
+                .put("coreProxyMaxActiveStreams", settings.coreProxyMaxActiveStreams)
                 .put("prewarmEnabled", settings.prewarmEnabled)
                 .put("resourcePrewarmDepth", settings.resourcePrewarmDepth.coerceIn(0, 3))
                 .put("resourcePrewarmDelaySeconds", settings.resourcePrewarmDelaySeconds.coerceIn(0, 60))
@@ -571,6 +591,8 @@ class LibraryStoreV2(
             suppressControlsOnAutoNext = settingsJson?.optBoolean("suppressControlsOnAutoNext", true) ?: true,
             preferredVariantLabel = settingsJson?.optString("preferredVariantLabel", "").orEmpty().trim().take(120),
             coreRangeCacheLimitMiB = settingsJson?.optInt("coreRangeCacheLimitMiB", 4) ?: 4,
+            coreNativeTotalCacheMiB = settingsJson?.optInt("coreNativeTotalCacheMiB", 256) ?: 256,
+            coreProxyMaxActiveStreams = settingsJson?.optInt("coreProxyMaxActiveStreams", 16) ?: 16,
             prewarmEnabled = settingsJson?.optBoolean("prewarmEnabled", true) ?: true,
             resourcePrewarmDepth = settingsJson?.optInt("resourcePrewarmDepth", 1) ?: 1,
             resourcePrewarmDelaySeconds = settingsJson?.optInt("resourcePrewarmDelaySeconds", 0) ?: 0,
