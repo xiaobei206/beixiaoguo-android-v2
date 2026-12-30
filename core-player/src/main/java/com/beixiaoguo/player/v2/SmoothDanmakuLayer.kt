@@ -52,7 +52,7 @@ fun SmoothDanmakuLayer(
     positionMsProvider: () -> Long,
     modifier: Modifier = Modifier,
     laneCount: Int = 4,
-    fontSize: TextUnit = 16.sp,
+    fontSize: TextUnit = 14.sp,
     crossingMs: Long = 7_000L,
 ) {
     if (!enabled || messages.isEmpty()) return
@@ -60,7 +60,7 @@ fun SmoothDanmakuLayer(
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val style = remember(fontSize) {
-        TextStyle(color = Color.White.copy(alpha = 0.85f), fontSize = fontSize, fontWeight = FontWeight.Medium)
+        TextStyle(color = Color.White.copy(alpha = 0.70f), fontSize = fontSize, fontWeight = FontWeight.Light)
     }
     val preparedLayouts = remember(messages, style) {
         messages.asSequence()
@@ -70,13 +70,13 @@ fun SmoothDanmakuLayer(
             .map { msg -> msg to measurer.measure(msg.text, style = style, softWrap = false, maxLines = 1) }
             .toList()
     }
-    val outline = remember(density) { Stroke(width = with(density) { 1.3.dp.toPx() }, join = StrokeJoin.Round) }
+    val outline = remember(density) { Stroke(width = with(density) { 1.0.dp.toPx() }, join = StrokeJoin.Round) }
     val shadow = remember(density) {
-        Shadow(Color.Black.copy(alpha = 0.45f), blurRadius = with(density) { 2.5.dp.toPx() })
+        Shadow(Color.Black.copy(alpha = 0.28f), blurRadius = with(density) { 2.0.dp.toPx() })
     }
-    val strokeColor = Color.Black.copy(alpha = 0.45f)
-    val laneHeightPx = with(density) { fontSize.toPx() * 1.52f }
-    val topOffsetPx = with(density) { 14.dp.toPx() }
+    val strokeColor = Color.Black.copy(alpha = 0.30f)
+    val laneHeightPx = with(density) { fontSize.toPx() * 1.60f }
+    val topOffsetPx = with(density) { 4.dp.toPx() }
     val gapPx = with(density) { 28.dp.toPx() }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var nowMs by remember { mutableLongStateOf(-1L) }
@@ -135,9 +135,24 @@ fun SmoothDanmakuLayer(
             val duration = (flight.leaveMs - flight.enterMs).coerceAtLeast(1L)
             val progress = (currentMs - flight.enterMs).toFloat() / duration.toFloat()
             val x = width - flight.totalDistancePx * progress
+            val textWidth = flight.layout.size.width.toFloat()
+            val fadeInSpan = maxOf(with(density) { fontSize.toPx() }, width * 0.10f)
+            val fadeOutSpan = maxOf(with(density) { fontSize.toPx() * 2.5f }, width * 0.16f)
+            val edgeAlpha = minOf(
+                (width - x) / fadeInSpan,
+                (x + textWidth) / fadeOutSpan,
+            ).coerceIn(0f, 1f)
+            if (edgeAlpha <= 0f) continue
             val y = topOffsetPx + flight.lane * laneHeightPx
-            drawText(flight.layout, color = strokeColor, topLeft = Offset(x, y), drawStyle = outline)
-            drawText(flight.layout, color = flight.color, topLeft = Offset(x, y), shadow = shadow, drawStyle = Fill)
+            drawText(flight.layout, color = strokeColor, topLeft = Offset(x, y), alpha = edgeAlpha, drawStyle = outline)
+            drawText(
+                flight.layout,
+                color = flight.color.copy(alpha = 0.70f),
+                topLeft = Offset(x, y),
+                alpha = edgeAlpha,
+                shadow = shadow,
+                drawStyle = Fill,
+            )
         }
     }
 }

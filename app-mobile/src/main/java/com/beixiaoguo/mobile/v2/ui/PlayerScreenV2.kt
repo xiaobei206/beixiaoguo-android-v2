@@ -560,9 +560,9 @@ fun FullscreenPlayerScreenV2(
                 enabled = true,
                 isPlaying = playerState.isPlaying,
                 positionMsProvider = viewModel::currentPlaybackPositionMs,
-                modifier = Modifier.fillMaxSize(),
-                laneCount = 5,
-                fontSize = 18.sp,
+                modifier = Modifier.fillMaxSize().padding(top = 52.dp),
+                laneCount = 4,
+                fontSize = 14.sp,
             )
         }
         if (brightness < 0.999f) {
