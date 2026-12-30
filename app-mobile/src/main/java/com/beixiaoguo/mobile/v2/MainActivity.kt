@@ -210,14 +210,18 @@ class MainActivity : ComponentActivity() {
         val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         val app = application as BeixiaoguoMobileApp
 
-        fun publish(isWifi: Boolean) {
+        var lastNetworkHandle: Long? = manager.activeNetwork?.networkHandle
+
+        fun publish(isWifi: Boolean, networkHandle: Long?) {
             val sequence = networkProfileSequence.incrementAndGet()
             lifecycleScope.launch {
                 runCatching { app.awaitLibraryReady() }
                 if (sequence == networkProfileSequence.get()) {
                     val changed = app.libraryStore.playbackSettings.value.activeNetworkIsWifi != isWifi
+                    val handleChanged = lastNetworkHandle != networkHandle
+                    lastNetworkHandle = networkHandle
                     runCatching { app.libraryStore.setCurrentNetworkIsWifi(isWifi) }
-                    if (changed) runCatching { app.coreGateway.resetNetworkPool() }
+                    if (changed || handleChanged) runCatching { app.coreGateway.resetNetworkPool() }
                 }
             }
         }
@@ -225,21 +229,21 @@ class MainActivity : ComponentActivity() {
         fun publishActiveNetwork() {
             val network = manager.activeNetwork
             if (network == null) {
-                publish(false)
+                publish(false, null)
                 return
             }
             val caps = manager.getNetworkCapabilities(network) ?: return
-            publish(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+            publish(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI), network.networkHandle)
         }
 
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 val caps = manager.getNetworkCapabilities(network) ?: return
-                publish(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+                publish(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI), network.networkHandle)
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                publish(networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+                publish(networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI), network.networkHandle)
             }
 
             override fun onLost(network: Network) {
