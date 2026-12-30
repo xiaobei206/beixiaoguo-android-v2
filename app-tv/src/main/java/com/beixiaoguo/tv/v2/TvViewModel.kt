@@ -63,6 +63,7 @@ data class TvUiState(
     val searchHistory: List<String> = emptyList(),
     val error: String = "",
     val playbackError: String = "",
+    val playbackNotice: String = "",
     val danmaku: List<DanmakuMessageV2> = emptyList(),
     val favoriteKeys: Set<String> = emptySet(),
     val followingKeys: Set<String> = emptySet(),
@@ -97,6 +98,8 @@ class TvViewModel(
     private var queryCursor = ""
     private var searchCursor = ""
     private var searchSuggestionJob: Job? = null
+    private var searchJob: Job? = null
+    private var searchGeneration: Long = 0L
     private var detailJob: kotlinx.coroutines.Job? = null
     private var mediaChangeJob: Job? = null
     private var playGeneration: Long = 0L
@@ -158,7 +161,7 @@ class TvViewModel(
                                 autoplay = true,
                             )
                         } else {
-                            mutableState.value = mutableState.value.copy(playing = false, error = "本剧已播放完毕。")
+                            mutableState.value = mutableState.value.copy(playing = false, playbackNotice = "本剧已播放完毕。")
                         }
                     }
                 }
@@ -312,6 +315,8 @@ class TvViewModel(
 
     fun search() {
         val query = mutableState.value.query.trim()
+        searchJob?.cancel()
+        val generation = ++searchGeneration
         if (query.isEmpty()) {
             mutableState.value = mutableState.value.copy(
                 searchResults = emptyList(),
@@ -324,12 +329,13 @@ class TvViewModel(
             return
         }
         searchCursor = ""
-        viewModelScope.launch {
+        searchJob = viewModelScope.launch {
             mutableState.value = mutableState.value.copy(searchLoading = true, searchHasMore = false, searchResults = emptyList(), searchError = "")
             try {
                 awaitLibraryReady()
                 libraryStore.addSearchHistory(query)
                 val page = catalog.searchPage(query)
+                if (generation != searchGeneration) return@launch
                 searchCursor = page.cursor
                 mutableState.value = mutableState.value.copy(
                     searchResults = page.items.filterNot { it.hardKey in libraryStore.notInterestedWorkIds.value },
@@ -342,8 +348,13 @@ class TvViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                searchCursor = ""
-                mutableState.value = mutableState.value.copy(searchLoading = false, searchHasMore = false, searchError = "搜索失败（" + error.javaClass.simpleName + "）")
+                if (generation == searchGeneration) {
+                    searchCursor = ""
+                    mutableState.value = mutableState.value.copy(
+                        searchLoading = false, searchHasMore = false,
+                        searchError = "搜索失败（" + error.javaClass.simpleName + "）",
+                    )
+                }
             }
         }
     }
@@ -353,11 +364,12 @@ class TvViewModel(
         val query = snapshot.searchSubmittedQuery
         val cursor = searchCursor
         if (snapshot.searchLoading || !snapshot.searchHasMore || query.isBlank() || cursor.isBlank()) return
-        viewModelScope.launch {
+        val generation = searchGeneration
+        searchJob = viewModelScope.launch {
             mutableState.value = mutableState.value.copy(searchLoading = true, searchError = "")
             try {
                 val page = catalog.searchPage(query, cursor)
-                if (mutableState.value.searchSubmittedQuery != query) return@launch
+                if (generation != searchGeneration || mutableState.value.searchSubmittedQuery != query) return@launch
                 val current = mutableState.value
                 val ignored = libraryStore.notInterestedWorkIds.value
                 val known = current.searchResults.map { it.hardKey }.toMutableSet()
@@ -367,13 +379,18 @@ class TvViewModel(
                 mutableState.value = current.copy(
                     searchResults = current.searchResults + appended,
                     searchLoading = false,
-                    searchHasMore = page.hasMore && nextCursor.isNotBlank(),
+                    searchHasMore = page.hasMore && nextCursor.isNotBlank() && appended.isNotEmpty(),
                     searchError = "",
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.value = mutableState.value.copy(searchLoading = false, searchError = "继续加载失败（" + error.javaClass.simpleName + "）")
+                if (generation == searchGeneration && mutableState.value.searchSubmittedQuery == query) {
+                    mutableState.value = mutableState.value.copy(
+                        searchLoading = false,
+                        searchError = "继续加载失败（" + error.javaClass.simpleName + "）",
+                    )
+                }
             }
         }
     }
@@ -872,7 +889,12 @@ class TvViewModel(
             if (!episode.playable) return HandoffPlayReplyV2(false, "failed", "目标剧集暂不可播放")
             var expectedGeneration = 0L
             withContext(Dispatchers.Main.immediate) {
-                mutableState.value = mutableState.value.copy(selectedCard = card, detail = detail, selectedEpisodeIndex = index, playbackError = "")
+                detailJob?.cancel()
+                detailJob = null
+                mutableState.value = mutableState.value.copy(
+                    selectedCard = card, detail = detail, selectedEpisodeIndex = index,
+                    playbackError = "", playbackNotice = "",
+                )
                 playEpisode(index, request.positionMs)
                 expectedGeneration = playGeneration
             }
@@ -1099,12 +1121,13 @@ class TvViewModel(
         playGeneration += 1L
         if (seamlessQueueHolder.isInitialized()) seamlessQueue.cancelPendingQueue()
         pool.pauseAll()
-        mutableState.value = mutableState.value.copy(playing = false)
+        mutableState.value = mutableState.value.copy(playing = false, playbackNotice = "")
     }
 
     fun pauseForBackground() = pool.pauseAll()
 
     override fun onCleared() {
+        searchJob?.cancel()
         detailJob?.cancel()
         mediaChangeJob?.cancel()
         if (seamlessQueueHolder.isInitialized()) seamlessQueue.close()

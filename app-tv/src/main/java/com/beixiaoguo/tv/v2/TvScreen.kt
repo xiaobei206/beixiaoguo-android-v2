@@ -728,6 +728,7 @@ private fun TvImmersivePlayerOverlay(
                 Text(state.selectedCard?.title.orEmpty(), color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
                 Text("第 ${state.selectedEpisodeIndex + 1} 集", color = Color.LightGray, fontSize = 16.sp)
                 if (state.playbackError.isNotBlank()) Text(state.playbackError, color = Color(0xFFFFB4AB))
+                else if (state.playbackNotice.isNotBlank()) Text(state.playbackNotice, color = Color(0xFF9BD66E))
             }
             Column(
                 Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 30.dp, vertical = 24.dp),

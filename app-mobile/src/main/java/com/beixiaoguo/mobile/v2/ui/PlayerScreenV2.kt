@@ -477,7 +477,13 @@ fun FullscreenPlayerScreenV2(
     }
     LaunchedEffect(session.episodeIndex) { episodeSegment = session.episodeIndex / 100 }
     LaunchedEffect(session.card.id) {
-        seriesSeasons = runCatching { catalog.getSeriesSeasons(session.card.id) }.getOrDefault(emptyList())
+        seriesSeasons = try {
+            catalog.getSeriesSeasons(session.card.id)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
     LaunchedEffect(
         session.media.streamId, controlsVisible, playerState.isPlaying,
@@ -961,7 +967,7 @@ fun FullscreenPlayerScreenV2(
                                             seekPreviewBitmap = null
                                             isSeeking = false
                                             gestureLabel = ""
-                                            if (wasPlaying) viewModel.resumeFullscreenPlayback()
+                                            if (sameEpisode && wasPlaying) viewModel.resumeFullscreenPlayback()
                                         }
                                     }
                                 }
@@ -1270,7 +1276,9 @@ fun FullscreenPlayerScreenV2(
                         wasPlaying
                     },
                     onResumeAfterScrub = { shouldResume ->
-                        if (shouldResume) viewModel.resumeFullscreenPlayback()
+                        if (shouldResume && viewModel.fullscreenPlayback.value?.media?.streamId == session.media.streamId) {
+                            viewModel.resumeFullscreenPlayback()
+                        }
                     },
                     onReplay = { viewModel.seekFullscreenBy(-10_000L) },
                     onForward = { viewModel.seekFullscreenBy(10_000L) },

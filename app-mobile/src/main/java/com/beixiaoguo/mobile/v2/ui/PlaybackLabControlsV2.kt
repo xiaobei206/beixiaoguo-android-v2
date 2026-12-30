@@ -2,6 +2,8 @@ package com.beixiaoguo.mobile.v2.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -66,6 +68,7 @@ private val AdvancedLabDivider = Color(0xFF39332A)
  * CENC/protected streams are hard-gated to in-process RAM; disk caching is only
  * eligible for unprotected media, and every cache is bounded.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PlaybackLabControlsV2(
     config: PlaybackLabConfig,
@@ -201,7 +204,11 @@ internal fun PlaybackLabControlsV2(
             }
             Text("默认画质（当前网络独立保存）", color = AdvancedLabText, fontWeight = FontWeight.Medium)
             Text("自动最高会优先请求当前片源可提供的最高档位；Wi-Fi 与移动数据互不覆盖。", color = AdvancedLabMuted, fontSize = 10.sp)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 listOf("" to "自动最高", "1080p" to "1080P", "720p" to "720P", "540p" to "540P", "480p" to "480P").forEach { (value, label) ->
                     FilterChip(
                         selected = draft.preferredVariantLabel.equals(value, ignoreCase = true),
@@ -313,7 +320,11 @@ internal fun PlaybackLabControlsV2(
             )
             HorizontalDivider(color = AdvancedLabDivider)
             Text("正片连播切集策略", color = AdvancedLabText, fontWeight = FontWeight.Medium)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 FilterChip(
                     selected = draft.transitionModeId == EpisodeTransitionMode.CLASSIC.id,
                     onClick = { change { it.copy(transitionModeId = EpisodeTransitionMode.CLASSIC.id) } },

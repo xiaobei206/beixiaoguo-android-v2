@@ -18,6 +18,20 @@ class DanmakuPayloadParserV2Test {
     }
 
     @Test
+    fun zeroColorFallsBackToWhiteAndRgbHexGetsOpaqueAlpha() {
+        val messages = DanmakuPayloadParserV2.parse(
+            """{"items":[
+                {"id":"zero","text":"默认白色","time_ms":0,"color":0},
+                {"id":"rgb-int","text":"整数 RGB","time_ms":1,"color":16746496},
+                {"id":"rgb-hex","text":"十六进制 RGB","time_ms":2,"color":"#00CCFF"}
+            ]}"""
+        )
+        assertEquals(0xFFFFFFFF.toInt(), messages[0].colorArgb)
+        assertEquals(0xFFFF8800.toInt(), messages[1].colorArgb)
+        assertEquals(0xFF00CCFF.toInt(), messages[2].colorArgb)
+    }
+
+    @Test
     fun boundsAndDeduplicatesResults() {
         val messages = DanmakuPayloadParserV2.parse(
             """{"items":[{"id":"x","message":"hello","time_ms":10},{"id":"x","message":"duplicate","time_ms":20},{"id":"y","message":"world","time_ms":30}]}""",

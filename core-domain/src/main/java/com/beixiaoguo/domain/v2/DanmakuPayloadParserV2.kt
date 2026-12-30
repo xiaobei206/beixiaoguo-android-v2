@@ -53,8 +53,8 @@ object DanmakuPayloadParserV2 {
                     if (seconds > 10_000_000.0) seconds.roundToLong() else (seconds * 1000.0).roundToLong()
                 }?.coerceAtLeast(0L)
                 ?: return@mapIndexedNotNull null
-            val color = firstNumber(item, listOf("color_argb", "colorArgb", "color", "color_value"))
-                ?.toInt() ?: 0xFFFFFFFF.toInt()
+            val color = parseColorArgb(item, listOf("color_argb", "colorArgb", "color", "color_value"))
+                ?: 0xFFFFFFFF.toInt()
             val id = item.optString("id").takeIf { it.isNotBlank() }
                 ?: item.optString("danmaku_id").takeIf { it.isNotBlank() }
                 ?: "d" + index + "-" + timeMs
@@ -72,13 +72,23 @@ object DanmakuPayloadParserV2 {
         return null
     }
 
-    private fun firstNumber(item: JSONObject, keys: List<String>): Long? {
+    private fun parseColorArgb(item: JSONObject, keys: List<String>): Int? {
         for (key in keys) {
             val value = item.opt(key)
-            when (value) {
-                is Number -> return value.toLong()
-                is String -> value.toLongOrNull()?.let { return it }
-            }
+            val raw = when (value) {
+                is Number -> value.toLong()
+                is String -> {
+                    val trimmed = value.trim()
+                    when {
+                        trimmed.startsWith("#") -> trimmed.drop(1).toLongOrNull(16)
+                        trimmed.startsWith("0x", ignoreCase = true) -> trimmed.drop(2).toLongOrNull(16)
+                        else -> trimmed.toLongOrNull()
+                    }
+                }
+                else -> null
+            } ?: continue
+            if (raw <= 0L) continue
+            return if (raw <= 0x00FFFFFFL) (0xFF000000L or raw).toInt() else raw.toInt()
         }
         return null
     }

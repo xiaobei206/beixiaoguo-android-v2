@@ -426,7 +426,7 @@ class LanHandoffNetworkV2(
                         if (normalizeType(resolvedType) != normalizeType(DIAGNOSTIC_SERVICE_TYPE)) {
                             workerScope.launch {
                                 val enriched = runCatching { queryDeviceInfo(baseDevice) }.getOrNull()
-                                if (enriched != null && enriched.deviceId != deviceId) updateDevice(enriched)
+                                if (enriched != null && enriched.deviceId != deviceId) updateEnrichedDevice(baseDevice, enriched)
                             }
                         }
                     } catch (_: Throwable) {
@@ -463,6 +463,20 @@ class LanHandoffNetworkV2(
             mutableDevices.value = (mutableDevices.value.filterNot {
                 it.deviceId == device.deviceId || (it.host == device.host && it.port == device.port)
             } + device).takeLast(32)
+        }
+    }
+
+    private fun updateEnrichedDevice(base: HandoffDeviceV2, enriched: HandoffDeviceV2) {
+        synchronized(devicesLock) {
+            if (!started.get()) return
+            val stillPresent = mutableDevices.value.any {
+                it.deviceId == base.deviceId || (it.host == base.host && it.port == base.port)
+            }
+            if (!stillPresent) return
+            mutableDevices.value = (mutableDevices.value.filterNot {
+                it.deviceId == base.deviceId || it.deviceId == enriched.deviceId ||
+                    (it.host == enriched.host && it.port == enriched.port)
+            } + enriched).takeLast(32)
         }
     }
 
@@ -540,9 +554,11 @@ class LanHandoffNetworkV2(
                 val latch = CountDownLatch(1)
                 val done = AtomicBoolean(false)
                 val outcome = AtomicReference(HandoffPlayReplyV2(false, "failed", "播放确认超时"))
-                workerScope.launch {
+                val handlerJob = workerScope.launch {
                     val reply = try {
                         handler(request)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
                     } catch (error: Exception) {
                         HandoffPlayReplyV2(false, "failed", (error.message ?: error.javaClass.simpleName).take(240))
                     }
@@ -551,7 +567,10 @@ class LanHandoffNetworkV2(
                         latch.countDown()
                     }
                 }
-                latch.await(32, TimeUnit.SECONDS)
+                if (!latch.await(32, TimeUnit.SECONDS)) {
+                    done.set(true)
+                    handlerJob.cancel()
+                }
                 val reply = outcome.get()
                 writePlayAck(client, transferId, HandoffProtocolV2.acceptedPlaying(reply.accepted, reply.state),
                     if (reply.accepted && reply.state == "playing") "playing" else reply.state.take(40), reply.message.take(240))

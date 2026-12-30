@@ -189,7 +189,9 @@ class DualPlayerPool(
         )
     }
 
-    fun clearMediaDiskCache() = mediaCache.clear()
+    fun clearMediaDiskCache() {
+        cacheScope.launch { mediaCache.clear() }
+    }
 
     fun clearMediaRamCache() = mediaCache.clearRam()
 

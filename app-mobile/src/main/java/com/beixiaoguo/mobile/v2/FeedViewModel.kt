@@ -105,7 +105,10 @@ class FeedViewModel(
     private val preparingByKey = linkedMapOf<String, kotlinx.coroutines.Job>()
     private val textureByKey = linkedMapOf<String, TextureView>()
     private var selectedChannel = "推荐"
-    private var refreshInProgress = false
+    private var feedRefreshJob: Job? = null
+    private var feedRefreshGeneration = 0L
+    private var loadMoreJob: Job? = null
+    private var loadMoreGeneration = 0L
     private var loadMoreInProgress = false
     private var fullscreenJob: Job? = null
     private var loadDetailJob: Job? = null
@@ -274,24 +277,49 @@ class FeedViewModel(
         }
         viewModelScope.launch {
             awaitLibraryReady()
+            var previousSettings: LibraryPlaybackSettingsV2? = null
             libraryStore.playbackSettings.collect { settings ->
+                val previous = previousSettings
+                previousSettings = settings
                 player.playbackLabStore.setNetworkMode(settings.activeNetworkIsWifi)
-                val activeLab = player.playbackLabStore.state.value.configFor(settings.activeNetworkIsWifi).normalized()
-                val rangeCacheResult = applyCoreNativeCacheConfig(activeLab)
+                val cacheConfigChanged = previous == null ||
+                    previous.activeNetworkIsWifi != settings.activeNetworkIsWifi ||
+                    previous.coreRangeCacheLimitMiB != settings.coreRangeCacheLimitMiB ||
+                    previous.coreNativeTotalCacheMiB != settings.coreNativeTotalCacheMiB ||
+                    previous.coreProxyMaxActiveStreams != settings.coreProxyMaxActiveStreams
+                val rangeCacheWarning = if (cacheConfigChanged) {
+                    val activeLab = player.playbackLabStore.state.value.configFor(settings.activeNetworkIsWifi).normalized()
+                    applyCoreNativeCacheConfig(activeLab).exceptionOrNull()?.let {
+                        "Core Range 缓存设置失败（${it.javaClass.simpleName}）"
+                    }.orEmpty()
+                } else mutableState.value.coreRangeCacheWarning
                 mutableState.value = mutableState.value.copy(
                     playbackSettings = settings,
-                    coreRangeCacheWarning = rangeCacheResult.exceptionOrNull()?.let {
-                        "Core Range 缓存设置失败（${it.javaClass.simpleName}）"
-                    }.orEmpty(),
+                    coreRangeCacheWarning = rangeCacheWarning,
                 )
                 player.setSpeed(settings.speed)
-                if (!settings.prewarmEnabled || !settings.warmupFirstFrameEnabled || settings.resourcePrewarmDepth == 0) {
-                    player.snapshot.value.warmupKey.takeIf { it.isNotBlank() }?.let(player::discardIfBound)
+                val prewarmChanged = previous == null ||
+                    previous.activeNetworkIsWifi != settings.activeNetworkIsWifi ||
+                    previous.prewarmEnabled != settings.prewarmEnabled ||
+                    previous.warmupFirstFrameEnabled != settings.warmupFirstFrameEnabled ||
+                    previous.resourcePrewarmDepth != settings.resourcePrewarmDepth ||
+                    previous.resourcePrewarmDelaySeconds != settings.resourcePrewarmDelaySeconds ||
+                    previous.preferredVariantLabel != settings.preferredVariantLabel
+                if (prewarmChanged) {
+                    if (!settings.prewarmEnabled || !settings.warmupFirstFrameEnabled || settings.resourcePrewarmDepth == 0) {
+                        player.snapshot.value.warmupKey.takeIf { it.isNotBlank() }?.let(player::discardIfBound)
+                    }
+                    resourcePrewarmTargetKey = ""
+                    ensureWindow()
                 }
-                resourcePrewarmTargetKey = ""
-                ensureWindow()
+                val queueConfigChanged = previous == null ||
+                    previous.activeNetworkIsWifi != settings.activeNetworkIsWifi ||
+                    previous.autoplay != settings.autoplay ||
+                    previous.seamlessQueueEnabled != settings.seamlessQueueEnabled ||
+                    previous.queueLeadSeconds != settings.queueLeadSeconds ||
+                    previous.preferredVariantLabel != settings.preferredVariantLabel
                 val session = mutableFullscreenPlayback.value
-                if (session != null) {
+                if (session != null && queueConfigChanged) {
                     if (!settings.autoplay || !settings.seamlessQueueEnabled || mutableState.value.stopAtEndOfEpisode) {
                         if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
                     } else {
@@ -337,28 +365,36 @@ class FeedViewModel(
     }
 
     fun refresh(resetPool: Boolean = false) {
-        if (refreshInProgress) return
-        refreshInProgress = true
-        if (mutableState.value.cards.isEmpty()) restoreCachedSnapshot(selectedChannel)
-        viewModelScope.launch {
-            mutableState.value = mutableState.value.copy(loading = true, error = "", playbackError = "")
+        feedRefreshJob?.cancel()
+        val generation = ++feedRefreshGeneration
+        val requestedChannel = selectedChannel
+        loadMoreJob?.cancel()
+        ++loadMoreGeneration
+        loadMoreInProgress = false
+        if (mutableState.value.cards.isEmpty()) restoreCachedSnapshot(requestedChannel)
+        feedRefreshJob = viewModelScope.launch {
+            mutableState.value = mutableState.value.copy(
+                loading = true, error = "", playbackError = "", danmaku = emptyList(),
+            )
             try {
                 awaitLibraryReady()
                 if (resetPool) runCatching { gateway.resetNetworkPool() }
-                val page = catalog.discoverPage(selectedChannel)
+                val page = catalog.discoverPage(requestedChannel)
+                if (generation != feedRefreshGeneration || requestedChannel != selectedChannel) return@launch
                 val visibleItems = page.items.filter { it.hardKey !in libraryStore.notInterestedWorkIds.value }
-                persistHomeSnapshot(selectedChannel, visibleItems, 0)
+                persistHomeSnapshot(requestedChannel, visibleItems, 0)
                 val activeKey = player.activeKey()
                 if (activeKey.isNotBlank()) player.stopActiveIfBound(activeKey)
                 releaseEverythingExcept(emptySet())
                 mutableState.value = mutableState.value.copy(
                     cards = visibleItems,
-                    selectedChannel = selectedChannel,
+                    selectedChannel = requestedChannel,
                     currentIndex = 0,
                     listRevision = mutableState.value.listRevision + 1L,
                     loading = false,
                     error = if (visibleItems.isEmpty()) "当前频道暂无可展示的短剧。" else "",
                     playbackError = "",
+                    danmaku = emptyList(),
                     cursor = page.cursor,
                     hasMore = page.hasMore && page.cursor.isNotBlank(),
                 )
@@ -366,12 +402,12 @@ class FeedViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.value = mutableState.value.copy(
-                    loading = false,
-                    error = "目录加载失败（" + safeCatalogFailureSummary(error) + "）",
-                )
-            } finally {
-                refreshInProgress = false
+                if (generation == feedRefreshGeneration && requestedChannel == selectedChannel) {
+                    mutableState.value = mutableState.value.copy(
+                        loading = false,
+                        error = "目录加载失败（" + safeCatalogFailureSummary(error) + "）",
+                    )
+                }
             }
         }
     }
@@ -394,6 +430,7 @@ class FeedViewModel(
             error = "",
             cursor = "",
             hasMore = false,
+            danmaku = emptyList(),
         )
         ensureWindow()
         refresh()
@@ -401,19 +438,25 @@ class FeedViewModel(
 
     fun loadDifferentBatch() {
         val snapshot = mutableState.value
-        if (refreshInProgress) return
         val cursor = snapshot.cursor
         if (!snapshot.hasMore || cursor.isBlank()) {
             refresh()
             return
         }
-        refreshInProgress = true
-        viewModelScope.launch {
+        feedRefreshJob?.cancel()
+        val generation = ++feedRefreshGeneration
+        val requestedChannel = selectedChannel
+        loadMoreJob?.cancel()
+        ++loadMoreGeneration
+        loadMoreInProgress = false
+        feedRefreshJob = viewModelScope.launch {
+            mutableState.value = mutableState.value.copy(loading = true, error = "", danmaku = emptyList())
             try {
                 awaitLibraryReady()
-                val page = catalog.discoverPage(selectedChannel, cursor)
+                val page = catalog.discoverPage(requestedChannel, cursor)
+                if (generation != feedRefreshGeneration || requestedChannel != selectedChannel) return@launch
                 val visibleItems = page.items.filter { it.hardKey !in libraryStore.notInterestedWorkIds.value }
-                persistHomeSnapshot(selectedChannel, visibleItems, 0)
+                persistHomeSnapshot(requestedChannel, visibleItems, 0)
                 val activeKey = player.activeKey()
                 if (activeKey.isNotBlank()) player.stopActiveIfBound(activeKey)
                 releaseEverythingExcept(emptySet())
@@ -424,6 +467,7 @@ class FeedViewModel(
                     loading = false,
                     error = if (visibleItems.isEmpty()) "没有更多内容，刷新试试。" else "",
                     playbackError = "",
+                    danmaku = emptyList(),
                     cursor = page.cursor,
                     hasMore = page.hasMore && page.cursor.isNotBlank(),
                 )
@@ -431,12 +475,12 @@ class FeedViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.value = mutableState.value.copy(
-                    loading = false,
-                    error = "换一批失败（" + safeCatalogFailureSummary(error) + "）",
-                )
-            } finally {
-                refreshInProgress = false
+                if (generation == feedRefreshGeneration && requestedChannel == selectedChannel) {
+                    mutableState.value = mutableState.value.copy(
+                        loading = false,
+                        error = "换一批失败（" + safeCatalogFailureSummary(error) + "）",
+                    )
+                }
             }
         }
     }
@@ -448,7 +492,7 @@ class FeedViewModel(
         val nextIndex = index.coerceIn(0, snapshot.cards.lastIndex)
         val card = snapshot.cards[nextIndex]
         val wasPromoted = player.promoteWarmupIfMatches(card.hardKey)
-        mutableState.value = snapshot.copy(currentIndex = nextIndex, playbackError = "")
+        mutableState.value = snapshot.copy(currentIndex = nextIndex, playbackError = "", danmaku = emptyList())
         preparedByKey[card.hardKey]?.let { loadDanmakuForMedia(card, it.media) }
         if (!wasPromoted) {
             val previousActiveKey = player.activeKey()
@@ -561,7 +605,8 @@ class FeedViewModel(
             val snapshot = mutableState.value
             val remaining = snapshot.cards.filterNot { it.hardKey == card.hardKey }
             val nextIndex = snapshot.currentIndex.coerceAtMost((remaining.size - 1).coerceAtLeast(0))
-            mutableState.value = snapshot.copy(cards = remaining, currentIndex = nextIndex, playbackError = "")
+            mutableState.value = snapshot.copy(cards = remaining, currentIndex = nextIndex, playbackError = "", danmaku = emptyList())
+            preparingByKey.remove(card.hardKey)?.cancel()
             preparedByKey.remove(card.hardKey)?.let { prepared ->
                 player.stopActiveIfBound(card.hardKey)
                 player.discardIfBound(card.hardKey)
@@ -675,6 +720,7 @@ class FeedViewModel(
             stopAtEndOfEpisode = false,
             fullscreenNotice = "",
             failedFullscreenEpisodeIndex = null,
+            danmaku = emptyList(),
         )
         player.playback.updateUiState { it.copy(errorMessage = "") }
         val intendedPositionMs = resumePositionMs.coerceAtLeast(0L)
@@ -857,6 +903,7 @@ class FeedViewModel(
             stopAtEndOfEpisode = false,
             fullscreenNotice = "",
             failedFullscreenEpisodeIndex = null,
+            danmaku = emptyList(),
         )
         val session = mutableFullscreenPlayback.value ?: return
         val lastPositionMs = if (player.isActiveBinding(session.logicalKey, session.media.streamId)) {
@@ -1102,12 +1149,24 @@ class FeedViewModel(
                     }
                     startFullscreenPlayback(card, detail, index, resume)
                 } else {
-                    mutableState.value = mutableState.value.copy(playbackError = "该短剧暂时没有可播放分集。")
+                    val summary = "该短剧暂时没有可播放分集。"
+                    mutableState.value = mutableState.value.copy(playbackError = summary)
+                    if (mutableFullscreenPlayback.value != null) {
+                        player.playback.updateUiState {
+                            it.copy(status = PlaybackStatus.FAILED, isPlaying = false, errorMessage = summary)
+                        }
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.value = mutableState.value.copy(playbackError = "详情加载失败（" + safeCatalogFailureSummary(error) + "）")
+                val summary = "详情加载失败（" + safeCatalogFailureSummary(error) + "）"
+                mutableState.value = mutableState.value.copy(playbackError = summary)
+                if (mutableFullscreenPlayback.value != null) {
+                    player.playback.updateUiState {
+                        it.copy(status = PlaybackStatus.FAILED, isPlaying = false, errorMessage = summary)
+                    }
+                }
             }
         }
     }
@@ -1349,6 +1408,7 @@ class FeedViewModel(
             playbackError = "",
             fullscreenNotice = "",
             failedFullscreenEpisodeIndex = null,
+            danmaku = emptyList(),
         )
         player.playback.updateUiState {
             it.copy(
@@ -1812,6 +1872,7 @@ class FeedViewModel(
             error = "",
             cursor = "",
             hasMore = false,
+            danmaku = emptyList(),
         )
         ensureWindow()
     }
@@ -1849,11 +1910,15 @@ class FeedViewModel(
         if (snapshot.currentIndex < snapshot.cards.size - 3) return
         loadMoreInProgress = true
         val requestedCursor = snapshot.cursor
-        viewModelScope.launch {
+        val requestedChannel = selectedChannel
+        val generation = ++loadMoreGeneration
+        loadMoreJob = viewModelScope.launch {
             try {
-                val page = catalog.discoverPage(selectedChannel, requestedCursor)
+                val page = catalog.discoverPage(requestedChannel, requestedCursor)
                 val latest = mutableState.value
-                if (latest.cursor != requestedCursor) return@launch
+                if (generation != loadMoreGeneration || selectedChannel != requestedChannel ||
+                    latest.selectedChannel != requestedChannel || latest.cursor != requestedCursor
+                ) return@launch
                 val ignored = libraryStore.notInterestedWorkIds.value
                 val known = latest.cards.mapTo(HashSet()) { it.hardKey }
                 val added = page.items.filter { it.hardKey !in ignored && known.add(it.hardKey) }
@@ -1864,16 +1929,18 @@ class FeedViewModel(
                     cursor = nextCursor,
                     hasMore = page.hasMore && nextCursor.isNotBlank() && added.isNotEmpty(),
                 )
-                persistHomeSnapshot(selectedChannel, mergedCards, mutableState.value.currentIndex)
+                persistHomeSnapshot(requestedChannel, mergedCards, mutableState.value.currentIndex)
                 ensureWindow()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.value = mutableState.value.copy(
-                    error = "继续加载失败（" + safeCatalogFailureSummary(error) + "）",
-                )
+                if (generation == loadMoreGeneration && selectedChannel == requestedChannel) {
+                    mutableState.value = mutableState.value.copy(
+                        error = "继续加载失败（" + safeCatalogFailureSummary(error) + "）",
+                    )
+                }
             } finally {
-                loadMoreInProgress = false
+                if (generation == loadMoreGeneration) loadMoreInProgress = false
             }
         }
     }
@@ -1888,6 +1955,8 @@ class FeedViewModel(
 
     override fun onCleared() {
         player.onActiveMediaReplaced = null
+        feedRefreshJob?.cancel()
+        loadMoreJob?.cancel()
         fullscreenJob?.cancel()
         loadDetailJob?.cancel()
         if (mobileQueueLazy.isInitialized()) runCatching { mobileQueue.close() }

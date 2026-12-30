@@ -164,8 +164,12 @@ internal class RamCachingDataSource(
     override fun addTransferListener(listener:TransferListener){listeners.addIfAbsent(listener);upstream?.addTransferListener(listener)}
     override fun open(dataSpec:DataSpec):Long{
         closeUpstream();spec=dataSpec;position=dataSpec.position;opened=true
-        if(dataSpec.length!=C.LENGTH_UNSET.toLong()){remaining=dataSpec.length;return remaining}
-        cache.resourceLength(resourceKey,scopeKey)?.let{remaining=(it-position).coerceAtLeast(0L);return remaining}
+        val knownTotal=cache.resourceLength(resourceKey,scopeKey)
+        if(dataSpec.length!=C.LENGTH_UNSET.toLong()){
+            remaining=if(knownTotal!=null)min(dataSpec.length,(knownTotal-position).coerceAtLeast(0L))else dataSpec.length
+            return remaining
+        }
+        knownTotal?.let{remaining=(it-position).coerceAtLeast(0L);return remaining}
         if(cache.hasCoveredByte(resourceKey,scopeKey,position)){remaining=C.LENGTH_UNSET.toLong();return remaining}
         val source=upstreamFactory.createDataSource();listeners.forEach(source::addTransferListener)
         return try{
@@ -183,6 +187,12 @@ internal class RamCachingDataSource(
         val allowed=if(remaining==C.LENGTH_UNSET.toLong())length else min(length.toLong(),remaining).toInt();if(allowed<=0)return C.RESULT_END_OF_INPUT
         val hit=cache.read(resourceKey,scopeKey,position,buffer,offset,allowed)
         if(hit>0){closeUpstream();advance(hit);return hit}
+        cache.resourceLength(resourceKey,scopeKey)?.let{total->
+            if(position>=total){
+                remaining=0L
+                return C.RESULT_END_OF_INPUT
+            }
+        }
         val source=ensureUpstream();val start=position;val n=source.read(buffer,offset,allowed)
         if(n>0){cache.put(resourceKey,scopeKey,start,buffer,offset,n);advance(n)}
         else if(n==C.RESULT_END_OF_INPUT){
@@ -206,7 +216,8 @@ internal class RamCachingDataSource(
         synchronized(upstreamLock){upstream=source}
         parseTotalLengthFromContentRange(source.responseHeaders)?.let{total->
             cache.setResourceLength(resourceKey,scopeKey,total)
-            if(remaining==C.LENGTH_UNSET.toLong())remaining=(total-position).coerceAtLeast(0L)
+            val available=(total-position).coerceAtLeast(0L)
+            if(remaining==C.LENGTH_UNSET.toLong()||available<remaining)remaining=available
         }?:if(len!=C.LENGTH_UNSET.toLong()&&(
             original.length==C.LENGTH_UNSET.toLong()||(position==0L&&len<original.length)
         )){

@@ -433,6 +433,7 @@ class MainActivity : ComponentActivity() {
         }
         updateJob?.cancel()
         updateJob = lifecycleScope.launch {
+            var committedSessionId: Int? = null
             try {
                 updateUiState = UpdateUiState.Downloading(info, 0)
                 val apk = AppUpdater.download(this@MainActivity, info) { progress ->
@@ -444,13 +445,16 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 updateUiState = UpdateUiState.Installing(info)
-                val sessionId = withContext(Dispatchers.IO) { AppUpdater.install(this@MainActivity, apk) }
+                val sessionId = withContext(Dispatchers.IO) {
+                    AppUpdater.install(this@MainActivity, apk).also { committedSessionId = it }
+                }
                 val current = updateUiState
                 if (current is UpdateUiState.Installing && current.info == info) {
                     updateUiState = UpdateUiState.Installing(info, sessionId)
                     reconcileInstallStatus()
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                committedSessionId?.let { AppUpdater.abandonInstallSession(this@MainActivity, it) }
                 throw cancelled
             } catch (error: Exception) {
                 updateUiState = UpdateUiState.Failed(

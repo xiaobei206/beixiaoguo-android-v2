@@ -85,6 +85,7 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     }
 
     private val directory = File(context.applicationContext.cacheDir, "beixiaoguo-clear-media")
+    private val diskCacheLock = Any()
     @Volatile private var config = PlaybackLabConfig()
     @Volatile private var diskWriteUntilElapsedMs = 0L
     @Volatile private var diskError = ""
@@ -96,7 +97,8 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     @Volatile private var activeScopeIndex = -1
     @Volatile private var feedWindowWorkIds: Set<String> = emptySet()
     private val evictor = AdaptiveCacheEvictor(config.diskLimitMiB.toLong() * MIB)
-    private val cacheDelegate = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+    // All initialization and direct directory cleanup are serialized by diskCacheLock.
+    private val cacheDelegate = lazy(LazyThreadSafetyMode.NONE) {
         directory.mkdirs()
         SimpleCache(directory, evictor)
     }
@@ -422,7 +424,7 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
             override fun createDataSource(): DataSource {
                 if (!shouldUseDisk()) return ramAwareUpstream.createDataSource()
                 return try {
-                    val cache = cacheDelegate.value
+                    val cache = synchronized(diskCacheLock) { cacheDelegate.value }
                     CacheDataSource.Factory()
                         .setCache(cache)
                         .setCacheKeyFactory(CacheKeyFactory { dataSpec ->
@@ -461,8 +463,9 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
 
     fun snapshot(resourceEntries: Int, resourceBytesEstimate: Long): PlaybackLabStats {
         refreshRamBudget()
-        val initialized = cacheDelegate.isInitialized()
-        val diskUsed = if (initialized) runCatching { cacheDelegate.value.cacheSpace }.getOrDefault(0L) else 0L
+        val diskUsed = synchronized(diskCacheLock) {
+            if (cacheDelegate.isInitialized()) runCatching { cacheDelegate.value.cacheSpace }.getOrDefault(0L) else 0L
+        }
         val status = when {
             diskError.isNotBlank() -> "缓存异常：已回退直读 HTTPS"
             config.diskLimitMiB <= 0 -> "容量为 0：磁盘缓存已停用"
@@ -496,26 +499,35 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     }
 
     fun clear() {
-        if (!cacheDelegate.isInitialized()) {
+        synchronized(diskCacheLock) {
+            diskError = ""
+            if (!cacheDelegate.isInitialized()) {
+                if (directory.exists()) {
+                    runCatching {
+                        directory.listFiles().orEmpty().forEach { entry ->
+                            entry.walkBottomUp().forEach { it.delete() }
+                        }
+                    }.onFailure { diskError = it.message ?: it.javaClass.simpleName }
+                }
+            } else {
+                runCatching {
+                    val cache = cacheDelegate.value
+                    cache.keys.toList().forEach { key -> cache.removeResource(key) }
+                }.onFailure { diskError = it.message ?: it.javaClass.simpleName }
+            }
             diskHitBytes.set(0L)
             networkBytes.set(0L)
             prefetchedBytes.set(0L)
-            return
         }
-        runCatching {
-            val cache = cacheDelegate.value
-            cache.keys.toList().forEach { key -> cache.removeResource(key) }
-        }.onFailure { diskError = it.message ?: it.javaClass.simpleName }
-        diskHitBytes.set(0L)
-        networkBytes.set(0L)
-        prefetchedBytes.set(0L)
     }
 
     fun clearRam() { ramCache.clear(); prefetchedBytes.set(0L) }
 
     fun release() {
         runCatching { appContext.unregisterComponentCallbacks(this) }
-        if (cacheDelegate.isInitialized()) runCatching { cacheDelegate.value.release() }
+        synchronized(diskCacheLock) {
+            if (cacheDelegate.isInitialized()) runCatching { cacheDelegate.value.release() }
+        }
         ramCache.clear()
         prefetchedBytes.set(0L)
     }

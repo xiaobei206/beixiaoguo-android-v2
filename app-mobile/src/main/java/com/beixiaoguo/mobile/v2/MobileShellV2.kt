@@ -116,6 +116,7 @@ fun MobileShellV2(
         }
     }
     var detail by remember { mutableStateOf<WorkDetailV2?>(null) }
+    var detailCardKey by remember { mutableStateOf("") }
     var seasons by remember { mutableStateOf<List<SeriesSeasonV2>>(emptyList()) }
     var detailLoading by remember { mutableStateOf(false) }
     var detailError by remember { mutableStateOf("") }
@@ -126,6 +127,7 @@ fun MobileShellV2(
         val card = selectedCard
         if (card == null) {
             detail = null
+            detailCardKey = ""
             seasons = emptyList()
             detailError = ""
             detailLoading = false
@@ -134,6 +136,7 @@ fun MobileShellV2(
             detailError = ""
             try {
                 detail = catalog.getSeriesDetailModel(card)
+                detailCardKey = card.hardKey
                 seasons = try {
                     catalog.getSeriesSeasons(card.id)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -145,6 +148,7 @@ fun MobileShellV2(
                 throw cancelled
             } catch (error: Exception) {
                 detail = null
+                detailCardKey = ""
                 detailError = "详情加载失败（" + error.javaClass.simpleName + "）"
             } finally {
                 detailLoading = false
@@ -212,9 +216,10 @@ fun MobileShellV2(
             when {
                 selectedCard != null -> {
                     val card = selectedCard!!
+                    val matchedDetail = detail?.takeIf { detailCardKey == card.hardKey }
                     when {
-                        detailLoading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                        detail == null -> Column(
+                        detailLoading || (matchedDetail == null && detailError.isBlank()) -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                        matchedDetail == null -> Column(
                             Modifier.align(Alignment.Center).padding(24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -225,7 +230,7 @@ fun MobileShellV2(
                         }
                         else -> SeriesScreenV2(
                             card = card,
-                            detail = detail!!,
+                            detail = matchedDetail,
                             seasons = seasons,
                             record = records[card.hardKey],
                             playbackError = feedState.playbackError,
@@ -240,13 +245,12 @@ fun MobileShellV2(
                                 ))
                             },
                             onPlayEpisode = { index ->
-                                val currentDetail = detail
-                                val episode = currentDetail?.episodes?.getOrNull(index)
-                                if (currentDetail != null && episode != null) {
+                                val episode = matchedDetail.episodes.getOrNull(index)
+                                if (episode != null) {
                                     val saved = records[card.hardKey]
                                     val savedPosition = if (saved?.lastEpisodeId == episode.id) saved.positionMs else 0L
                                     val resume = safeResumePosition(savedPosition, episode.durationMs)
-                                    viewModel.startFullscreenPlayback(card, currentDetail, index, resume)
+                                    viewModel.startFullscreenPlayback(card, matchedDetail, index, resume)
                                 }
                             },
                             onToggleFavorite = { viewModel.toggleFavorite(card) },

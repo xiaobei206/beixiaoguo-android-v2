@@ -1,8 +1,14 @@
 @file:OptIn(androidx.media3.common.util.UnstableApi::class)
 package com.beixiaoguo.player.v2
+import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
+import java.io.IOException
 import org.junit.Assert.*
 import org.junit.Test
-class RamByteCacheTest{
+class RamByteCacheTest{class RamByteCacheTest{
  @Test fun directBuffersAndExactCoverage(){
   val c=RamByteCache(16);c.configure(128);c.put("r","w#0",4,"abcd".toByteArray(),0,4);c.put("r","w#0",8,"efgh".toByteArray(),0,4)
   assertTrue(c.usesDirectBuffers());val b=ByteArray(8);assertEquals(8,c.read("r","w#0",4,b,0,8));assertArrayEquals("abcdefgh".toByteArray(),b);assertEquals(0,c.read("r","w#0",3,b,0,1))
@@ -40,5 +46,25 @@ class RamByteCacheTest{
   assertTrue(c.isEpisodeFullyCached("work",3))
   assertFalse(c.isEpisodeFullyCached("work",4))
  }
-
+ @Test fun knownResourceLengthPreventsBoundedReadPastEofFromOpeningUpstream() {
+  val cache=RamByteCache(8);cache.configure(64)
+  val scope="work#0|1080p";cache.setResourceLength("resource",scope,8L)
+  var upstreamOpenCalls=0
+  val factory=object:DataSource.Factory{
+   override fun createDataSource():DataSource=object:DataSource{
+    override fun addTransferListener(transferListener:TransferListener) = Unit
+    override fun open(dataSpec:DataSpec):Long { upstreamOpenCalls++; throw IOException("unexpected upstream range request") }
+    override fun read(buffer:ByteArray,offset:Int,length:Int):Int = C.RESULT_END_OF_INPUT
+    override fun getUri():Uri? = null
+    override fun getResponseHeaders():Map<String,List<String>> = emptyMap()
+    override fun close() = Unit
+   }
+  }
+  val source=RamCachingDataSource(factory,cache,"resource",scope)
+  val length=source.open(DataSpec.Builder().setUri(Uri.parse("https://example.invalid/media.mp4")).setPosition(8L).setLength(16L).build())
+  assertEquals(0L,length)
+  assertEquals(C.RESULT_END_OF_INPUT,source.read(ByteArray(4),0,4))
+  assertEquals(0,upstreamOpenCalls)
+  source.close()
+ }
 }

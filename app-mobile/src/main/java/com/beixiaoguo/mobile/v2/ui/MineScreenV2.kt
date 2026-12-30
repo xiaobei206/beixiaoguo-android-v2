@@ -208,6 +208,7 @@ fun MineScreenV2(
     var diagnosticDiscoveryNetwork by remember { mutableStateOf<LanHandoffNetworkV2?>(null) }
     var inboxVisible by remember { mutableStateOf(false) }
     var localInboxRevision by remember { mutableIntStateOf(0) }
+    var inboxReports by remember { mutableStateOf<List<com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReportV2>>(emptyList()) }
     var confirmClearInbox by remember { mutableStateOf(false) }
     var decoderDialogVisible by remember { mutableStateOf(false) }
     var decoderDetails by remember { mutableStateOf("") }
@@ -281,9 +282,21 @@ fun MineScreenV2(
     LaunchedEffect(settingsDialog) {
         if (settingsDialog) {
             while (true) {
-                playbackLabRuntimeStatus = runCatching { viewModel.buildDiagnosticsReport() }
-                    .getOrElse { "读取 Core V2 状态失败：" + it.javaClass.simpleName }
+                playbackLabRuntimeStatus = try {
+                    viewModel.buildDiagnosticsReport()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    "读取 Core V2 状态失败：" + error.javaClass.simpleName
+                }
                 kotlinx.coroutines.delay(1_000L)
+            }
+        }
+    }
+    LaunchedEffect(inboxVisible, diagnosticInboxRevision, localInboxRevision) {
+        if (inboxVisible) {
+            inboxReports = withContext(Dispatchers.IO) {
+                com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReceiverV2.readInbox(context)
             }
         }
     }
@@ -556,17 +569,18 @@ fun MineScreenV2(
         onDismiss = { diagnosticsVisible = false },
     )
     if (inboxVisible) {
-        val inbox = remember(inboxVisible, diagnosticInboxRevision, localInboxRevision) {
-            com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReceiverV2.readInbox(context)
-        }
         DiagnosticsInboxDialogV2(
-            reports = inbox,
+            reports = inboxReports,
             diagnosticsEnabled = diagnosticsEnabled,
             onRequestClearAll = { confirmClearInbox = true },
             onDeleteReport = { reportId ->
-                val deleted = com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReceiverV2.deleteInboxReport(context, reportId)
-                message = if (deleted) "诊断报告已删除" else "删除诊断报告失败"
-                if (deleted) localInboxRevision++
+                scope.launch {
+                    val deleted = withContext(Dispatchers.IO) {
+                        com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReceiverV2.deleteInboxReport(context, reportId)
+                    }
+                    message = if (deleted) "诊断报告已删除" else "删除诊断报告失败"
+                    if (deleted) localInboxRevision++
+                }
             },
             onDismiss = { inboxVisible = false },
         )
@@ -576,9 +590,15 @@ fun MineScreenV2(
         title = { Text("清空诊断收件箱") },
         text = { Text("这会删除本机收到的全部诊断报告，且无法撤销。") },
         confirmButton = { TextButton(onClick = {
-            com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReceiverV2.clearInbox(context)
             confirmClearInbox = false
             inboxVisible = false
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReceiverV2.clearInbox(context)
+                }
+                inboxReports = emptyList()
+                localInboxRevision++
+            }
         }) { Text("确认清空") } },
         dismissButton = { TextButton(onClick = { confirmClearInbox = false }) { Text("取消") } },
     )
