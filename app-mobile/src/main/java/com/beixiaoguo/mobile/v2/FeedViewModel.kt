@@ -720,7 +720,7 @@ class FeedViewModel(
                 resolved?.let { runCatching { player.releaseMediaStream(it.streamId) } }
                 if (generation == fullscreenGeneration) {
                     mutableState.value = mutableState.value.copy(
-                        playbackError = "正片起播失败（" + error.javaClass.simpleName + "）",
+                        playbackError = "正片起播失败（" + safeCatalogFailureSummary(error) + "）",
                     )
                 }
             }
@@ -795,7 +795,7 @@ class FeedViewModel(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            HandoffPlayReplyV2(false, "failed", "接力失败：" + error.javaClass.simpleName)
+            HandoffPlayReplyV2(false, "failed", "接力失败：" + safeCatalogFailureSummary(error))
         }
     }
 
@@ -1036,7 +1036,7 @@ class FeedViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.value = mutableState.value.copy(playbackError = "详情加载失败（" + error.javaClass.simpleName + "）")
+                mutableState.value = mutableState.value.copy(playbackError = "详情加载失败（" + safeCatalogFailureSummary(error) + "）")
             }
         }
     }
@@ -1507,7 +1507,7 @@ class FeedViewModel(
                 val currentKey = mutableState.value.cards.getOrNull(mutableState.value.currentIndex)?.hardKey
                 if (key == currentKey) {
                     mutableState.value = mutableState.value.copy(
-                        playbackError = "播放准备失败（" + error.javaClass.simpleName + "）",
+                        playbackError = "播放准备失败（" + safeCatalogFailureSummary(error) + "）",
                     )
                 }
             } finally {
@@ -1685,7 +1685,7 @@ class FeedViewModel(
                 throw cancelled
             } catch (error: Exception) {
                 mutableState.value = mutableState.value.copy(
-                    error = "继续加载失败（" + error.javaClass.simpleName + "）",
+                    error = "继续加载失败（" + safeCatalogFailureSummary(error) + "）",
                 )
             } finally {
                 loadMoreInProgress = false
