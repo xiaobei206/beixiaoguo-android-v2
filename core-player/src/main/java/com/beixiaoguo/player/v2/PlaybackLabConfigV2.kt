@@ -75,12 +75,12 @@ enum class PlaybackLabPreset(
     DEFAULT(
         "default", "默认方案",
         "兼容优先。开启轻量受控 RAM 字节缓存与资源预热，支持首页刷剧秒滑。",
-        9, 1, 3, 256, true, DiskCacheMode.ON_DEMAND.id, 1024, false, 128
+        9, 1, 3, 1024, true, DiskCacheMode.ON_DEMAND.id, 1024, false, 128
     ),
     OPTIMIZED(
         "optimized", "流畅优化",
         "提前准备更多资源和正文片段；启用受预算约束的 RAM 字节缓存与安全 HTTPS 闪存缓存。",
-        5, 3, 6, 1024, true, DiskCacheMode.ACTIVE.id, 2048, true, 128
+        5, 3, 6, 3072, true, DiskCacheMode.ACTIVE.id, 2048, true, 128
     ),
     FLAGSHIP(
         "flagship", "旗舰性能",

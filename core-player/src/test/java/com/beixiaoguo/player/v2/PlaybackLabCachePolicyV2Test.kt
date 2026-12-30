@@ -37,9 +37,19 @@ class PlaybackLabCachePolicyTest {
     }
     @Test
     fun coreRangeCacheLimitIsBoundedAndRoundTripsThroughJson() {
-        assertEquals(0, PlaybackLabConfig(coreRangeCacheLimitMiB = -1).normalized().coreRangeCacheLimitMiB)
-        assertEquals(8, PlaybackLabConfig(coreRangeCacheLimitMiB = 12).normalized().coreRangeCacheLimitMiB)
-        val restored = PlaybackLabConfig.fromJson(PlaybackLabConfig(coreRangeCacheLimitMiB = 6).toJson())
+        assertEquals(
+            0,
+            PlaybackLabConfig(cacheEngineId = CacheEngineMode.CORE_DIRECT.id, coreRangeCacheLimitMiB = -1)
+                .normalized().coreRangeCacheLimitMiB,
+        )
+        assertEquals(
+            8,
+            PlaybackLabConfig(cacheEngineId = CacheEngineMode.CORE_DIRECT.id, coreRangeCacheLimitMiB = 12)
+                .normalized().coreRangeCacheLimitMiB,
+        )
+        val restored = PlaybackLabConfig.fromJson(
+            PlaybackLabConfig(cacheEngineId = CacheEngineMode.CORE_DIRECT.id, coreRangeCacheLimitMiB = 6).toJson(),
+        )
         assertEquals(6, restored.coreRangeCacheLimitMiB)
     }
 
