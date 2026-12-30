@@ -101,7 +101,7 @@ internal fun PlaybackLabControlsV2(
                             Text(preset.title, color = AdvancedLabText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             Text("延时 ${presetConfig.delaySeconds}s · 预热 ${presetConfig.resourceDepth} 集",
                                 color = AdvancedLabMuted, fontSize = 10.sp)
-                            Text("Core Range ${presetConfig.coreRangeCacheLimitMiB} MiB / 流",
+                            Text("起播缓存 ${presetConfig.coreRangeCacheLimitMiB} MiB / 流",
                                 color = AdvancedLabGold, fontSize = 9.sp)
                         }
                     }
@@ -142,7 +142,7 @@ internal fun PlaybackLabControlsV2(
                 onCheckedChange = { enabled -> change { it.copy(prewarmEnabled = enabled) } },
             )
             SliderLineV2(
-                title = "资源预解析深度",
+                title = "提前准备后续集数",
                 valueText = "${draft.resourceDepth.coerceIn(1, 3)} 集",
                 value = draft.resourceDepth.coerceIn(1, 3).toFloat(),
                 range = 1f..3f,
@@ -179,19 +179,6 @@ internal fun PlaybackLabControlsV2(
                 steps = 23,
                 onValueChange = { raw -> change { it.copy(homeFeedMetaDepth = raw.roundToInt().coerceIn(0, 24)) } },
             )
-            Text("首页冷启动只保留元数据快照，不持久化媒体正文。", color = AdvancedLabMuted, fontSize = 11.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                FilterChip(
-                    selected = draft.homeColdStartCacheModeId == "off",
-                    onClick = { change { it.copy(homeColdStartCacheModeId = "off") } },
-                    label = { Text("关闭冷启动", fontSize = 10.sp) },
-                )
-                FilterChip(
-                    selected = draft.homeColdStartCacheModeId != "off",
-                    onClick = { change { it.copy(homeColdStartCacheModeId = "metadata_only") } },
-                    label = { Text("仅元数据", fontSize = 10.sp) },
-                )
-            }
             HorizontalDivider(color = AdvancedLabDivider)
             Text("正片连播切集策略", color = AdvancedLabText, fontWeight = FontWeight.Medium)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
