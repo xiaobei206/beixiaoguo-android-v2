@@ -27,6 +27,8 @@ class SeamlessEpisodeQueueController(
     private val preferredQualityProvider: () -> String = { "1080p" },
     private val onAutoAdvanced: (WorkCardV2, WorkDetailV2, Int, String, PreparedMediaStream) -> Unit,
     private val leadBeforeEndMsProvider: () -> Long = { leadBeforeEndMs },
+    private val transitionModeProvider: () -> String = { EpisodeTransitionMode.QUEUE.id },
+    private val onWarmupKeyChanged: (String) -> Unit = {},
 ) : AutoCloseable {
     private data class QueuedEpisode(
         val itemId: String,
@@ -131,6 +133,59 @@ class SeamlessEpisodeQueueController(
             nextMedia.setCacheScope(card.hardKey, nextEpisode.index)
             val itemId = "queued-ep:$nextIndex"
             val nextLogicalKey = keyPrefix + card.hardKey + "#" + nextEpisode.id
+            if (transitionModeProvider() == EpisodeTransitionMode.DUAL_RELAY.id) {
+                queued = QueuedEpisode(itemId, card, detail, nextIndex, nextLogicalKey, nextMedia)
+                if (!pool.prepareWarmup(nextLogicalKey, nextMedia, 0L)) {
+                    queued = null
+                    runCatching { orchestrator.releaseMediaStream(nextMedia.streamId) }
+                    return@launch
+                }
+                onWarmupKeyChanged(nextLogicalKey)
+                val previousStreamId = activeStreamId
+                val activePlayer = pool.activeSlot.player
+                while (isActive && generation == token &&
+                    pool.isActiveBinding(logicalKey, currentMedia.streamId)
+                ) {
+                    val durationMs = activePlayer.duration
+                    val remainingMs = if (durationMs > 0L) (durationMs - activePlayer.currentPosition).coerceAtLeast(0L) else Long.MAX_VALUE
+                    val ended = activePlayer.playbackState == Player.STATE_ENDED
+                    val handoffLeadMs = pool.playbackLabStore.activeConfig.relayHandoffLeadMs.coerceIn(0, 300).toLong()
+                    if (ended || (remainingMs <= handoffLeadMs && pool.isWarmupReady(nextLogicalKey) &&
+                            (!pool.playbackLabStore.activeConfig.relayPrerenderFirstFrame ||
+                                pool.isWarmupFirstFrameRendered(nextLogicalKey)))
+                    ) {
+                        val speed = activePlayer.playbackParameters.speed.coerceIn(0.5f, 5f)
+                        val promoted = pool.promoteWarmupIfMatches(nextLogicalKey, speed)
+                        if (!promoted) {
+                            if (!ended) {
+                                delay(20L)
+                                continue
+                            }
+                            // Last-resort compatibility path: never leave the ended episode frozen.
+                            pool.discardIfBound(nextLogicalKey)
+                            pool.startActive(nextLogicalKey, nextMedia, speed, 0L)
+                        }
+                        queued = null
+                        watchJob = null
+                        activeStreamId = nextMedia.streamId
+                        activeLogicalKey = nextLogicalKey
+                        onWarmupKeyChanged("")
+                        if (previousStreamId.isNotBlank() && previousStreamId != nextMedia.streamId) {
+                            scope.launch { runCatching { orchestrator.releaseMediaStream(previousStreamId) } }
+                        }
+                        onAutoAdvanced(card, detail, nextIndex, nextLogicalKey, nextMedia)
+                        return@launch
+                    }
+                    delay(25L)
+                }
+                if (generation == token) {
+                    pool.discardIfBound(nextLogicalKey)
+                    queued = null
+                    onWarmupKeyChanged("")
+                    runCatching { orchestrator.releaseMediaStream(nextMedia.streamId) }
+                }
+                return@launch
+            }
             queued = QueuedEpisode(itemId, card, detail, nextIndex, nextLogicalKey, nextMedia)
             try {
                 pool.enqueueNextOnActive(itemId, nextMedia)
@@ -148,7 +203,18 @@ class SeamlessEpisodeQueueController(
         watchJob = null
         val pending = queued
         queued = null
-        if (pending == null) return
+        if (pending == null) {
+            onWarmupKeyChanged("")
+            return
+        }
+        if (transitionModeProvider() == EpisodeTransitionMode.DUAL_RELAY.id) {
+            pool.discardIfBound(pending.logicalKey)
+            onWarmupKeyChanged("")
+            if (pending.media.streamId.isNotBlank() && pending.media.streamId != activeStreamId) {
+                scope.launch { runCatching { orchestrator.releaseMediaStream(pending.media.streamId) } }
+            }
+            return
+        }
 
         val activePlayer = pool.activeSlot.player
         var preserveStream = false
