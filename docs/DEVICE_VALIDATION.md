@@ -167,3 +167,16 @@
 - [ ] 手机向 TV 发送接力后，最近接力结果也更新；目标未回执时区分“状态未知”和明确失败。不要把“请求发送成功”当作接收端已经播放成功。
 - [ ] 播放器打开 Stats for nerds 时确认显示 RAM 媒体缓存、正文预取累计、资源预热/闪存占用，并与播放实验室统计一致；关闭浮层后不保留额外的高频状态订阅。
 - [ ] 每项记录当前 Android 源码 SHA、匹配 CI URL、APK SHA、Core provenance、设备型号/系统和结果；缺少设备或可控故障注入时标记 BLOCKED。
+
+
+## 13. Core v1.0.3 网络恢复与双缓存引擎专项（alpha.27 源码变更）
+
+- [ ] 从测试 APK 的 `.build/CORE_V2_PROVENANCE.txt` 核对 Core release tag `v1.0.3`、source SHA、AAR SHA-256；确认该信息与 CI 上传的 provenance 一致。
+- [ ] 首页目录加载模拟一次短暂断连后重试：记录 `native_http.send.*` / `native_http.retry_send.*` 阶段信息。确认应用没有再额外循环重试；切 Wi-Fi/移动数据和点击“重置网络并重试”都应重置 Core 连接池。
+- [ ] 当 `catalog_discover` 失败、热搜榜成功时，主动自检的 `series_detail` 应尝试热搜首条可解析剧集；只有找不到任何样本时才 INFO 跳过，不生成级联的“推荐目录为空”假失败。
+- [ ] 在移动数据与 Wi-Fi 中分别选择不同引擎并退出重进：配置应分别持久化。选 DirectRAM 后 Core Range 必须为 0，RAM 配置有效；选 Rust 核心直驱后 Kotlin RAM 预算为 0、视频闪存模式为 OFF，Core Range 按 2/4/8 MiB 方案生效。
+- [ ] DirectRAM 依次检查 64、1024、3072、6144、8192 MiB 目标值以及可用内存变化；设备可用内存不足时，有效预算必须自动受限，不能以目标值冒充实际已分配量。对旗舰配置确认方案 B、预取 20 集和正片 0 写盘，且确认只有首页明文片头按配置使用缓存。
+- [ ] 快速上下滑 Feed，验证未就绪副槽仍可按默认宽松条件提升，不丢失已经预热的媒体；全屏方案 B 必须等 READY，且仅在开启首帧预渲染时强制首帧门槛。记录真实切槽耗时，不把预热等待时长计入交接耗时。
+- [ ] 检查高倍速和长拖动时的实际缓冲；观察系统 UI_HIDDEN/RUNNING_MODERATE 通知后 DirectRAM 缓存不被误清，但 RUNNING_LOW/CRITICAL 等压力信号应按策略回收。不能仅凭 RAM 目标值判定设备可持续承载相同预算。
+- [ ] Stats for nerds 在 Rust 核心直驱下显示 Core Range、在 DirectRAM 下显示 RAM/预取/闪存指标；选集弹窗视觉与详情页共用 EpisodeChipV2 状态。
+- [ ] 每项记录 Android 源码 SHA、匹配 CI URL、APK SHA、设备/系统、Core provenance 及 PASS/FAIL/BLOCKED；CI 成功不能替代真机验收。

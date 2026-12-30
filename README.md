@@ -13,13 +13,13 @@
 - [ ] M3 TV/接力：TV 页面、播放控制、诊断和接力实现已存在；遥控器焦点、真实播放、双向接力等设备验收尚未形成完整记录。
 - [ ] 发布闭环：确认正式签名 secrets，构建并验证手机/TV 签名 Release，执行安装升级和应用内更新实测。
 
-当前不使用未逐项复核的百分比代表完成率。源码存在、CI 成功、真实设备通过和正式发布是不同状态，必须分别记录。2026-12-30 已将 Core v1.0.3 原生 HTTP 读请求恢复与诊断改进接入播放实验室与 Wi-Fi/移动网络独立配置；手机/TV 开发版本同步升至 `2.0.0-alpha.25` / code `25`。播放手势按 V1/Kaixinguo 实际实现恢复：上/下滑在距离或速度达到阈值时切换分集；上半屏左右滑调亮度、下半屏左右滑调进度；长按临时 2×，按住下滑锁定 2×，锁定后长按上滑解除并恢复原倍速。最新源码及其 CI 结论以与 main HEAD SHA 完全一致的 [Android V2 CI](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/workflows/android-ci.yml) 运行为准。Core 默认动态解析最新稳定正式 Release，验证 GitHub SHA-256 并保留精确 tag/source SHA provenance；正式签名发布从成功 CI artifact 取用精确 Core tag/source SHA，防止构建期间 `latest` 漂移。主动自检现已区分 INFO/WARN/PASS，并在目录发现失败时跳过依赖该目录的详情检查，避免重复误报：播放器空闲不会被误报为播放通过，媒体代理状态接口可读也不会被当作真实媒体流验收。手机/TV 真机视觉、播放/遥控器/接力验收与签名发布闭环仍需独立确认。当前状态与验收证据见 [docs/README.md](docs/README.md)、[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)、[docs/V1_TO_V2_UI_MIGRATION.md](docs/V1_TO_V2_UI_MIGRATION.md) 和 [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md)。
+当前不使用未逐项复核的百分比代表完成率。源码存在、CI 成功、真实设备通过和正式发布是不同状态，必须分别记录。2026-12-30 已将 Core v1.0.3 原生 HTTP 读请求恢复与诊断改进接入播放实验室与 Wi-Fi/移动网络独立配置；手机/TV 开发版本同步升至 `2.0.0-alpha.27` / code `27`。播放手势按 V1/Kaixinguo 实际实现恢复：上/下滑在距离或速度达到阈值时切换分集；上半屏左右滑调亮度、下半屏左右滑调进度；长按临时 2×，按住下滑锁定 2×，锁定后长按上滑解除并恢复原倍速。最新源码及其 CI 结论以与 main HEAD SHA 完全一致的 [Android V2 CI](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/workflows/android-ci.yml) 运行为准。Core 默认动态解析最新稳定正式 Release，验证 GitHub SHA-256 并保留精确 tag/source SHA provenance；正式签名发布从成功 CI artifact 取用精确 Core tag/source SHA，防止构建期间 `latest` 漂移。主动自检现已区分 INFO/WARN/PASS；目录发现失败时会尝试从热搜榜取样验证详情，仍没有样本才跳过依赖该目录的检查。网络切换会重置 Core 连接池，手动重试显示脱敏后的原生 HTTP 阶段；Android 不再叠加另一层通用传输重试。双槽接力、下一集预取、DirectRAM 内存预算及引擎专属设置已更新，但真实设备播放、内存压力与切网行为仍须实测。手机/TV 真机视觉、播放/遥控器/接力验收与签名发布闭环仍需独立确认。当前状态与验收证据见 [docs/README.md](docs/README.md)、[docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md)、[docs/V1_TO_V2_UI_MIGRATION.md](docs/V1_TO_V2_UI_MIGRATION.md) 和 [docs/DEVICE_VALIDATION.md](docs/DEVICE_VALIDATION.md)。
 
 ## Core V2 契约
 
 Core V2 当前绑定的 ABI 是 `BeixiaoguoClient.ABI_VERSION = 2L`。Android 调用使用 `newClient`、`resolvePlayback`、`registerMediaProxyStream`、`unregisterMediaProxyStream`、`mediaProxyStatus`、`cancelPlayback` 和 `resetNetworkPool` 等已存在方法；不猜测或伪造 JNI 方法名。Rust 原生 HTTP 默认负责 API 与媒体网络访问，无需 V1 的 JVM HTTP 回调。
 
-Core AAR 不提交到 Git。运行 `bash scripts/fetch-core-v2-aar.sh` 默认解析 Core V2 最新稳定正式 Release（GitHub Releases API `releases/latest`），验证 GitHub API 公布的 AAR/许可证/校验清单 SHA-256，交叉核验 `SHA256SUMS.txt`，并把解析出的 tag、Core source SHA 与 digest 写入 `.build/CORE_V2_PROVENANCE.txt`。需复现历史构建时可显式设置 `CORE_RELEASE=v1.0.2`（或其他正式版本 tag）；不要直接从浮动分支下载未经校验的产物。需要 JDK 17、Android SDK API 35 和 Gradle 8.9。
+Core AAR 不提交到 Git。运行 `bash scripts/fetch-core-v2-aar.sh` 默认解析 Core V2 最新稳定正式 Release（GitHub Releases API `releases/latest`），验证 GitHub API 公布的 AAR/许可证/校验清单 SHA-256，交叉核验 `SHA256SUMS.txt`，并把解析出的 tag、Core source SHA 与 digest 写入 `.build/CORE_V2_PROVENANCE.txt`。需复现历史构建时可显式设置 `CORE_RELEASE=v1.0.3`（或其他正式版本 tag）；不要直接从浮动分支下载未经校验的产物。需要 JDK 17、Android SDK API 35 和 Gradle 8.9。
 
 ## 架构红线
 
