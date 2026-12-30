@@ -211,7 +211,7 @@ fun SeriesScreenV2(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        Text((if (watched) "✓ " else "") + (index + 1).toString(), color = if (active) colors.primary else colors.onSurface, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text((if (watched) "✓ " else "") + (index + 1).toString(), color = if (active) colors.onPrimary else colors.onSurface, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         if (!episode.playable) Text("🔒", fontSize = 9.sp)
                     }
                 }
