@@ -4,7 +4,7 @@
 
 ## 当前阶段：Core v1.0.2 接入、自动化回归与交付收口
 
-2026-12-30 当前工作已将 Android V2 Core 获取方式改为默认解析最新稳定正式 Release（而非不加校验地直接跟踪浮动 AAR），验证 GitHub API SHA-256、Release 校验清单和 AAR JNI 条目，并生成包含精确 Core tag/source SHA 的 provenance。Core v1.0.2 的每路原生 Range 缓存上限已接入播放实验室和按 Wi-Fi/移动数据分别保存的设置，诊断显示配置/运行值。源码复审并修复了详情简介/空分集状态、排行榜/新剧/搜索续页失败恢复与过期请求隔离、最近设备接力结果持久化，以及 Stats for nerds 的 RAM/预取/闪存指标。手机与 TV 默认开发版本已同步升至 `2.0.0-alpha.20` / code `20`。本轮对照 `kaixinguo-android` 中的 `Gestures` 与 `DoubleSpeed` 实现，恢复播放器手势区域和阈值，并为切集甩动判定、2×锁定/解除方向、亮度映射补充单测。
+2026-12-30 当前工作已将 Android V2 Core 获取方式改为默认解析最新稳定正式 Release（而非不加校验地直接跟踪浮动 AAR），验证 GitHub API SHA-256、Release 校验清单和 AAR JNI 条目，并生成包含精确 Core tag/source SHA 的 provenance。Core v1.0.2 的每路原生 Range 缓存上限已接入播放实验室和按 Wi-Fi/移动数据分别保存的设置，诊断显示配置/运行值。源码复审并修复了详情简介/空分集状态、排行榜/新剧/搜索续页失败恢复与过期请求隔离、最近设备接力结果持久化，以及 Stats for nerds 的 RAM/预取/闪存指标。手机与 TV 默认开发版本已同步升至 `2.0.0-alpha.21` / code `21`。本轮对照 `kaixinguo-android` 中的 `Gestures` 与 `DoubleSpeed` 实现，恢复播放器手势区域和阈值，并为切集甩动判定、2×锁定/解除方向、亮度映射补充单测。
 
 正式签名 Release 还额外从与 Android 源码 SHA 精确匹配的成功 CI artifact 读取 Core provenance，固定同一 Core tag/source SHA 后再构建，防止 `latest` 在不同 CI/Release 运行之间改变依赖。当前构建是否通过必须以最新 main HEAD 对应的 CI run 为准；旧 Run #133 / alpha.7 只能作为历史证据。Alpha 18 的主动自检已将播放器空闲和媒体代理无活动流标记为 INFO/WARN，而不是泛化 PASS，并补充播放器错误类/码、playWhenReady、活动绑定与全屏会话一致性字段；这只提升诊断准确性，仍需真实起播测试才能定位/判定播放故障。源码已实现、自动化通过和真机通过是三种独立状态。
 

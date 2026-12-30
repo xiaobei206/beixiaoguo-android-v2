@@ -5,7 +5,7 @@ package com.beixiaoguo.mobile.v2.ui
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import android.app.Activity
 import android.graphics.Bitmap
@@ -384,7 +384,7 @@ fun FullscreenPlayerScreenV2(
     var fullscreenTexture by remember { mutableStateOf<TextureView?>(null) }
     val useUnderlyingFeedSurface = session.seamlessFromFeed && !isLandscape && !isTablet
     val hideSystemBars = isLandscape || (isTablet && !episodesVisible)
-    val episodeSwipeOffset = remember(session.media.streamId) { Animatable(0f) }
+    var episodeSwipeOffset by remember(session.media.streamId) { mutableStateOf(0f) }
     androidx.compose.runtime.DisposableEffect(activity) {
         val window = activity?.window
         val controller = window?.let { WindowInsetsControllerCompat(it, it.decorView) }
@@ -484,7 +484,7 @@ fun FullscreenPlayerScreenV2(
     PlayerTheme {
     Box(Modifier.fillMaxSize().background(if (useUnderlyingFeedSurface) Color.Transparent else Color.Black)) {
         Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { translationY = if (useUnderlyingFeedSurface) 0f else episodeSwipeOffset.value }) {
+        Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { translationY = if (useUnderlyingFeedSurface) 0f else episodeSwipeOffset }) {
         val vw = feedState.playerSnapshot.activeVideoWidth.takeIf { it > 0 }
             ?: playerState.videoWidth.takeIf { it > 0 } ?: session.media.width
         val vh = feedState.playerSnapshot.activeVideoHeight.takeIf { it > 0 }
@@ -660,7 +660,7 @@ fun FullscreenPlayerScreenV2(
                                     var dy = touch.delta.y
                                     var lifted = false
                                     if (!useUnderlyingFeedSurface) {
-                                        episodeSwipeOffset.snapTo(if (targetFor(dy) != null) dy else dy / 4f)
+                                        episodeSwipeOffset = if (targetFor(dy) != null) dy else dy / 4f
                                     }
 
                                     while (true) {
@@ -673,7 +673,7 @@ fun FullscreenPlayerScreenV2(
                                         c.consume()
                                         dy = c.position.y - down.position.y
                                         if (!useUnderlyingFeedSurface) {
-                                            episodeSwipeOffset.snapTo(if (targetFor(dy) != null) dy else dy / 4f)
+                                            episodeSwipeOffset = if (targetFor(dy) != null) dy else dy / 4f
                                         }
                                     }
 
@@ -686,8 +686,13 @@ fun FullscreenPlayerScreenV2(
                                     )
                                     if (!lifted || targetIndex == null || !farEnough) {
                                         if (!useUnderlyingFeedSurface) {
+                                            val initialOffset = episodeSwipeOffset
                                             scope.launch {
-                                                episodeSwipeOffset.animateTo(0f, animationSpec = tween(150))
+                                                animate(
+                                                    initialValue = initialOffset,
+                                                    targetValue = 0f,
+                                                    animationSpec = tween(150),
+                                                ) { value, _ -> episodeSwipeOffset = value }
                                             }
                                         }
                                         gestureLabel = if (lifted && targetIndex == null && abs(dy) > 50.dp.toPx()) {
@@ -705,13 +710,16 @@ fun FullscreenPlayerScreenV2(
                                         if (useUnderlyingFeedSurface) {
                                             onPlayEpisode(targetIndex)
                                         } else {
+                                            val initialOffset = episodeSwipeOffset
+                                            val targetOffset = if (dy < 0f) -size.height.toFloat() else size.height.toFloat()
                                             scope.launch {
-                                                episodeSwipeOffset.animateTo(
-                                                    targetValue = if (dy < 0f) -size.height.toFloat() else size.height.toFloat(),
+                                                animate(
+                                                    initialValue = initialOffset,
+                                                    targetValue = targetOffset,
                                                     animationSpec = tween(150),
-                                                )
+                                                ) { value, _ -> episodeSwipeOffset = value }
                                                 onPlayEpisode(targetIndex)
-                                                episodeSwipeOffset.snapTo(0f)
+                                                episodeSwipeOffset = 0f
                                             }
                                         }
                                         scope.launch {
