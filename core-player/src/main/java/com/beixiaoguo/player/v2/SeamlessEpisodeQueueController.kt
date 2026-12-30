@@ -211,7 +211,7 @@ class SeamlessEpisodeQueueController(
             onWarmupKeyChanged("")
             return
         }
-        if (transitionModeProvider() == EpisodeTransitionMode.DUAL_RELAY.id) {
+        if (pool.warmupSlot?.boundKey == pending.logicalKey) {
             pool.discardIfBound(pending.logicalKey)
             onWarmupKeyChanged("")
             if (pending.media.streamId.isNotBlank() && pending.media.streamId != activeStreamId) {
