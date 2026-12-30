@@ -186,7 +186,10 @@ internal fun PlaybackLabControlsV2(
                 }
             }
             Text(
-                "视频仍由 Core V2 代理读取。明文视频可按设置使用有上限的 RAM/闪存缓存；受保护的 CENC 视频只允许留在 RAM，绝不写入闪存。",
+                if (draft.cacheEngine == CacheEngineMode.CORE_DIRECT)
+                    "媒体仍由 Core V2 代理读取；仅使用 Rust 原生内存滑窗，Kotlin RAM 与视频闪存缓存关闭。"
+                else
+                    "DirectRAM 缓存媒体正文；CENC 受保护媒体永不写入闪存，明文视频闪存缓存可在下方单独开关。",
                 color = AdvancedLabMuted, fontSize = 11.sp,
             )
             HorizontalDivider(color = AdvancedLabDivider)
@@ -335,7 +338,10 @@ internal fun PlaybackLabControlsV2(
                 range = 64f..8192f,
                 steps = 62,
                 enabled = draft.ramCacheEnabled,
-                onValueChange = { raw -> change { it.copy(ramLimitMiB = raw.roundToInt().coerceIn(64, 8192)) } },
+                onValueChange = { raw ->
+                    val snapped = (((raw.roundToInt() - 64) / 128.0).roundToInt() * 128 + 64).coerceIn(64, 8192)
+                    change { it.copy(ramLimitMiB = if (raw >= 8192f) 8192 else snapped) }
+                },
             )
             SliderLineV2(
                 title = "已看剧集保留",
@@ -506,8 +512,12 @@ internal fun PlaybackLabControlsV2(
             ) {
                 TextButton(
                     onClick = {
-                        draft = PlaybackLabConfig.forPreset(PlaybackLabPreset.DEFAULT).normalized()
-                        note = "默认参数已载入草稿，点击“应用参数”后生效"
+                        draft = (if (draft.cacheEngine == CacheEngineMode.CORE_DIRECT) {
+                            PlaybackLabConfig.forCoreDirectPreset(PlaybackLabPreset.DEFAULT)
+                        } else {
+                            PlaybackLabConfig.forPreset(PlaybackLabPreset.DEFAULT)
+                        }).normalized()
+                        note = "已恢复当前引擎的默认参数，点击“应用参数”后生效"
                     },
                     modifier = Modifier.weight(1f),
                 ) { Text("恢复默认", color = AdvancedLabMuted) }
