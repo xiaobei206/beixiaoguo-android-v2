@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -41,6 +42,8 @@ import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.max
+import kotlin.math.ln
+import kotlin.math.sqrt
 
 private enum class PlaybackGraphStyleV2 { LINE, BARS, AREA }
 
@@ -58,7 +61,6 @@ fun PlaybackStatsOverlayV2(
     warmupSlot: String,
     activeFirstFrameRendered: Boolean,
     warmupFirstFrameRendered: Boolean,
-    onReadMediaProxyStatus: suspend () -> String,
     onReadPlaybackLabStats: () -> PlaybackLabStats,
     modifier: Modifier = Modifier,
 ) {
@@ -67,7 +69,8 @@ fun PlaybackStatsOverlayV2(
     var snapshot by remember { mutableStateOf(LivePlaybackMetricsV2.snapshot()) }
     var samples by remember { mutableStateOf(List(40) { PlaybackGraphSampleV2() }) }
     var sampleIndex by remember { mutableStateOf(0) }
-    var proxyStatus by remember { mutableStateOf("读取中…") }
+    var smoothedSpeed by remember { mutableStateOf(0L) }
+    var sweepPosition by remember { mutableStateOf(0f) }
     var labStats by remember { mutableStateOf<PlaybackLabStats?>(null) }
 
     LaunchedEffect(Unit) {
@@ -80,19 +83,29 @@ fun PlaybackStatsOverlayV2(
             val buffered = if (position.bufferedPositionMs >= position.positionMs && position.bufferedPositionMs >= 0L) {
                 ((position.bufferedPositionMs - position.positionMs) / 1000f).coerceAtLeast(0f)
             } else 0f
+            val rawSpeed = current.connectionSpeedBps.coerceAtLeast(0L)
+            smoothedSpeed = when {
+                rawSpeed > 0L && smoothedSpeed > 0L -> (smoothedSpeed * 0.62 + rawSpeed * 0.38).toLong()
+                rawSpeed > 0L -> rawSpeed
+                else -> (smoothedSpeed * 0.62).toLong()
+            }
             val networkBytes = current.networkSamples.takeLast(2).sum()
             samples = samples.toMutableList().also { it[sampleIndex] =
-                PlaybackGraphSampleV2(current.connectionSpeedBps, networkBytes, buffered)
+                PlaybackGraphSampleV2(smoothedSpeed, networkBytes, buffered)
             }
             sampleIndex = (sampleIndex + 1) % samples.size
             delay(500L)
         }
     }
     LaunchedEffect(Unit) {
+        var previousFrameMs = 0L
         while (true) {
-            val raw = runCatching { onReadMediaProxyStatus() }.getOrDefault("")
-            proxyStatus = sanitizeProxyStatusV2(raw)
-            delay(5_000L)
+            withFrameMillis { frameMs ->
+                if (previousFrameMs != 0L) {
+                    sweepPosition = (sweepPosition + (frameMs - previousFrameMs).coerceAtLeast(0L) / 500f) % 40f
+                }
+                previousFrameMs = frameMs
+            }
         }
     }
 
@@ -122,11 +135,23 @@ fun PlaybackStatsOverlayV2(
         StatsValueRowV2("Current / optimal", "$resolution$fps", "Core V2 / Media3")
         StatsValueRowV2("Codecs", codecs)
         StatsValueRowV2("Decoder", decoder)
-        StatsGraphRowV2("Connection speed", speed, orderedSamples.map { it.speedBps.toFloat() }, Color(0xFF42A5F5), PlaybackGraphStyleV2.LINE)
-        StatsGraphRowV2("Network activity", networkText, orderedSamples.map { it.networkBytes.toFloat() }, Color(0xFFFFB74D), PlaybackGraphStyleV2.BARS)
-        StatsGraphRowV2("Buffer health", String.format(Locale.ROOT, "%.1f s", bufferSeconds),
-            orderedSamples.map { it.bufferSeconds }, Color(0xFF9CCC65), PlaybackGraphStyleV2.AREA)
+        StatsGraphRowV2(
+            "Connection speed", speed, orderedSamples.map { normalizeSpeedHistoryV2(it.speedBps) },
+            Color(0xFF42A5F5), PlaybackGraphStyleV2.LINE, fixedScale = 1f, sweepPosition = sweepPosition,
+        )
+        StatsGraphRowV2(
+            "Network activity", networkText, orderedSamples.map { normalizeNetworkActivityV2(it.networkBytes) },
+            Color(0xFFFFB74D), PlaybackGraphStyleV2.BARS, fixedScale = 1f, sweepPosition = sweepPosition,
+            barColors = orderedSamples.map { networkActivityColorV2(it.networkBytes) },
+        )
+        StatsGraphRowV2(
+            "Buffer health", String.format(Locale.ROOT, "%.1f s", bufferSeconds),
+            orderedSamples.map { normalizeBufferHealthV2(it.bufferSeconds) },
+            bufferHealthColorV2(bufferSeconds), PlaybackGraphStyleV2.AREA, fixedScale = 1f, sweepPosition = sweepPosition,
+        )
         StatsValueRowV2("Dropped frames", snapshot.droppedFrames.toString())
+        StatsValueRowV2("主槽首帧", if (activeFirstFrameRendered) "已呈现" else "等待首帧")
+        StatsValueRowV2("副槽首帧", if (warmupFirstFrameRendered) "已预热" else if (warmupSlot.isBlank()) "空闲" else "预热中")
         labStats?.let { stats ->
             fun bytes(value: Long): String = when {
                 value >= 1024L * 1024L * 1024L -> String.format(Locale.ROOT, "%.2f GiB", value / (1024.0 * 1024.0 * 1024.0))
@@ -134,14 +159,9 @@ fun PlaybackStatsOverlayV2(
                 value >= 1024L -> String.format(Locale.ROOT, "%.0f KiB", value / 1024.0)
                 else -> "$value B"
             }
-            StatsValueRowV2("RAM 媒体缓存", "${stats.memoryCachedEpisodes} 集 · ${bytes(stats.memoryCachedBytes)}")
-            StatsValueRowV2("正文预取累计", bytes(stats.prefetchedBytes))
-            StatsValueRowV2("资源预热 / 闪存", "${stats.resourceCacheEntries} 集 · ${bytes(stats.diskUsedBytes)}")
+            StatsValueRowV2("Core 资源预热", "${stats.resourceCacheEntries} 项 · ${bytes(stats.resourceCacheBytesEstimate)}")
+            StatsValueRowV2("设备内存", "${bytes(stats.deviceAvailableMemoryBytes)} 可用 / ${bytes(stats.deviceTotalMemoryBytes)}")
         }
-        StatsValueRowV2("Active slot", (if (activeFirstFrameRendered) "首帧已出" else "等待首帧") + " · " + activeSlot.takeLast(24))
-        StatsValueRowV2("Warmup slot", (if (warmupFirstFrameRendered) "预热帧就绪" else if (warmupSlot.isBlank()) "空闲" else "预热中") +
-            if (warmupSlot.isBlank()) "" else " · " + warmupSlot.takeLast(24))
-        StatsValueRowV2("mediaProxyStatus", proxyStatus)
     }
 }
 
@@ -161,13 +181,16 @@ private fun StatsGraphRowV2(
     history: List<Float>,
     tint: Color,
     style: PlaybackGraphStyleV2,
+    fixedScale: Float? = null,
+    sweepPosition: Float = 0f,
+    barColors: List<Color> = emptyList(),
 ) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(label, color = Color.White.copy(alpha = 0.78f), fontSize = 9.sp, modifier = Modifier.width(104.dp), maxLines = 1)
         Canvas(Modifier.weight(1f).height(16.dp).clip(RoundedCornerShape(1.dp)).background(Color(0xFF181818))) {
             val values = history.takeLast(40)
             if (values.isEmpty()) return@Canvas
-            val maxValue = max(values.maxOrNull() ?: 0f, 1f)
+            val maxValue = fixedScale ?: max(values.maxOrNull() ?: 0f, 1f)
             val points = values.mapIndexed { index, sample ->
                 androidx.compose.ui.geometry.Offset(
                     x = (index.toFloat() / (values.size - 1).coerceAtLeast(1)) * size.width,
@@ -186,7 +209,7 @@ private fun StatsGraphRowV2(
                     val barWidth = (slotWidth * 0.62f).coerceAtLeast(1.dp.toPx())
                     points.forEachIndexed { index, point ->
                         drawRoundRect(
-                            color = tint.copy(alpha = 0.72f),
+                            color = (barColors.getOrNull(index) ?: tint).copy(alpha = 0.86f),
                             topLeft = androidx.compose.ui.geometry.Offset(index * slotWidth + (slotWidth - barWidth) / 2f, point.y),
                             size = androidx.compose.ui.geometry.Size(barWidth, (size.height - point.y).coerceAtLeast(1f)),
                             cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2f),
@@ -218,24 +241,55 @@ private fun StatsGraphRowV2(
                             cubicTo(c1x, c1y, c2x, c2y, p2.x, p2.y)
                         }
                     }
+                    if (style == PlaybackGraphStyleV2.LINE) {
+                        drawPath(curve, tint.copy(alpha = 0.22f), style = Stroke(width = 4.dp.toPx()))
+                    }
                     drawPath(curve, tint, style = Stroke(width = 1.3.dp.toPx()))
                 }
             }
+            val cursorX = (sweepPosition / 40f).coerceIn(0f, 1f) * size.width
+            drawLine(
+                color = Color.Black.copy(alpha = 0.90f),
+                start = Offset(cursorX, 0f),
+                end = Offset(cursorX, size.height),
+                strokeWidth = 1.3.dp.toPx(),
+            )
+            val whiteX = (cursorX - 0.6.dp.toPx()).coerceAtLeast(0f)
+            drawLine(
+                color = Color.White.copy(alpha = 0.32f),
+                start = Offset(whiteX, 0f),
+                end = Offset(whiteX, size.height),
+                strokeWidth = 0.6.dp.toPx(),
+            )
         }
         Text(value, color = Color.White, fontSize = 9.sp, modifier = Modifier.width(74.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-private fun sanitizeProxyStatusV2(raw: String): String {
-    val value = com.beixiaoguo.player.v2.DiagnosticsSanitizerV2.sanitizeJsonObject(raw)
-    val safeKeys = listOf("status", "state", "ready", "healthy", "active_requests", "request_count", "active_streams", "streams", "bytes_in", "bytes_out")
-    val entries = safeKeys.mapNotNull { key ->
-        if (!value.has(key) || value.isNull(key)) null
-        else {
-            val item = value.opt(key)
-            val text = if (item is org.json.JSONArray) item.length().toString() else item?.toString()?.take(36).orEmpty()
-            if (text.contains("REDACTED", true)) null else "$key:$text"
-        }
-    }
-    return entries.joinToString(" · ").take(120).ifBlank { "状态已读取" }
+
+private fun normalizeSpeedHistoryV2(speedBps: Long): Float {
+    val safe = speedBps.coerceAtLeast(100_000L).toDouble()
+    return (ln(safe / 100_000.0) / ln(800.0)).toFloat().coerceIn(0f, 1f)
+}
+
+private fun normalizeNetworkActivityV2(bytesPerHalfSecond: Long): Float =
+    sqrt(bytesPerHalfSecond.coerceAtLeast(0L).toFloat() / (2f * 1024f * 1024f)).coerceIn(0f, 1f)
+
+private fun normalizeBufferHealthV2(seconds: Float): Float =
+    (seconds / 90f).coerceIn(0f, 1f)
+
+private fun networkActivityColorV2(bytesPerHalfSecond: Long): Color = when {
+    bytesPerHalfSecond < 20L * 1024L -> Color(0xFFEF5350)
+    bytesPerHalfSecond < 40L * 1024L -> Color(0xFFFF9800)
+    bytesPerHalfSecond < 80L * 1024L -> Color(0xFFFFD54F)
+    bytesPerHalfSecond < 160L * 1024L -> Color(0xFFC0CA33)
+    else -> Color(0xFF66BB6A)
+}
+
+private fun bufferHealthColorV2(seconds: Float): Color = when {
+    seconds < 15f -> Color(0xFFFFD54F)
+    seconds < 30f -> Color(0xFFC0CA33)
+    seconds < 60f -> Color(0xFF26C6DA)
+    seconds < 90f -> Color(0xFF42A5F5)
+    else -> Color.White
 }
