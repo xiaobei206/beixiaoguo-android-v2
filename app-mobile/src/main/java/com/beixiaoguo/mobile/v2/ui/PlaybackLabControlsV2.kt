@@ -225,12 +225,7 @@ internal fun PlaybackLabControlsV2(
                 enabled = draft.transitionModeId == EpisodeTransitionMode.DUAL_RELAY.id,
                 onValueChange = { raw -> change { it.copy(relayHandoffLeadMs = raw.roundToInt().coerceIn(0, 300)) } },
             )
-            SettingSwitchV2(
-                title = "允许跨季队列",
-                description = "方案 A 提前准备时，允许把下一季第一集排入队列。",
-                checked = draft.queueCrossSeason,
-                onCheckedChange = { enabled -> change { it.copy(queueCrossSeason = enabled) } },
-            )
+            Text("目前自动接力只在当前季内进行；不会假装已支持跨季自动跳转。", color = AdvancedLabMuted, fontSize = 10.sp)
             SliderLineV2(
                 title = "提前排队时机",
                 valueText = if (draft.queueLeadSeconds == 0) "资源就绪即入队" else "${draft.queueLeadSeconds} 秒",
