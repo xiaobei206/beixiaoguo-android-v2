@@ -193,6 +193,7 @@ class CatalogPayloadParserV2Test {
         }.exceptionOrNull()
         assertTrue(error is IllegalArgumentException)
     }
+
     @Test
     fun parsesBooleanOnlineSuppressesGoZeroDateAndAllowsUnknownEpisodePlayability() {
         val page = CatalogPayloadParserV2.parseCatalogPage(
@@ -223,7 +224,7 @@ class CatalogPayloadParserV2Test {
         )
         assertEquals(1, result.variants.size)
         assertEquals("720p", result.variants.single().definition)
-        assertTrue(result.variants.single().dash)
+        assertTrue(result.variants.single().isDash)
     }
 
 }
