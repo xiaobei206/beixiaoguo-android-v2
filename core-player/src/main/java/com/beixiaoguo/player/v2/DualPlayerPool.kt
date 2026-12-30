@@ -120,6 +120,15 @@ class DualPlayerPool(
         .build()
 
     val playbackLabStore = PlaybackLabStore(appContext)
+    private val mediaCache = PlaybackMediaCacheV2(appContext)
+    private val cacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    init {
+        mediaCache.configure(playbackLabStore.activeConfig)
+        cacheScope.launch {
+            playbackLabStore.state.collect { state -> mediaCache.configure(state.activeConfig) }
+        }
+    }
 
     class Slot internal constructor(val id: String, val player: ExoPlayer) {
         var boundKey: String = ""
@@ -160,33 +169,44 @@ class DualPlayerPool(
         val manager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val memory = ActivityManager.MemoryInfo()
         runCatching { manager?.getMemoryInfo(memory) }
-        return PlaybackLabStats(
-            resourceCacheEntries = resourceEntries,
+        return mediaCache.snapshot(resourceEntries, 0L).copy(
             deviceTotalMemoryBytes = memory.totalMem,
             deviceAvailableMemoryBytes = memory.availMem,
         )
     }
 
-    // Compatibility entry points retained for callers, with no secondary media cache.
-    fun clearMediaDiskCache() = Unit
+    fun clearMediaDiskCache() = mediaCache.clear()
 
-    fun clearMediaRamCache() = Unit
+    fun clearMediaRamCache() = mediaCache.clearRam()
 
-    fun exportClearMediaStarter(media: PreparedMediaStream, maxBytes: Long, destination: java.io.File): Long {
-        if (media.isProtected) runCatching { destination.delete() }
-        return 0L
-    }
+    fun exportClearMediaStarter(media: PreparedMediaStream, maxBytes: Long, destination: java.io.File): Long =
+        if (media.isProtected) {
+            runCatching { destination.delete() }
+            0L
+        } else {
+            mediaCache.writeCachedPlainHttpsPrefix(media.playbackUrl, media.cacheScopeKey, maxBytes, destination)
+        }
 
-    fun seedClearMediaStarter(media: PreparedMediaStream, sourceFile: java.io.File, maxBytes: Long): Long = 0L
+    fun seedClearMediaStarter(media: PreparedMediaStream, sourceFile: java.io.File, maxBytes: Long): Long =
+        if (media.isProtected) 0L else mediaCache.seedPlainHttpsPrefixFromFile(media.playbackUrl, media.cacheScopeKey, sourceFile, maxBytes)
 
     fun setPlaybackLabNetworkIsWifi(isWifi: Boolean) {
         playbackLabStore.setNetworkMode(isWifi)
     }
 
-    // No secondary Kotlin RAM/window cache; Feed and active playback both read via Core V2.
-    fun updateFeedCacheWindow(keepWorkIds: Set<String>, unlimitedBack: Boolean) = Unit
+    fun updateFeedCacheWindow(keepWorkIds: Set<String>, unlimitedBack: Boolean) =
+        mediaCache.setFeedWindow(keepWorkIds, unlimitedBack)
 
-    suspend fun prefetchMediaPrefix(media: PreparedMediaStream, maxBytes: Long): Long = 0L
+    suspend fun prefetchMediaPrefix(media: PreparedMediaStream, maxBytes: Long): Long {
+        val upstreamFactory = DefaultDataSource.Factory(appContext, OkHttpDataSource.Factory(httpClient))
+        return mediaCache.prefetchRamPrefix(
+            sourceUrl = media.playbackUrl,
+            scopeKey = media.cacheScopeKey,
+            maxBytes = maxBytes,
+            protected = media.isProtected,
+            headers = emptyMap(),
+        )
+    }
 
     private fun createSlot(id: String, active: Boolean): Slot {
         val renderers = DefaultRenderersFactory(appContext)
@@ -358,7 +378,8 @@ class DualPlayerPool(
         startPositionMs: Long = 0L,
     ): Boolean {
         val slot = activeSlot
-        // Core V2 owns media Range caching; no Kotlin episode byte cache is updated.
+        mediaCache.setActiveEpisode(media.cacheWorkId, media.cacheEpisodeIndex, playbackLabStore.activeConfig.backCacheEpisodes)
+        // Core Range cache remains in Core; optional bounded Kotlin cache obeys Playback Lab policy.
         if (slot.boundKey == key && slot.boundStreamId == media.streamId) {
             texturesByKey[key]?.let { attachExclusively(slot, it) }
             slot.player.setAudioAttributes(mediaAudioAttributes, true)
@@ -433,8 +454,8 @@ class DualPlayerPool(
         }
         if (slot.isActiveRole) LivePlaybackMetricsV2.beginEpisode(media.episodeId)
         val upstreamFactory = DefaultDataSource.Factory(appContext, httpFactory)
-        // Core V2 owns per-stream Range caching; do not wrap the loopback proxy in a Kotlin byte cache.
-        val source: MediaSource = DefaultMediaSourceFactory(upstreamFactory).createMediaSource(item)
+        val cachedFactory = mediaCache.wrap(upstreamFactory, media.playbackUrl, media.isProtected, emptyMap(), media.cacheScopeKey)
+        val source: MediaSource = DefaultMediaSourceFactory(cachedFactory).createMediaSource(item)
         slot.player.setMediaSource(source)
         texturesByKey[key]?.let { attachExclusively(slot, it) }
     }
@@ -443,8 +464,8 @@ class DualPlayerPool(
         val item = MediaItem.Builder().setMediaId(mediaIdTag).setUri(media.playbackUrl).build()
         val httpFactory = OkHttpDataSource.Factory(httpClient).setTransferListener(LivePlaybackMetricsV2)
         val upstreamFactory = DefaultDataSource.Factory(appContext, httpFactory)
-        // Core V2 owns per-stream Range caching; do not wrap the loopback proxy in a Kotlin byte cache.
-        val source = DefaultMediaSourceFactory(upstreamFactory).createMediaSource(item)
+        val cachedFactory = mediaCache.wrap(upstreamFactory, media.playbackUrl, media.isProtected, emptyMap(), media.cacheScopeKey)
+        val source = DefaultMediaSourceFactory(cachedFactory).createMediaSource(item)
         activeSlot.player.addMediaSource(source)
     }
 
@@ -461,7 +482,7 @@ class DualPlayerPool(
         slot.videoWidth = media.width
         slot.videoHeight = media.height
         LivePlaybackMetricsV2.beginEpisode(media.episodeId, media.width, media.height)
-        // Core V2 owns media Range caching; no Kotlin episode byte cache is updated.
+        mediaCache.setActiveEpisode(media.cacheWorkId, media.cacheEpisodeIndex, playbackLabStore.activeConfig.backCacheEpisodes)
         publishSnapshot()
     }
 
@@ -477,6 +498,7 @@ class DualPlayerPool(
         warm.isActiveRole = true
         activeSlot = warm
         warmupSlot = oldActive
+        mediaCache.setActiveEpisode(warm.boundEpisodeId.substringBefore('#'), 0, playbackLabStore.activeConfig.backCacheEpisodes)
         LivePlaybackMetricsV2.beginEpisode(warm.boundEpisodeId, warm.videoWidth, warm.videoHeight)
         texturesByKey[expectedKey]?.let { attachExclusively(activeSlot, it) }
         activeSlot.player.setAudioAttributes(mediaAudioAttributes, true)
@@ -575,6 +597,8 @@ class DualPlayerPool(
     override fun close() {
         runCatching { activeSlot.player.release() }
         runCatching { warmupSlot?.player?.release() }
+        cacheScope.cancel()
+        mediaCache.release()
         LoopbackOkHttpFactory.evictIdleConnections()
     }
 }
