@@ -54,6 +54,8 @@ internal fun PlaybackLabControlsV2(
     onApply: (PlaybackLabConfig) -> Unit,
     onRefreshRuntimeStatus: () -> Unit,
     onClearCatalogCache: () -> Unit,
+    onClearRamCache: () -> Unit,
+    onClearDiskCache: () -> Unit,
     onResetNetworkPool: () -> Unit,
     onClearPreparedResources: () -> Unit,
     onClearHomeSnapshot: () -> Unit,
@@ -393,6 +395,18 @@ internal fun PlaybackLabControlsV2(
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292315), contentColor = AdvancedLabGold),
                     modifier = Modifier.weight(1f),
                 ) { Text("清预热", fontSize = 10.sp) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { onClearRamCache(); note = "已清理视频 RAM 缓存" },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292315), contentColor = AdvancedLabGold),
+                    modifier = Modifier.weight(1f),
+                ) { Text("清 RAM", fontSize = 10.sp) }
+                Button(
+                    onClick = { onClearDiskCache(); note = "已清理明文视频闪存缓存" },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292315), contentColor = AdvancedLabGold),
+                    modifier = Modifier.weight(1f),
+                ) { Text("清闪存", fontSize = 10.sp) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
                 Button(
