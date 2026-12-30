@@ -50,6 +50,9 @@ data class PlayerPoolSnapshot(
     val errorClass: String = "",
     val activeErrorClass: String = "",
     val activeErrorCode: Int = 0,
+    val activeSlotId: String = "slot-A",
+    val warmupState: Int = Player.STATE_IDLE,
+    val lastSwitchLatencyMs: Long? = null,
 )
 
 object Media3CodecCapabilitiesV2 {
@@ -114,6 +117,7 @@ class DualPlayerPool(
     private val mutableSnapshot = MutableStateFlow(PlayerPoolSnapshot())
     val snapshot: StateFlow<PlayerPoolSnapshot> = mutableSnapshot.asStateFlow()
     private val texturesByKey = HashMap<String, TextureView>()
+    @Volatile private var lastSwitchLatencyMs: Long? = null
     private val mediaAudioAttributes = AudioAttributes.Builder()
         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
         .setUsage(C.USAGE_MEDIA)
@@ -136,6 +140,10 @@ class DualPlayerPool(
         var boundStreamId: String = ""
             internal set
         var boundEpisodeId: String = ""
+            internal set
+        var cacheWorkId: String = ""
+            internal set
+        var cacheEpisodeIndex: Int = 0
             internal set
         var texture: TextureView? = null
             internal set
@@ -429,6 +437,8 @@ class DualPlayerPool(
         slot.boundKey = key
         slot.boundStreamId = media.streamId
         slot.boundEpisodeId = media.episodeId
+        slot.cacheWorkId = media.cacheWorkId
+        slot.cacheEpisodeIndex = media.cacheEpisodeIndex
         slot.firstFrameRendered = false
         slot.errorClass = ""
         slot.errorCode = 0
@@ -475,6 +485,8 @@ class DualPlayerPool(
         slot.boundKey = key
         slot.boundStreamId = media.streamId
         slot.boundEpisodeId = media.episodeId
+        slot.cacheWorkId = media.cacheWorkId
+        slot.cacheEpisodeIndex = media.cacheEpisodeIndex
         // Keep the active first-frame state across same-player playlist transitions.
         // Media3 does not guarantee another onRenderedFirstFrame callback for every item advance.
         slot.errorClass = ""
@@ -488,7 +500,9 @@ class DualPlayerPool(
 
     fun promoteWarmupIfMatches(expectedKey: String, speed: Float = 1f): Boolean {
         val warm = warmupSlot ?: return false
-        if (warm.boundKey != expectedKey) return false
+        if (warm.boundKey != expectedKey || warm.player.playbackState != Player.STATE_READY) return false
+        if (playbackLabStore.activeConfig.relayPrerenderFirstFrame && !warm.firstFrameRendered) return false
+        val switchStarted = SystemClock.elapsedRealtime()
         val oldActive = activeSlot
         oldActive.player.playWhenReady = false
         oldActive.player.pause()
@@ -498,7 +512,8 @@ class DualPlayerPool(
         warm.isActiveRole = true
         activeSlot = warm
         warmupSlot = oldActive
-        mediaCache.setActiveEpisode(warm.boundEpisodeId.substringBefore('#'), 0, playbackLabStore.activeConfig.backCacheEpisodes)
+        mediaCache.setActiveEpisode(warm.cacheWorkId, warm.cacheEpisodeIndex, playbackLabStore.activeConfig.backCacheEpisodes)
+        lastSwitchLatencyMs = (SystemClock.elapsedRealtime() - switchStarted).coerceAtLeast(0L)
         LivePlaybackMetricsV2.beginEpisode(warm.boundEpisodeId, warm.videoWidth, warm.videoHeight)
         texturesByKey[expectedKey]?.let { attachExclusively(activeSlot, it) }
         activeSlot.player.setAudioAttributes(mediaAudioAttributes, true)
@@ -591,6 +606,9 @@ class DualPlayerPool(
             errorClass = activeSlot.errorClass.ifBlank { warmupSlot?.errorClass.orEmpty() },
             activeErrorClass = activeSlot.errorClass,
             activeErrorCode = activeSlot.errorCode,
+            activeSlotId = activeSlot.id,
+            warmupState = warmupSlot?.player?.playbackState ?: Player.STATE_IDLE,
+            lastSwitchLatencyMs = lastSwitchLatencyMs,
         )
     }
 
