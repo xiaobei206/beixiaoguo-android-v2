@@ -192,7 +192,12 @@ internal fun PlaybackLabControlsV2(
                 FilterChip(
                     selected = draft.transitionModeId == EpisodeTransitionMode.QUEUE.id,
                     onClick = { change { it.copy(transitionModeId = EpisodeTransitionMode.QUEUE.id) } },
-                    label = { Text("队列预排", fontSize = 11.sp) },
+                    label = { Text("队列预排（方案 A）", fontSize = 11.sp) },
+                )
+                FilterChip(
+                    selected = draft.transitionModeId == EpisodeTransitionMode.DUAL_RELAY.id,
+                    onClick = { change { it.copy(transitionModeId = EpisodeTransitionMode.DUAL_RELAY.id) } },
+                    label = { Text("双核接力（方案 B）", fontSize = 11.sp) },
                 )
             }
             Text(EpisodeTransitionMode.fromId(draft.transitionModeId).summary, color = AdvancedLabMuted, fontSize = 11.sp)
@@ -211,8 +216,18 @@ internal fun PlaybackLabControlsV2(
                 checked = draft.suppressControlsOnAutoNext,
                 onCheckedChange = { enabled -> change { it.copy(suppressControlsOnAutoNext = enabled) } },
             )
+            if (note.isNotBlank()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Color(0xFF292315),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, AdvancedLabGold.copy(alpha = 0.55f)),
+                ) {
+                    Text(note, color = AdvancedLabGold, fontSize = 11.sp, modifier = Modifier.padding(10.dp))
+                }
+            }
             HorizontalDivider(color = AdvancedLabDivider)
-            Text("实时运行状态 · Core V2", color = AdvancedLabGold, fontWeight = FontWeight.SemiBold)
+            Text("实时运行状态", color = AdvancedLabGold, fontWeight = FontWeight.SemiBold)
             listOf(
                 "当前预热媒体流" to "${stats.resourceCacheEntries} 条",
                 "Core Range 上限" to "${draft.coreRangeCacheLimitMiB} MiB / 流",
