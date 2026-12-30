@@ -51,6 +51,7 @@ data class PlayerPoolSnapshot(
     val activeErrorClass: String = "",
     val activeErrorCode: Int = 0,
     val activeSlotId: String = "slot-A",
+    val warmupSlotId: String = "",
     val warmupState: Int = Player.STATE_IDLE,
     val lastSwitchLatencyMs: Long? = null,
 )
@@ -117,6 +118,7 @@ class DualPlayerPool(
     private val mutableSnapshot = MutableStateFlow(PlayerPoolSnapshot())
     val snapshot: StateFlow<PlayerPoolSnapshot> = mutableSnapshot.asStateFlow()
     private val texturesByKey = HashMap<String, TextureView>()
+    private val texturesBySlotId = HashMap<String, TextureView>()
     @Volatile private var lastSwitchLatencyMs: Long? = null
     private val mediaAudioAttributes = AudioAttributes.Builder()
         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -358,6 +360,14 @@ class DualPlayerPool(
 
     fun attachWarmupTexture(key: String, view: TextureView) = bindTextureForKey(key, view)
 
+    /** Bind one persistent TextureView to a physical slot; slot roles may swap during relay. */
+    fun bindTextureForSlot(slotId: String, view: TextureView) {
+        val slot = listOfNotNull(activeSlot, warmupSlot).firstOrNull { it.id == slotId } ?: return
+        texturesBySlotId[slotId] = view
+        slot.boundKey.takeIf { it.isNotBlank() }?.let { texturesByKey[it] = view }
+        attachExclusively(slot, view)
+    }
+
     private fun attachExclusively(slot: Slot, view: TextureView) {
         // Remove any stale cross-slot ownership before the same-slot fast path.
         listOfNotNull(activeSlot, warmupSlot).forEach { other ->
@@ -383,6 +393,7 @@ class DualPlayerPool(
 
     fun detachTexture(view: TextureView) {
         texturesByKey.entries.removeIf { it.value === view }
+        texturesBySlotId.entries.removeIf { it.value === view }
         listOfNotNull(activeSlot, warmupSlot).forEach { slot ->
             if (slot.texture === view) detachSlotTexture(slot)
         }
@@ -442,7 +453,7 @@ class DualPlayerPool(
         slot.player.pause()
         slot.player.stop()
         slot.player.clearMediaItems()
-        val nextTexture = texturesByKey[key]
+        val nextTexture = texturesBySlotId[slot.id] ?: texturesByKey[key]
         if (nextTexture == null || slot.texture !== nextTexture) detachSlotTexture(slot)
         slot.boundKey = key
         slot.boundStreamId = media.streamId
@@ -617,6 +628,7 @@ class DualPlayerPool(
             activeErrorClass = activeSlot.errorClass,
             activeErrorCode = activeSlot.errorCode,
             activeSlotId = activeSlot.id,
+            warmupSlotId = warmupSlot?.id.orEmpty(),
             warmupState = warmupSlot?.player?.playbackState ?: Player.STATE_IDLE,
             lastSwitchLatencyMs = lastSwitchLatencyMs,
         )
