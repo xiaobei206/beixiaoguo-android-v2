@@ -435,7 +435,7 @@ class DualPlayerPool(
     fun prepareWarmup(key: String, media: PreparedMediaStream, startPositionMs: Long = 0L): Boolean {
         val slot = warmupSlot ?: return false
         if (slot.boundKey == key && slot.boundStreamId == media.streamId) {
-            texturesByKey[key]?.let { attachExclusively(slot, it) }
+            (texturesBySlotId[slot.id] ?: texturesByKey[key])?.let { attachExclusively(slot, it) }
             return true
         }
         resetSlot(slot, key, media)
@@ -538,7 +538,8 @@ class DualPlayerPool(
         mediaCache.setActiveEpisode(warm.cacheWorkId, warm.cacheEpisodeIndex, playbackLabStore.activeConfig.backCacheEpisodes)
         lastSwitchLatencyMs = (SystemClock.elapsedRealtime() - switchStarted).coerceAtLeast(0L)
         LivePlaybackMetricsV2.beginEpisode(warm.boundEpisodeId, warm.videoWidth, warm.videoHeight)
-        texturesByKey[expectedKey]?.let { attachExclusively(activeSlot, it) }
+        (texturesBySlotId[activeSlot.id] ?: activeSlot.texture ?: texturesByKey[expectedKey])
+            ?.let { attachExclusively(activeSlot, it) }
         activeSlot.player.setAudioAttributes(mediaAudioAttributes, true)
         activeSlot.player.volume = 1f
         activeSlot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.5f, 5f)))
