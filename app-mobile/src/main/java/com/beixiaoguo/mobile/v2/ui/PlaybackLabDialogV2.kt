@@ -206,6 +206,7 @@ private fun buildHumanRuntimeSummaryV2(context: Context, raw: String): List<Pair
         "warming" -> "副槽预热中"
         else -> "副槽空闲"
     }
+    val lastWarmupLatencyMs = pool?.optLong("lastSwitchLatencyMs", -1L) ?: -1L
     val activeStreams = proxy?.optInt("active_streams", -1)?.takeIf { it >= 0 }?.toString() ?: "—"
     val maxStreams = proxy?.optInt("max_active_streams", -1)?.takeIf { it >= 0 }?.toString() ?: "—"
     fun sumStreamLong(key: String): Long? {
@@ -244,6 +245,7 @@ private fun buildHumanRuntimeSummaryV2(context: Context, raw: String): List<Pair
         "倍速 / 缓冲" to "${String.format(Locale.ROOT, "%.2fx", playbackSpeed)} · ${bufferedAheadMs?.let { "$it ms" } ?: "—"}",
         "丢帧 / 重缓冲" to "${droppedVideoFrames?.toString() ?: "—"} / ${rebufferCount?.toString() ?: "—"}",
         "主槽 / 副槽" to "$mainFrame · $warmup",
+        "上次副槽预热耗时" to if (lastWarmupLatencyMs >= 0L) "$lastWarmupLatencyMs ms" else "暂无记录",
         "Core 并发代理" to "活动流 $activeStreams / $maxStreams",
         "Range 缓存" to "${cachedBytes?.let { String.format(Locale.ROOT, "%.0f KiB", it / 1024.0) } ?: "—"} · 命中 ${rangeHits?.toString() ?: "—"} · 未命中 ${rangeMisses?.toString() ?: "—"}",
         "Core Range 上限" to "${actualRangeLimitBytes?.let(::mib) ?: "运行时未报告"} · 配置 ${configuredRangeLimitBytes?.let { "${mib(it)} / 流" } ?: "—"}",
