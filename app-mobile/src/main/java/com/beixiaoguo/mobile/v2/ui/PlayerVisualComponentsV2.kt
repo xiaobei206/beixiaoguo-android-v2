@@ -21,7 +21,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -93,22 +92,12 @@ fun PlaybackStatsOverlayV2(
                 PlaybackGraphSampleV2(smoothedSpeed, networkBytes, buffered)
             }
             sampleIndex = (sampleIndex + 1) % samples.size
+            sweepPosition = sampleIndex.toFloat()
             delay(500L)
         }
     }
-    LaunchedEffect(Unit) {
-        var previousFrameMs = 0L
-        while (true) {
-            withFrameMillis { frameMs ->
-                if (previousFrameMs != 0L) {
-                    sweepPosition = (sweepPosition + (frameMs - previousFrameMs).coerceAtLeast(0L) / 500f) % 40f
-                }
-                previousFrameMs = frameMs
-            }
-        }
-    }
 
-    // Samples remain in fixed columns; sampleIndex is the live write head under the sweep cursor.
+    // Samples remain in fixed columns; the cursor advances with the exact sample write head.
     val fixedSamples = samples
     val width = snapshot.width.takeIf { it > 0 }
     val height = snapshot.height.takeIf { it > 0 }
@@ -163,8 +152,15 @@ fun PlaybackStatsOverlayV2(
                 value >= 1024L -> String.format(Locale.ROOT, "%.0f KiB", value / 1024.0)
                 else -> "$value B"
             }
-            StatsValueRowV2("Core 资源预热", "${stats.resourceCacheEntries} 项 · ${bytes(stats.resourceCacheBytesEstimate)}")
-            StatsValueRowV2("设备内存", "${bytes(stats.deviceAvailableMemoryBytes)} 可用 / ${bytes(stats.deviceTotalMemoryBytes)}")
+            StatsValueRowV2("资源预解析", "${stats.resourceCacheEntries} 项 · ${bytes(stats.resourceCacheBytesEstimate)}")
+            StatsValueRowV2("RAM 视频缓存", "${bytes(stats.memoryCachedBytes)} 已缓存 / ${bytes(stats.memoryEffectiveBudgetBytes)} 预算")
+            StatsValueRowV2("RAM 占用 / 命中", "${bytes(stats.memoryAllocatedBytes)} · ${bytes(stats.memoryHitBytes)} 命中")
+            StatsValueRowV2("RAM 缓存剧集", "${stats.memoryCachedEpisodes} 集 · 首页 ${stats.homeFeedWarmedWorks} 部已预热")
+            StatsValueRowV2("闪存视频缓存", "${bytes(stats.diskUsedBytes)} / ${bytes(stats.diskLimitBytes)} · ${if (stats.diskCacheInitialized) "已启用" else "未初始化"}")
+            StatsValueRowV2("闪存读取命中", bytes(stats.diskHitBytes))
+            StatsValueRowV2("正文预取", bytes(stats.prefetchedBytes))
+            StatsValueRowV2("闪存状态", stats.diskStatus)
+            StatsValueRowV2("设备物理内存", "${bytes(stats.deviceAvailableMemoryBytes)} 可用 / ${bytes(stats.deviceTotalMemoryBytes)} 总计")
         }
     }
 }
