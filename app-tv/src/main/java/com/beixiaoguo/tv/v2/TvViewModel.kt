@@ -229,7 +229,14 @@ class TvViewModel(
             val today = SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date())
             val releases = runCatching { catalog.newReleasePage(today).items }.getOrDefault(emptyList())
                 .filterNot { it.hardKey in ignored }
-            mutableState.value = mutableState.value.copy(rankCards = ranking, newReleaseCards = releases)
+            // Re-check immediately before publishing: a concurrent "not interested" action may
+            // complete while either network request above is still in flight.
+            val latestIgnored = libraryStore.notInterestedWorkIds.value
+            val current = mutableState.value
+            mutableState.value = current.copy(
+                rankCards = ranking.filterNot { it.hardKey in latestIgnored },
+                newReleaseCards = releases.filterNot { it.hardKey in latestIgnored },
+            )
         }
         viewModelScope.launch {
             awaitLibraryReady()
