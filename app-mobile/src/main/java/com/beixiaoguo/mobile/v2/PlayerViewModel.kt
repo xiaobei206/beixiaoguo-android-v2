@@ -272,6 +272,7 @@ class PlayerViewModel(
         mediaReplacementJob?.cancel()
         fallbackInProgressKey = null
         val token = ++replacementGeneration
+        val shouldAutoPlay = pool.activeSlot.player.playWhenReady
         mediaReplacementJob = viewModelScope.launch {
             val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
             val quality = target.definition.ifBlank { target.quality }
@@ -293,7 +294,7 @@ class PlayerViewModel(
             replacement.inheritCacheScopeFrom(current)
             fallbackAttemptedKey = null
             pool.stopActiveIfBound(key)
-            startActive(key, replacement, resumePosition)
+            startActive(key, replacement, resumePosition, autoPlay = shouldAutoPlay)
             onActiveMediaReplaced?.invoke(key, replacement)
             if (oldStreamId != replacement.streamId) runCatching { releaseMediaStream(oldStreamId) }
         }
@@ -316,6 +317,7 @@ class PlayerViewModel(
         }
         mediaReplacementJob?.cancel()
         val token = ++replacementGeneration
+        val shouldAutoPlay = slot.player.playWhenReady
         fallbackAttemptedKey = key
         fallbackInProgressKey = key
         mediaReplacementJob = viewModelScope.launch {
@@ -338,7 +340,13 @@ class PlayerViewModel(
                 }
                 fallback.inheritCacheScopeFrom(previous)
                 pool.stopActiveIfBound(key)
-                startActive(key, fallback, resumePosition, resetFallbackBudget = false)
+                startActive(
+                    key,
+                    fallback,
+                    resumePosition,
+                    resetFallbackBudget = false,
+                    autoPlay = shouldAutoPlay,
+                )
                 onActiveMediaReplaced?.invoke(key, fallback)
                 if (oldStreamId != fallback.streamId) runCatching { releaseMediaStream(oldStreamId) }
             } catch (cancelled: CancellationException) {
