@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.SystemClock
+import android.os.Looper
 import androidx.media3.common.C
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
@@ -65,6 +66,7 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     private val activityManager = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     @Volatile private var deviceTotalMemoryBytes = 0L
     @Volatile private var deviceAvailableMemoryBytes = 0L
+    @Volatile private var ramBudgetInitialized = false
     companion object {
         private const val MIB = 1024L * 1024L
         private const val DISK_FRAGMENT_BYTES = 4L * MIB
@@ -156,7 +158,10 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
     }
 
     fun setActiveEpisode(workId:String,episodeIndex:Int,backCacheEpisodes:Int,forwardCacheEpisodes:Int=effectiveForwardCacheEpisodes()){
-        activeScopeWorkId=workId;activeScopeIndex=episodeIndex;ramCache.setActiveEpisode(workId,episodeIndex,backCacheEpisodes,forwardCacheEpisodes)
+        activeScopeWorkId=workId;activeScopeIndex=episodeIndex
+        // Queue transitions must not do memory-service Binder IPC on the main thread.
+        if (Looper.myLooper() != Looper.getMainLooper()) refreshRamBudget()
+        ramCache.setActiveEpisode(workId,episodeIndex,backCacheEpisodes,forwardCacheEpisodes)
     }
     fun setFeedWindow(keepWorkIds: Set<String>, unlimitedBack: Boolean) {
         val valid = keepWorkIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
@@ -182,7 +187,8 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
         val info=ActivityManager.MemoryInfo();activityManager.getMemoryInfo(info)
         deviceTotalMemoryBytes=info.totalMem.coerceAtLeast(0L);deviceAvailableMemoryBytes=info.availMem.coerceAtLeast(0L)
         val effective=computeEffectiveRamBudgetBytes(config.ramLimitMiB.toLong()*MIB,deviceTotalMemoryBytes,deviceAvailableMemoryBytes,config.ramCacheEnabled)
-        if(forceApply||effective!=ramCache.snapshot().effectiveBudgetBytes)ramCache.configure(effective)
+        ramBudgetInitialized = true
+        if(forceApply||effective!=ramCache.effectiveBudgetBytes())ramCache.configure(effective)
     }
     fun isProtectedResourceFullyCached(scopeKey:String)=ramCache.isFullyCached("cenc-loopback:$scopeKey",scopeKey)
     fun isEpisodeFullyCached(workId: String, episodeIndex: Int): Boolean =
@@ -372,7 +378,7 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
      * per-play Core loopback server starts. This branch is RAM-only and never reaches disk.
      */
     fun wrapProtectedDeferred(upstream: DataSource.Factory, episodeScopeKey: String): DataSource.Factory {
-        refreshRamBudget()
+        if (!ramBudgetInitialized) refreshRamBudget()
         val scopeKey = episodeScopeKey.takeIf { it.isNotBlank() } ?: return object : DataSource.Factory {
             override fun createDataSource(): DataSource = upstream.createDataSource().apply {
                 addTransferListener(networkCounter)
@@ -383,7 +389,7 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
                 addTransferListener(networkCounter)
             }
         }
-        if (!config.ramCacheEnabled || ramCache.snapshot().effectiveBudgetBytes <= 0L) return measured
+        if (!config.ramCacheEnabled || ramCache.effectiveBudgetBytes() <= 0L) return measured
         return object : DataSource.Factory {
             override fun createDataSource(): DataSource =
                 RamCachingDataSource(measured, ramCache, "cenc-loopback:$scopeKey", scopeKey)
@@ -394,7 +400,7 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
         upstream: DataSource.Factory, sourceUrl: String, protected: Boolean, headers: Map<String, String>,
         episodeScopeKey: String = "", ramOnly: Boolean = false,
     ): DataSource.Factory {
-        refreshRamBudget()
+        if (!ramBudgetInitialized) refreshRamBudget()
         val measuredUpstream = object : DataSource.Factory {
             override fun createDataSource(): DataSource = upstream.createDataSource().apply {
                 addTransferListener(networkCounter)
@@ -408,14 +414,14 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
             (ramOnly && !protected && sourceUrl.startsWith("https://", ignoreCase = true)) ||
             clearCoreProxyEligible
         val protectedLoopbackRamEligible = protected && isLoopbackHttp(sourceUrl) &&
-            config.ramCacheEnabled && ramCache.snapshot().effectiveBudgetBytes > 0L
+            config.ramCacheEnabled && ramCache.effectiveBudgetBytes() > 0L
         if (!directEligible && !protectedLoopbackRamEligible) return measuredUpstream
 
         val scopeKey = episodeScopeKey.takeIf { it.isNotBlank() } ?: "resource#${canonicalCacheKey(sourceUrl)}"
         val resourceKey = playbackResourceKey(sourceUrl, protected, scopeKey, ::canonicalCacheKey)
         val ramAwareUpstream = object : DataSource.Factory {
             override fun createDataSource(): DataSource =
-                if (config.ramCacheEnabled && ramCache.snapshot().effectiveBudgetBytes > 0L) {
+                if (config.ramCacheEnabled && ramCache.effectiveBudgetBytes() > 0L) {
                     RamCachingDataSource(measuredUpstream, ramCache, resourceKey, scopeKey)
                 } else measuredUpstream.createDataSource()
         }

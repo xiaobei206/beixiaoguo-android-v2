@@ -4,6 +4,8 @@ package com.beixiaoguo.mobile.v2.playback
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.beixiaoguo.mobile.v2.BeixiaoguoMobileApp
@@ -20,6 +22,8 @@ import com.beixiaoguo.player.v2.MediaSessionForwardingPlayerV2
 class PlaybackServiceV2 : MediaSessionService() {
     private var session: MediaSession? = null
     private var bridge: MediaSessionBridgeV2? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingNavNotify: Runnable? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -40,10 +44,18 @@ class PlaybackServiceV2 : MediaSessionService() {
         session = createdSession
         bridge = createdBridge
         app.playerPool.onActivePlayerChanged = { nextPlayer ->
+            pendingNavNotify?.let(mainHandler::removeCallbacks)
+            pendingNavNotify = null
             createdBridge.rebindActivePlayer(nextPlayer)
         }
         app.onMediaNavigationStateChanged = {
-            createdBridge.notifyNavigationChanged()
+            pendingNavNotify?.let(mainHandler::removeCallbacks)
+            val task = Runnable {
+                pendingNavNotify = null
+                createdBridge.notifyNavigationChanged()
+            }
+            pendingNavNotify = task
+            mainHandler.post(task)
         }
     }
 
@@ -66,6 +78,8 @@ class PlaybackServiceV2 : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        pendingNavNotify?.let(mainHandler::removeCallbacks)
+        pendingNavNotify = null
         (application as? BeixiaoguoMobileApp)?.let { app ->
             app.playerPool.onActivePlayerChanged = null
             app.onMediaNavigationStateChanged = null

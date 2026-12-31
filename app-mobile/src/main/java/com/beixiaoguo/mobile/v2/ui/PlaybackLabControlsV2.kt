@@ -353,6 +353,12 @@ internal fun PlaybackLabControlsV2(
                         steps = 119,
                         onValueChange = { raw -> change { it.copy(queueLeadSeconds = raw.roundToInt().coerceIn(0, 120)) } },
                     )
+                    SettingSwitchV2(
+                        title = "跨季无缝连播",
+                        description = "本季结束前提前准备下一季第一个可播放剧集。",
+                        checked = draft.queueCrossSeason,
+                        onCheckedChange = { enabled -> change { it.copy(queueCrossSeason = enabled) } },
+                    )
                 }
                 EpisodeTransitionMode.DUAL_RELAY.id -> {
                     SliderLineV2(
@@ -377,7 +383,12 @@ internal fun PlaybackLabControlsV2(
                         steps = 29,
                         onValueChange = { raw -> change { it.copy(relayHandoffLeadMs = raw.roundToInt().coerceIn(0, 300)) } },
                     )
-                    Text("目前自动接力只在当前季内进行；不会假装已支持跨季自动跳转。", color = AdvancedLabMuted, fontSize = 10.sp)
+                    SettingSwitchV2(
+                        title = "跨季无缝接力",
+                        description = "由副播放器提前预热下一季第一个可播放剧集。",
+                        checked = draft.queueCrossSeason,
+                        onCheckedChange = { enabled -> change { it.copy(queueCrossSeason = enabled) } },
+                    )
                 }
                 else -> Unit
             }

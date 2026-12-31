@@ -116,4 +116,12 @@ class PlaybackLabConfigV2Test {
         assertEquals("720p", restoredMobile.preferredVariantLabel)
         assertEquals("", automatic.preferredVariantLabel)
     }
+    @Test
+    fun crossSeasonQueueDefaultsOnAndPersists() {
+        assertTrue(PlaybackLabConfig().queueCrossSeason)
+        assertTrue(PlaybackLabConfig.fromJson("{}").queueCrossSeason)
+        val disabled = PlaybackLabConfig(queueCrossSeason = false)
+        assertEquals(false, PlaybackLabConfig.fromJson(disabled.toJson()).queueCrossSeason)
+    }
+
 }

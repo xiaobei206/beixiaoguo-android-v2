@@ -2,6 +2,8 @@ package com.beixiaoguo.mobile.v2
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import android.os.Handler
+import android.os.Looper
 import android.view.TextureView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -154,6 +156,8 @@ class FeedViewModel(
                     lead.coerceIn(0, 120) * 1_000L
                 }
             },
+            crossSeasonEnabledProvider = { player.playbackLabStore.activeConfig.queueCrossSeason },
+            nextSeasonEpisodeProvider = ::resolveNextSeasonFirstEpisode,
         )
     }
     private val mobileQueue by mobileQueueLazy
@@ -162,6 +166,7 @@ class FeedViewModel(
     private val homeFeedSnapshotDetails = linkedMapOf<String, WorkDetailV2>()
     private val mediaPrefetchJobs = ConcurrentHashMap<String, Job>()
     private val starterPersistJobs = ConcurrentHashMap<String, Job>()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     val playbackLabStore: PlaybackLabStore get() = player.playbackLabStore
     fun playbackLabStats(): PlaybackLabStats = player.playbackLabStats()
@@ -1139,6 +1144,10 @@ class FeedViewModel(
     fun attachFullscreenSlotTexture(slotId: String, texture: TextureView) =
         player.pool.bindTextureForSlot(slotId, texture)
 
+    fun setDualSlotVisualSwapHandler(handler: ((String) -> Unit)?) {
+        player.pool.onActiveSlotVisualSwap = handler
+    }
+
     fun detachFullscreenTexture(texture: TextureView) = player.detachTexture(texture)
 
     fun toggleFullscreenPlayback() = player.togglePlayback()
@@ -1718,8 +1727,7 @@ class FeedViewModel(
             feedCardKey = if (keepFeedSurface) previous!!.feedCardKey else "",
         )
         mutableFullscreenPlayback.value = session
-        onNavigationStateChanged()
-        scheduleMediaPrefetch(card, detail, index, media.streamId)
+        mainHandler.post { onNavigationStateChanged() }
         val activePlayer = player.pool.activeSlot.player
         player.playback.publishPosition(
             com.beixiaoguo.player.v2.PlaybackPosition(
@@ -1749,7 +1757,12 @@ class FeedViewModel(
                 errorMessage = "",
             )
         }
-        loadDanmakuForMedia(card, media)
+        viewModelScope.launch {
+            delay(120L)
+            if (mutableFullscreenPlayback.value?.media?.streamId != media.streamId) return@launch
+            scheduleMediaPrefetch(card, detail, index, media.streamId)
+            loadDanmakuForMedia(card, media)
+        }
         if (libraryStore.playbackSettings.value.autoplay && !mutableState.value.stopAtEndOfEpisode) {
             mobileQueue.startTracking(
                 card, detail, index, logicalKey, media,
@@ -1758,6 +1771,38 @@ class FeedViewModel(
                     !mutableState.value.stopAtEndOfEpisode,
             )
         }
+    }
+
+    private suspend fun resolveNextSeasonFirstEpisode(
+        currentCard: WorkCardV2,
+    ): Triple<WorkCardV2, WorkDetailV2, Int>? {
+        val seasons = try {
+            catalog.getSeriesSeasons(currentCard.id)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        }
+        val currentSeasonIndex = seasons.indexOfFirst { it.seriesId == currentCard.id }
+        val nextSeason = if (currentSeasonIndex >= 0) seasons.getOrNull(currentSeasonIndex + 1) else null
+            ?: return null
+        val nextSeed = WorkCardV2(
+            id = nextSeason.seriesId,
+            title = nextSeason.title,
+            coverUrl = nextSeason.coverUrl,
+            episodeCount = nextSeason.episodeCount,
+            sourceId = currentCard.sourceId,
+        )
+        val nextDetail = try {
+            catalog.getSeriesDetailModel(nextSeed)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        }
+        val firstPlayable = nextDetail.episodes.indexOfFirst { it.playable }
+        if (firstPlayable < 0) return null
+        return Triple(nextDetail.card, nextDetail, firstPlayable)
     }
 
     private var endedFullscreenKey = ""
@@ -1829,16 +1874,18 @@ class FeedViewModel(
         if (lab.cacheEngine != com.beixiaoguo.player.v2.CacheEngineMode.DIRECT_RAM ||
             !lab.mediaPrefetchEnabled || lab.mediaPrefetchDepth <= 0
         ) return
+        val depth = lab.mediaPrefetchDepth.coerceIn(0, 50)
         val upcoming = detail.episodes.drop(currentIndex + 1)
             .filter { it.playable }
-            .take(lab.mediaPrefetchDepth.coerceIn(0, 50))
-        if (upcoming.isEmpty()) return
+            .take(depth)
+        val wantsCrossSeasonPrefetch = upcoming.size < depth && lab.queueCrossSeason
+        if (upcoming.isEmpty() && !wantsCrossSeasonPrefetch) return
         val key = "${card.hardKey}#${currentStreamId}"
         val job = viewModelScope.launch {
             delay(lab.delaySeconds.coerceIn(0, 60) * 1_000L)
-            for (episode in upcoming) {
-                if (!isActive || mutableFullscreenPlayback.value?.media?.streamId != currentStreamId) break
-                if (player.pool.isEpisodeFullyCachedInRam(card.hardKey, episode.index)) continue
+            suspend fun prefetchOne(targetCardKey: String, episode: EpisodeV2) {
+                if (!isActive || mutableFullscreenPlayback.value?.media?.streamId != currentStreamId) return
+                if (player.pool.isEpisodeFullyCachedInRam(targetCardKey, episode.index)) return
                 var media: PreparedMediaStream? = null
                 try {
                     val preferred = libraryStore.playbackSettings.value.preferredVariantLabel.trim()
@@ -1847,15 +1894,28 @@ class FeedViewModel(
                         episodeId = episode.id,
                         preferredQuality = requestedQuality,
                     )
-                    media.setCacheScope(card.hardKey, episode.index)
+                    media.setCacheScope(targetCardKey, episode.index)
                     val maxBytes = lab.prefetchLimitMiB.coerceAtLeast(0).toLong() * 1024L * 1024L
                     player.pool.prefetchMediaPrefix(media, maxBytes)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    // A failed optional prefetch must never interrupt active playback.
+                    // Optional prefetch must never interrupt active playback.
                 } finally {
                     media?.let { runCatching { player.releaseMediaStream(it.streamId) } }
+                }
+            }
+            for (episode in upcoming) {
+                if (!isActive || mutableFullscreenPlayback.value?.media?.streamId != currentStreamId) break
+                prefetchOne(card.hardKey, episode)
+            }
+            if (wantsCrossSeasonPrefetch && isActive &&
+                mutableFullscreenPlayback.value?.media?.streamId == currentStreamId
+            ) {
+                val nextSeason = resolveNextSeasonFirstEpisode(card)
+                val firstEpisode = nextSeason?.second?.episodes?.getOrNull(nextSeason.third)
+                if (nextSeason != null && firstEpisode != null) {
+                    prefetchOne(nextSeason.first.hardKey, firstEpisode)
                 }
             }
         }

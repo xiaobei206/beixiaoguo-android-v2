@@ -73,4 +73,16 @@ class RamByteCacheTest {
   assertEquals(0,upstreamOpenCalls)
   source.close()
  }
+ @Test fun budgetFastPathMatchesSnapshotAndPreservesResidentContent(){
+  val c=RamByteCache(16);c.configure(128L)
+  c.put("r","work#0|720p",0,"abcdefgh".toByteArray(),0,8)
+  val before=c.snapshot()
+  assertEquals(128L,c.effectiveBudgetBytes())
+  c.configure(128L)
+  val after=c.snapshot()
+  assertEquals(before.cachedBytes,after.cachedBytes)
+  assertEquals(before.cachedEpisodes,after.cachedEpisodes)
+  assertEquals(after.effectiveBudgetBytes,c.effectiveBudgetBytes())
+ }
+
 }

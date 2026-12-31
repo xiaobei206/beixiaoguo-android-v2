@@ -654,38 +654,47 @@ fun FullscreenPlayerScreenV2(
                     playbackLabState.activeConfig.transitionModeId == com.beixiaoguo.player.v2.EpisodeTransitionMode.DUAL_RELAY.id &&
                         warmupSlotId.isNotBlank()
                 if (useDualRelayTextures) {
-                    Box(Modifier.fillMaxSize()) {
-                        listOf("slot-A", "slot-B").forEach { slotId ->
-                            val isActiveSlot = slotId == activeSlotId
-                            val attachSlot = isActiveSlot || playbackLabState.activeConfig.relayPrerenderFirstFrame
-                            val slotW = if (isActiveSlot) vw else feedState.playerSnapshot.warmupVideoWidth
-                            val slotH = if (isActiveSlot) vh else feedState.playerSnapshot.warmupVideoHeight
-                            val slotRatio = if (slotW > 0 && slotH > 0) slotW.toFloat() / slotH.toFloat() else videoRatio
-                            val slotVideoModifier = if (slotRatio != null && slotRatio > 0f) {
-                                Modifier.align(Alignment.Center).aspectRatio(slotRatio, matchHeightConstraintsFirst = slotRatio < 1f)
-                            } else Modifier.fillMaxSize()
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .zIndex(if (isActiveSlot) 1f else 0f)
-                                    .background(if (isActiveSlot) Color.Black else Color.Transparent),
-                            ) {
-                                if (attachSlot) AndroidView(
-                                    factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
-                                    modifier = slotVideoModifier,
-                                    update = { texture ->
-                                        if (isActiveSlot) fullscreenTexture = texture
-                                        texture.keepScreenOn = playerState.isPlaying
-                                        viewModel.attachFullscreenSlotTexture(slotId, texture)
-                                    },
-                                    onRelease = { released ->
-                                        if (fullscreenTexture === released) fullscreenTexture = null
-                                        viewModel.detachFullscreenTexture(released)
-                                    },
+                    val warmW = feedState.playerSnapshot.warmupVideoWidth
+                    val warmH = feedState.playerSnapshot.warmupVideoHeight
+                    val warmRatio = if (warmW > 0 && warmH > 0) warmW.toFloat() / warmH.toFloat() else videoRatio
+                    val prerenderFirstFrame = playbackLabState.activeConfig.relayPrerenderFirstFrame
+                    AndroidView(
+                        factory = { ctx ->
+                            DualSlotVideoHostV2(ctx).also { host ->
+                                viewModel.setDualSlotVisualSwapHandler { nextActiveSlotId ->
+                                    host.showActiveSlot(nextActiveSlotId)
+                                    val nextTexture = host.textureForSlot(nextActiveSlotId)
+                                    fullscreenTexture = nextTexture
+                                    viewModel.attachFullscreenSlotTexture(nextActiveSlotId, nextTexture)
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        update = { host ->
+                            host.setKeepScreenOnAll(playerState.isPlaying)
+                            host.updateSlotAspectRatio(activeSlotId, videoRatio)
+                            if (warmupSlotId.isNotBlank()) {
+                                host.updateSlotAspectRatio(warmupSlotId, warmRatio)
+                            }
+                            host.showActiveSlot(activeSlotId)
+                            val activeTexture = host.textureForSlot(activeSlotId)
+                            fullscreenTexture = activeTexture
+                            viewModel.attachFullscreenSlotTexture(activeSlotId, activeTexture)
+                            if (prerenderFirstFrame && warmupSlotId.isNotBlank()) {
+                                viewModel.attachFullscreenSlotTexture(
+                                    warmupSlotId,
+                                    host.textureForSlot(warmupSlotId),
                                 )
                             }
-                        }
-                    }
+                        },
+                        onRelease = { host ->
+                            viewModel.setDualSlotVisualSwapHandler(null)
+                            host.allTextures().forEach { released ->
+                                if (fullscreenTexture === released) fullscreenTexture = null
+                                viewModel.detachFullscreenTexture(released)
+                            }
+                        },
+                    )
                 } else {
                     AndroidView(
                         factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
@@ -2006,3 +2015,113 @@ private fun PlayerMenuHeadingV2(title: String, onBack: () -> Unit) {
     )
     androidx.compose.material3.HorizontalDivider()
 }
+
+/**
+ * Single native host for dual-relay TextureViews. Both slots remain mounted, and
+ * active-slot promotion changes native Z-order without waiting for Compose recomposition.
+ */
+private class DualSlotVideoHostV2(context: Context) : android.widget.FrameLayout(context) {
+    private class AspectFitSlotContainer(context: Context) : android.widget.FrameLayout(context) {
+        val textureView = TextureView(context).apply {
+            isOpaque = true
+            keepScreenOn = true
+        }
+        private var aspectRatio: Float? = null
+
+        init {
+            setBackgroundColor(android.graphics.Color.BLACK)
+            addView(
+                textureView,
+                android.widget.FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.Gravity.CENTER,
+                ),
+            )
+        }
+
+        fun setAspectRatio(ratio: Float?) {
+            val normalized = ratio?.takeIf { it.isFinite() && it > 0.05f }
+            if (aspectRatio == normalized) return
+            aspectRatio = normalized
+            requestLayout()
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = android.view.View.MeasureSpec.getSize(widthMeasureSpec)
+            val h = android.view.View.MeasureSpec.getSize(heightMeasureSpec)
+            setMeasuredDimension(w, h)
+
+            val ratio = aspectRatio
+            val childW: Int
+            val childH: Int
+            if (ratio != null && ratio > 0f && w > 0 && h > 0) {
+                val containerRatio = w.toFloat() / h.toFloat()
+                if (containerRatio > ratio) {
+                    childH = h
+                    childW = (h * ratio).toInt().coerceIn(1, w)
+                } else {
+                    childW = w
+                    childH = (w / ratio).toInt().coerceIn(1, h)
+                }
+            } else {
+                childW = w
+                childH = h
+            }
+            textureView.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(
+                    childW,
+                    android.view.View.MeasureSpec.EXACTLY,
+                ),
+                android.view.View.MeasureSpec.makeMeasureSpec(
+                    childH,
+                    android.view.View.MeasureSpec.EXACTLY,
+                ),
+            )
+        }
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            val childW = textureView.measuredWidth
+            val childH = textureView.measuredHeight
+            val childLeft = (width - childW) / 2
+            val childTop = (height - childH) / 2
+            textureView.layout(childLeft, childTop, childLeft + childW, childTop + childH)
+        }
+    }
+
+    private val slotA = AspectFitSlotContainer(context)
+    private val slotB = AspectFitSlotContainer(context)
+    private var activeSlotId = "slot-A"
+
+    init {
+        setBackgroundColor(android.graphics.Color.BLACK)
+        val params = android.widget.FrameLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        addView(slotB, params)
+        addView(slotA, android.widget.FrameLayout.LayoutParams(params))
+    }
+
+    private fun slot(slotId: String): AspectFitSlotContainer =
+        if (slotId == "slot-B") slotB else slotA
+
+    fun textureForSlot(slotId: String): TextureView = slot(slotId).textureView
+
+    fun allTextures(): List<TextureView> = listOf(slotA.textureView, slotB.textureView)
+
+    fun updateSlotAspectRatio(slotId: String, ratio: Float?) = slot(slotId).setAspectRatio(ratio)
+
+    fun setKeepScreenOnAll(keepOn: Boolean) {
+        slotA.textureView.keepScreenOn = keepOn
+        slotB.textureView.keepScreenOn = keepOn
+    }
+
+    fun showActiveSlot(slotId: String) {
+        val normalized = if (slotId == "slot-B") "slot-B" else "slot-A"
+        if (activeSlotId == normalized) return
+        activeSlotId = normalized
+        slot(normalized).bringToFront()
+    }
+}
+

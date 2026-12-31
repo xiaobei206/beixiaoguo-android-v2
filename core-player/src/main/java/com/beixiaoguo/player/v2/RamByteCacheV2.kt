@@ -25,9 +25,10 @@ internal class RamByteCache(private val chunkBytes:Int=DEFAULT_CHUNK_BYTES) {
     private val chunks=LinkedHashMap<ChunkKey,Chunk>(16,.75f,true)
     private val lengths=HashMap<ResourceKey,Long>()
     private val feedWorkIds=LinkedHashSet<String>()
-    private var budget=0L;private var allocated=0L;private var cached=0L;private var hits=0L
+    @Volatile private var budget=0L;private var allocated=0L;private var cached=0L;private var hits=0L
     init{require(chunkBytes>0)}
     @Synchronized fun configure(maxBytes:Long){budget=maxBytes.coerceAtLeast(0L);if(budget==0L)clearLocked(true) else evictToBudget(0L)}
+    fun effectiveBudgetBytes():Long=budget
     @Synchronized fun setResourceLength(resourceKey:String,scopeKey:String,totalLength:Long){if(resourceKey.isNotBlank()&&scopeKey.isNotBlank()&&totalLength>=0)lengths[ResourceKey(scopeKey,resourceKey)]=totalLength}
     @Synchronized fun resourceLength(resourceKey:String,scopeKey:String)=lengths[ResourceKey(scopeKey,resourceKey)]
     @Synchronized fun setActiveEpisode(workId:String,episodeIndex:Int,backCacheEpisodes:Int,forwardCacheEpisodes:Int=0){

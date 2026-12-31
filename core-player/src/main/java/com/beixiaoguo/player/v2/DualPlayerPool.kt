@@ -6,6 +6,8 @@ import android.content.Context
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
 import android.view.TextureView
 import android.app.ActivityManager
 import androidx.media3.common.AudioAttributes
@@ -130,8 +132,11 @@ class DualPlayerPool(
     private val texturesByKey = HashMap<String, TextureView>()
     private val texturesBySlotId = HashMap<String, TextureView>()
     @Volatile private var lastSwitchLatencyMs: Long? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     /** Notifies MediaSessionService when dual-slot relay promotes the standby ExoPlayer. */
     @Volatile var onActivePlayerChanged: ((ExoPlayer) -> Unit)? = null
+    /** Synchronous visual swap for the native dual-slot host. */
+    @Volatile var onActiveSlotVisualSwap: ((activeSlotId: String) -> Unit)? = null
 
     private val mediaAudioAttributes = AudioAttributes.Builder()
         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -518,7 +523,12 @@ class DualPlayerPool(
                 "speed=$speed; autoPlay=$autoPlay; dualCore=$enableDualCore",
             durable = true,
         )
-        mediaCache.setActiveEpisode(media.cacheWorkId, media.cacheEpisodeIndex, playbackLabStore.activeConfig.backCacheEpisodes)
+        val cacheWorkId = media.cacheWorkId
+        val cacheEpisodeIndex = media.cacheEpisodeIndex
+        val backCacheEpisodes = playbackLabStore.activeConfig.backCacheEpisodes
+        cacheScope.launch {
+            mediaCache.setActiveEpisode(cacheWorkId, cacheEpisodeIndex, backCacheEpisodes)
+        }
         slot.requestedStartPositionMs = startPositionMs.coerceAtLeast(0L)
         // Core Range cache remains in Core; optional bounded Kotlin cache obeys Playback Lab policy.
         if (slot.boundKey == key && slot.boundStreamId == media.streamId) {
@@ -544,7 +554,13 @@ class DualPlayerPool(
     }
 
     /** Prepares silently without play() or requesting audio focus from the active slot. */
-    fun prepareWarmup(key: String, media: PreparedMediaStream, startPositionMs: Long = 0L): Boolean {
+    /** Prepares the standby player without requesting audio focus or producing audible output. */
+    fun prepareWarmup(
+        key: String,
+        media: PreparedMediaStream,
+        startPositionMs: Long = 0L,
+        speed: Float = 1f,
+    ): Boolean {
         val slot = warmupSlot ?: return false
         DebugCrashRecorderV2.record(
             "player.warmup_requested",
@@ -552,18 +568,57 @@ class DualPlayerPool(
                 "size=${media.width}x${media.height}; resumeMs=${startPositionMs.coerceAtLeast(0L)}",
         )
         slot.requestedStartPositionMs = startPositionMs.coerceAtLeast(0L)
+        val normalizedSpeed = speed.coerceIn(0.5f, 5f)
         if (slot.boundKey == key && slot.boundStreamId == media.streamId) {
             (texturesBySlotId[slot.id] ?: texturesByKey[key])?.let { attachExclusively(slot, it) }
+            if (kotlin.math.abs(slot.player.playbackParameters.speed - normalizedSpeed) > 0.001f) {
+                slot.player.setPlaybackParameters(PlaybackParameters(normalizedSpeed))
+            }
             return true
         }
         resetSlot(slot, key, media)
         if (startPositionMs > 0L) slot.player.seekTo(startPositionMs)
         slot.player.setAudioAttributes(mediaAudioAttributes, false)
+        slot.player.setPlaybackParameters(PlaybackParameters(normalizedSpeed))
         slot.player.volume = 0f
         slot.player.playWhenReady = false
         slot.player.prepare()
         publishSnapshot()
         return true
+    }
+
+    /**
+     * Briefly starts the READY standby player muted so AudioTrack initialization can happen
+     * before handoff, without taking audio focus away from the currently playing slot.
+     */
+    fun preStartWarmupForHandoff(expectedKey: String, speed: Float = 1f): Boolean {
+        val warm = warmupSlot ?: return false
+        if (warm.boundKey != expectedKey || warm.player.playbackState != Player.STATE_READY) return false
+        val normalizedSpeed = speed.coerceIn(0.5f, 5f)
+        if (kotlin.math.abs(warm.player.playbackParameters.speed - normalizedSpeed) > 0.001f) {
+            warm.player.setPlaybackParameters(PlaybackParameters(normalizedSpeed))
+        }
+        warm.player.volume = 0f
+        warm.player.playWhenReady = true
+        warm.player.play()
+        return true
+    }
+
+    fun warmupCurrentPositionMs(expectedKey: String): Long {
+        val warm = warmupSlot ?: return 0L
+        if (warm.boundKey != expectedKey) return 0L
+        return warm.player.currentPosition.coerceAtLeast(0L)
+    }
+
+    fun abortWarmupPreStart(expectedKey: String) {
+        val warm = warmupSlot ?: return
+        if (warm.boundKey != expectedKey) return
+        warm.player.volume = 0f
+        warm.player.playWhenReady = false
+        warm.player.pause()
+        if (warm.requestedStartPositionMs == 0L && warm.player.currentPosition > 0L) {
+            warm.player.seekTo(0L)
+        }
     }
 
     private fun buildMediaItem(mediaId: String, media: PreparedMediaStream): MediaItem {
@@ -658,8 +713,13 @@ class DualPlayerPool(
         slot.errorCode = 0
         slot.videoWidth = media.width
         slot.videoHeight = media.height
-        LivePlaybackMetricsV2.beginEpisode(media.episodeId, media.width, media.height)
-        mediaCache.setActiveEpisode(media.cacheWorkId, media.cacheEpisodeIndex, playbackLabStore.activeConfig.backCacheEpisodes)
+        LivePlaybackMetricsV2.beginEpisode(media.episodeId, media.width, media.height, preserveDecoder = true)
+        val cacheWorkId = media.cacheWorkId
+        val cacheEpisodeIndex = media.cacheEpisodeIndex
+        val backCacheEpisodes = playbackLabStore.activeConfig.backCacheEpisodes
+        cacheScope.launch {
+            mediaCache.setActiveEpisode(cacheWorkId, cacheEpisodeIndex, backCacheEpisodes)
+        }
         publishSnapshot()
     }
 
@@ -673,6 +733,7 @@ class DualPlayerPool(
         if (warm.boundKey != expectedKey) return false
         if (requireReady && warm.player.playbackState != Player.STATE_READY) return false
         if (requireFirstFrame && !warm.firstFrameRendered) return false
+
         val switchStartedNanos = System.nanoTime()
         val oldActive = activeSlot
         DebugCrashRecorderV2.record(
@@ -684,10 +745,9 @@ class DualPlayerPool(
         oldActive.player.playWhenReady = false
         oldActive.player.pause()
         oldActive.player.volume = 0f
-        oldActive.player.setAudioAttributes(mediaAudioAttributes, false)
         oldActive.isActiveRole = false
         oldActive.firstFrameRendered = false
-        // Retire the old binding before the delayed stop so rapid swipe-back cannot promote it.
+        // Retire the old binding before delayed stop so rapid back/forward gestures cannot promote it.
         oldActive.boundKey = ""
         oldActive.boundStreamId = ""
         oldActive.boundEpisodeId = ""
@@ -699,32 +759,57 @@ class DualPlayerPool(
         oldActive.videoHeight = 0
         oldActive.sourceCodec = ""
         oldActive.sourceProtected = false
+
         warm.isActiveRole = true
         activeSlot = warm
         warmupSlot = oldActive
-        mediaCache.setActiveEpisode(warm.cacheWorkId, warm.cacheEpisodeIndex, playbackLabStore.activeConfig.backCacheEpisodes)
+        runCatching { onActiveSlotVisualSwap?.invoke(activeSlot.id) }
+
         if (warm.requestedStartPositionMs == 0L && warm.player.currentPosition > 250L) {
             warm.player.seekTo(0L)
         }
-        LivePlaybackMetricsV2.beginEpisode(warm.boundEpisodeId, warm.videoWidth, warm.videoHeight)
+        LivePlaybackMetricsV2.beginEpisode(
+            warm.boundEpisodeId,
+            warm.videoWidth,
+            warm.videoHeight,
+            preserveDecoder = true,
+        )
         (texturesBySlotId[activeSlot.id] ?: activeSlot.texture ?: texturesByKey[expectedKey])
             ?.let { attachExclusively(activeSlot, it) }
-        activeSlot.player.setAudioAttributes(mediaAudioAttributes, true)
+
+        val normalizedSpeed = speed.coerceIn(0.5f, 5f)
+        if (kotlin.math.abs(activeSlot.player.playbackParameters.speed - normalizedSpeed) > 0.001f) {
+            activeSlot.player.setPlaybackParameters(PlaybackParameters(normalizedSpeed))
+        }
         activeSlot.player.volume = 1f
-        activeSlot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.5f, 5f)))
-        activeSlot.player.playWhenReady = true
-        activeSlot.player.play()
-        onActivePlayerChanged?.invoke(activeSlot.player)
+        if (!activeSlot.player.playWhenReady) {
+            activeSlot.player.playWhenReady = true
+            activeSlot.player.play()
+        }
+
         lastSwitchLatencyMs = ((System.nanoTime() - switchStartedNanos) / 1_000_000L).coerceAtLeast(0L)
         DebugCrashRecorderV2.record(
             "player.promote_complete",
             "activeSlot=${activeSlot.id}; latencyMs=${lastSwitchLatencyMs}; codec=${activeSlot.sourceCodec}",
             durable = true,
         )
+
+        val cacheWorkId = warm.cacheWorkId
+        val cacheEpisodeIndex = warm.cacheEpisodeIndex
+        val backCacheEpisodes = playbackLabStore.activeConfig.backCacheEpisodes
+        cacheScope.launch {
+            mediaCache.setActiveEpisode(cacheWorkId, cacheEpisodeIndex, backCacheEpisodes)
+        }
+        mainHandler.post {
+            if (activeSlot === warm && warm.boundKey == expectedKey) {
+                warm.player.setAudioAttributes(mediaAudioAttributes, true)
+                onActivePlayerChanged?.invoke(warm.player)
+            }
+        }
         cacheScope.launch(Dispatchers.Main) {
-            delay(80L)
-            // Never clear a slot that was rebound for a newer warmup during this grace period.
+            delay(350L)
             if (warmupSlot === oldActive && oldActive.boundKey.isBlank()) {
+                oldActive.player.setAudioAttributes(mediaAudioAttributes, false)
                 oldActive.player.stop()
                 oldActive.player.clearMediaItems()
                 publishSnapshot()
@@ -815,7 +900,9 @@ class DualPlayerPool(
     }
 
     fun setSpeed(speed: Float) {
-        activeSlot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.5f, 5f)))
+        val params = PlaybackParameters(speed.coerceIn(0.5f, 5f))
+        activeSlot.player.setPlaybackParameters(params)
+        warmupSlot?.player?.setPlaybackParameters(params)
     }
 
     fun setScrubbingSeekMode(scrubbing: Boolean) {

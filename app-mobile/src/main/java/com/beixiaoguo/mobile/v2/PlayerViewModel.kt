@@ -211,7 +211,7 @@ class PlayerViewModel(
     }
 
     fun prepareWarmup(key: String, media: PreparedMediaStream, resumePositionMs: Long = 0L): Boolean =
-        pool.prepareWarmup(key, media, startPositionMs = resumePositionMs)
+        pool.prepareWarmup(key, media, startPositionMs = resumePositionMs, speed = currentSpeed)
 
     fun promoteWarmupIfMatches(key: String): Boolean {
         val promoted = pool.promoteWarmupIfMatches(key, speed = currentSpeed)

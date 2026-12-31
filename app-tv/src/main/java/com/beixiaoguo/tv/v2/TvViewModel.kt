@@ -119,6 +119,8 @@ class TvViewModel(
                 libraryStore.playbackSettings.value.preferredVariantLabel
             },
             onAutoAdvanced = ::onQueuedEpisodeAdvanced,
+            crossSeasonEnabledProvider = { pool.playbackLabStore.activeConfig.queueCrossSeason },
+            nextSeasonEpisodeProvider = ::resolveNextSeasonFirstEpisode,
         )
     }
     private val seamlessQueue by seamlessQueueHolder
@@ -136,6 +138,7 @@ class TvViewModel(
                 }
                 if (!snapshot.autoPlayNext || autoNextHandledKey == handled) return
                 if (appInBackground || !pool.activeSlot.player.playWhenReady) return
+                if (seamlessQueueHolder.isInitialized() && seamlessQueue.hasPendingRelayFor(currentPlayerKey)) return
                 autoNextHandledKey = handled
                 val expectedGeneration = playGeneration
                 viewModelScope.launch {
@@ -1116,6 +1119,38 @@ class TvViewModel(
         val previous = (snapshot.selectedEpisodeIndex - 1 downTo 0)
             .firstOrNull { episodes[it].playable } ?: return
         playEpisode(previous)
+    }
+
+    private suspend fun resolveNextSeasonFirstEpisode(
+        currentCard: WorkCardV2,
+    ): Triple<WorkCardV2, WorkDetailV2, Int>? {
+        val seasons = try {
+            catalog.getSeriesSeasons(currentCard.id)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        }
+        val currentSeasonIndex = seasons.indexOfFirst { it.seriesId == currentCard.id }
+        val nextSeason = if (currentSeasonIndex >= 0) seasons.getOrNull(currentSeasonIndex + 1) else null
+            ?: return null
+        val nextSeed = WorkCardV2(
+            id = nextSeason.seriesId,
+            title = nextSeason.title,
+            coverUrl = nextSeason.coverUrl,
+            episodeCount = nextSeason.episodeCount,
+            sourceId = currentCard.sourceId,
+        )
+        val nextDetail = try {
+            catalog.getSeriesDetailModel(nextSeed)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        }
+        val firstPlayable = nextDetail.episodes.indexOfFirst { it.playable }
+        if (firstPlayable < 0) return null
+        return Triple(nextDetail.card, nextDetail, firstPlayable)
     }
 
     private fun onQueuedEpisodeAdvanced(

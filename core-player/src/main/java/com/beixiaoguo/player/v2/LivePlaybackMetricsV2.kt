@@ -59,7 +59,12 @@ object LivePlaybackMetricsV2 : TransferListener {
     @Volatile private var hasReachedReady = false
     @Volatile private var lastPlaybackState = Player.STATE_IDLE
 
-    fun beginEpisode(episodeId: String, sourceWidth: Int = 0, sourceHeight: Int = 0) {
+    fun beginEpisode(
+        episodeId: String,
+        sourceWidth: Int = 0,
+        sourceHeight: Int = 0,
+        preserveDecoder: Boolean = false,
+    ) {
         val changed = synchronized(lock) {
             val isNew = activeEpisodeId != episodeId
             if (isNew) {
@@ -75,16 +80,18 @@ object LivePlaybackMetricsV2 : TransferListener {
             bandwidthEstimateAt = 0L
             lastValidSpeedBps = 0L
             lastValidSpeedAt = 0L
-            videoCodec = ""
-            audioCodec = ""
-            decoderName = ""
-            decoderHardware = null
-            frameRate = 0f
+            if (!preserveDecoder) {
+                videoCodec = ""
+                audioCodec = ""
+                decoderName = ""
+                decoderHardware = null
+                frameRate = 0f
+                hasReachedReady = false
+                lastPlaybackState = Player.STATE_IDLE
+            }
             bitrate = 0
             droppedFrames = 0L
             rebufferCount = 0
-            hasReachedReady = false
-            lastPlaybackState = Player.STATE_IDLE
         }
         if (sourceWidth > 0) width = sourceWidth
         if (sourceHeight > 0) height = sourceHeight
