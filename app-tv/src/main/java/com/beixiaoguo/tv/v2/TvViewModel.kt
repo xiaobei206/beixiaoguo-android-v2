@@ -106,6 +106,8 @@ class TvViewModel(
     private var mediaChangeJob: Job? = null
     private var playGeneration: Long = 0L
     private var activeTextureView: TextureView? = null
+    @Volatile private var appInBackground = false
+    private var secondaryShelvesReloadJob: Job? = null
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val seamlessQueueHolder = lazy(LazyThreadSafetyMode.NONE) {
         SeamlessEpisodeQueueController(
@@ -270,6 +272,7 @@ class TvViewModel(
                     return@launch
                 }
                 applyPage(page, append = false)
+                reloadSecondaryShelvesIfEmpty()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -282,6 +285,26 @@ class TvViewModel(
                     )
                 }
             }
+        }
+    }
+
+    private fun reloadSecondaryShelvesIfEmpty() {
+        if (mutableState.value.rankCards.isNotEmpty() && mutableState.value.newReleaseCards.isNotEmpty()) return
+        if (secondaryShelvesReloadJob?.isActive == true) return
+        secondaryShelvesReloadJob = viewModelScope.launch {
+            awaitLibraryReady()
+            val ignored = libraryStore.notInterestedWorkIds.value
+            val current = mutableState.value
+            val ranking = current.rankCards.ifEmpty {
+                runCatching { catalog.shortRankPage("all", "").items }.getOrDefault(emptyList())
+                    .filterNot { it.hardKey in ignored }
+            }
+            val today = SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date())
+            val releases = current.newReleaseCards.ifEmpty {
+                runCatching { catalog.newReleasePage(today).items }.getOrDefault(emptyList())
+                    .filterNot { it.hardKey in ignored }
+            }
+            mutableState.value = mutableState.value.copy(rankCards = ranking, newReleaseCards = releases)
         }
     }
 
