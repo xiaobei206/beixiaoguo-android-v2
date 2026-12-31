@@ -470,8 +470,11 @@ fun FullscreenPlayerScreenV2(
     }
     DisposableEffect(rotationPolicy) { onDispose { rotationPolicy?.close() } }
     var fullscreenTexture by remember { mutableStateOf<TextureView?>(null) }
+    // Once a user manually rotates, keep the fullscreen Surface stable instead of repeatedly
+    // handing ownership back and forth between the feed TextureView and fullscreen TextureView.
+    var manualRotationUsed by remember(session.logicalKey) { mutableStateOf(false) }
     // Never reuse the underlying Feed surface in PiP so the floating window stays full-bleed.
-    val useUnderlyingFeedSurface = session.seamlessFromFeed && !isLandscape && !isTablet && !inPip &&
+    val useUnderlyingFeedSurface = session.seamlessFromFeed && !manualRotationUsed && !isLandscape && !isTablet && !inPip &&
         playbackLabState.activeConfig.transitionModeId != com.beixiaoguo.player.v2.EpisodeTransitionMode.DUAL_RELAY.id
     val hideSystemBars = isLandscape || inPip || (isTablet && !episodesVisible)
     var episodeSwipeOffset by remember(session.media.streamId) { mutableStateOf(0f) }
@@ -1146,6 +1149,7 @@ fun FullscreenPlayerScreenV2(
                         )
                     }
                     if (!isTablet) androidx.compose.material3.IconButton(onClick = {
+                        manualRotationUsed = true
                         rotationPolicy?.turn(landscape = !isLandscape)
                         controlsVisible = true
                     }) {

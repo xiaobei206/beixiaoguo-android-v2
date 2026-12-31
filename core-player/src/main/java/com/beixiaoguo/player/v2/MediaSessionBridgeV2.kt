@@ -110,7 +110,7 @@ class MediaSessionForwardingPlayerV2(
     }
 
     override fun setPlayWhenReady(playWhenReady: Boolean) {
-        if (playWhenReady && !isSessionActive()) return
+        if (!isSessionActive()) return
         super.setPlayWhenReady(playWhenReady)
     }
 
