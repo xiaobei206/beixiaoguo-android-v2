@@ -4,7 +4,9 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.Application
 import android.app.ApplicationExitInfo
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
@@ -212,6 +214,33 @@ object DebugCrashRecorderV2 {
 
             override fun onActivityDestroyed(activity: Activity) {
                 record("activity.destroyed", "name=${activity.javaClass.simpleName}")
+            }
+        })
+        app.registerComponentCallbacks(object : ComponentCallbacks2 {
+            override fun onConfigurationChanged(newConfig: Configuration) {
+                val orientation = when (newConfig.orientation) {
+                    Configuration.ORIENTATION_LANDSCAPE -> "landscape"
+                    Configuration.ORIENTATION_PORTRAIT -> "portrait"
+                    else -> "undefined"
+                }
+                record(
+                    "app.configuration_changed",
+                    "orientation=$orientation; widthDp=${newConfig.screenWidthDp}; " +
+                        "heightDp=${newConfig.screenHeightDp}; densityDpi=${newConfig.densityDpi}",
+                    durable = true,
+                )
+            }
+
+            override fun onLowMemory() {
+                record("memory.low", "application low-memory callback", durable = true)
+            }
+
+            override fun onTrimMemory(level: Int) {
+                record(
+                    "memory.trim",
+                    "level=$level",
+                    durable = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
+                )
             }
         })
     }
