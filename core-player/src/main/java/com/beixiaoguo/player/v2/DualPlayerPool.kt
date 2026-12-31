@@ -193,7 +193,6 @@ class DualPlayerPool(
             internal set
         var initializedAudioFormat: androidx.media3.common.Format? = null
             internal set
-            internal set
     }
 
     var activeSlot: Slot = createSlot("slot-A", true)
