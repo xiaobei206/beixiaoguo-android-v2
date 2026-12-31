@@ -1,0 +1,85 @@
+name: Android V2 crash-diagnostics Debug APK
+
+on:
+  push:
+    branches:
+      - debug/crash-diagnostics-v1.0.9
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beixiaoguo-crash-debug-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build standalone crash-diagnostics Debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    steps:
+      - name: Checkout diagnostic source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Verify Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d "$ANDROID_HOME/platforms/android-35" ] && [ -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]; then
+            echo "Android API 35 and build-tools 35.0.0 are already installed."
+            exit 0
+          fi
+          SDKMANAGER="$(find "$ANDROID_HOME" -path '*/bin/sdkmanager' -type f -print -quit)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager was not found under $ANDROID_HOME" >&2
+            exit 1
+          fi
+          set +o pipefail
+          yes | "$SDKMANAGER" --licenses
+          set -o pipefail
+          "$SDKMANAGER" "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Resolve and verify Core V2 release
+        env:
+          CORE_GITHUB_TOKEN: ${{ github.token }}
+        run: bash scripts/fetch-core-v2-aar.sh
+
+      - name: Build mobile diagnostic Debug APK
+        run: ./gradlew --no-daemon :app-mobile:assembleDebug
+
+      - name: Stage APK and exact Core provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .build/crash-debug-assets
+          cp app-mobile/build/outputs/apk/debug/app-mobile-debug.apk .build/crash-debug-assets/beixiaoguo-mobile-v2-crash-debug.apk
+          cp .build/CORE_V2_AAR.sha256 .build/crash-debug-assets/
+          cp .build/CORE_V2_PROVENANCE.txt .build/crash-debug-assets/
+          cp .build/CORE_V2_LICENSE.txt .build/crash-debug-assets/
+          (
+            cd .build/crash-debug-assets
+            sha256sum *.apk CORE_V2_AAR.sha256 CORE_V2_PROVENANCE.txt CORE_V2_LICENSE.txt > SHA256SUMS.txt
+          )
+
+      - name: Upload standalone Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: beixiaoguo-v2-crash-diagnostics-debug
+          if-no-files-found: error
+          retention-days: 14
+          path: .build/crash-debug-assets/*
