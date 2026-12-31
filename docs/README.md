@@ -12,6 +12,10 @@
 
 根目录仍保留 [README.md](../README.md)、[AGENTS.md](../AGENTS.md)、[CORE_V2_GAPS.md](../CORE_V2_GAPS.md) 与 [DEPENDENCY-LICENSES.md](../DEPENDENCY-LICENSES.md)，分别作为项目快速介绍、工程红线、Core 能力边界和许可证依据。
 
+## 崩溃诊断 Debug 包
+
+复现播放闪退时，按 [CRASH_DIAGNOSTICS_DEBUG.md](CRASH_DIAGNOSTICS_DEBUG.md) 安装独立 Debug APK，并在复现后导出崩溃现场文件。
+
 ## 状态用语
 
 - **已实现（源码）**：在当前源码中找到对应实现；不代表实机无缺陷。
