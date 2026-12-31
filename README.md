@@ -48,3 +48,9 @@ CI 会动态解析最新稳定 Core Release、核验 AAR digest 与 manifest 后
 ## 2026-12-30 alpha.28 审计修复
 
 本轮针对 alpha.27 的播放/预取、切槽诊断、目录错误脱敏、网络重连与播放实验室交互完成源码修复，并新增 RAM 整集覆盖、脱敏与 DirectRAM 15 档映射单测。该分支仍需匹配其最终 SHA 的 Android V2 CI 通过；双槽画面、断点续播、真实网络恢复、堆外内存压力与触屏/TV 设备体验必须继续单独实测，不将源码变更视为真机验收。
+
+## 2026-12-31 — Android V2 v1.0.8 已发布
+- Release： [v1.0.8](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/tag/v1.0.8)
+- 精确源码 SHA：`b43c86ce5843645534773634de90749c659c0d4b`；[CI](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52896342871) 与 [签名 Release](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52897192959) 均成功。
+- 下载：[手机 APK](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.8/beixiaoguo-android-mobile-v1.0.8.apk)、[TV APK](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.8/beixiaoguo-android-TV-v1.0.8.apk)、[SHA256SUMS.txt](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.8/SHA256SUMS.txt)。
+- 设备验收尚未宣称完成；新对话接手请先读 `docs/IMPLEMENTATION_HANDOFF_2026-12-31.md` 和 `docs/DEVICE_VALIDATION.md`。

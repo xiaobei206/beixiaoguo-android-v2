@@ -115,3 +115,17 @@ Scope: Android V2 only; no Rust Core/JNI changes. This source pass applies the u
 3. If CI is red, inspect failing job steps/logs, fix source without weakening tests, push a fix and validate the new SHA.
 4. After exact-SHA CI is green, trigger signed release using a release/v1.0.8 branch at that exact SHA; record release URL, APK assets and checksums.
 5. Never persist or expose playback capability URLs, CENC keys, protected media payloads or secret headers. Keep 250ms playback progress out of the app root.
+## 2026-12-31 — v1.0.8 已正式发布（精确 SHA 验证完成）
+
+- **Release：** [v1.0.8](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/tag/v1.0.8)。正式源码 SHA：`b43c86ce5843645534773634de90749c659c0d4b`。
+- **Android V2 CI：** [run 52896342871](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52896342871)，该 SHA 的单元测试、手机 Debug/Release 与 TV Debug 构建、产物归档均成功。
+- **签名 Release：** [run 52897192959](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52897192959)，该 SHA 的 Release 单测、Core provenance 复核、签名配置、手机/TV APK 构建、`apksigner verify` 与 GitHub Release 上传均成功。
+- **版本：** versionName `1.0.8`；本次签名 APK versionCode `100010`。
+- **手机 APK：** [beixiaoguo-android-mobile-v1.0.8.apk](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.8/beixiaoguo-android-mobile-v1.0.8.apk) — SHA-256 `fd9033e8ac8df014078ea0946e18034e932e32bc5edeb29a0bc6746c36914df8`。
+- **TV APK：** [beixiaoguo-android-TV-v1.0.8.apk](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.8/beixiaoguo-android-TV-v1.0.8.apk) — SHA-256 `18302a7aa6ee43b9e2a8d08127e670b105501fec8e07f9443bf49557d6418c8f`。
+- **校验与更新资产：** [SHA256SUMS.txt](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.8/SHA256SUMS.txt)；[update.json](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.8/beixiaoguo-android-v1.0.8-update.json)。Core tag/source SHA/digest 以随 Release 附带的 `CORE_V2_PROVENANCE.txt` 为准。
+- 第一轮 CI 在较早提交 `faede67c...` 上只因写入失败单测的 Linux 文件系统夹具不够确定而失败；测试已修正为“父路径是普通文件”的稳定场景。上述最终源码 SHA 的 CI 和签名 Release 均已通过。
+- **仍未声称真机验收完成。** 请按 `docs/DEVICE_VALIDATION.md` 验证 PiP、熄屏/锁屏续播、双槽接力与通知控件、进程死亡恢复、深链接抢占、追更导入/全量扫描以及 Feed 预取/切季/长剧分段/不感兴趣停播。
+
+### 新对话快速接续
+先读取本节与 `docs/IMPLEMENTATION_HANDOFF_2026-12-31.md`，然后实时获取 `main` HEAD 和对应 CI。`v1.0.8` 的正式二进制固定在上面记录的 `b43c86ce...`；之后若 `main` 因文档更新产生新 SHA，不要把那个文档提交误当作 APK 的构建源码。真机未通过前，只能报告“CI/签名发布通过，设备验收待做”。

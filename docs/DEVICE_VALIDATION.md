@@ -180,3 +180,11 @@
 - [ ] 检查高倍速和长拖动时的实际缓冲；观察系统 UI_HIDDEN/RUNNING_MODERATE 通知后 DirectRAM 缓存不被误清，但 RUNNING_LOW/CRITICAL 等压力信号应按策略回收。不能仅凭 RAM 目标值判定设备可持续承载相同预算。
 - [ ] Stats for nerds 在 Rust 核心直驱下显示 Core Range、在 DirectRAM 下显示 RAM/预取/闪存指标；选集弹窗视觉与详情页共用 EpisodeChipV2 状态。
 - [ ] 每项记录 Android 源码 SHA、匹配 CI URL、APK SHA、设备/系统、Core provenance 及 PASS/FAIL/BLOCKED；CI 成功不能替代真机验收。
+
+## 2026-12-31 自动化发布证据（不替代真机验收）
+
+- [x] 精确源码 SHA `b43c86ce5843645534773634de90749c659c0d4b` 的 Android CI 通过：[run 52896342871](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52896342871).
+- [x] 正式签名 Release 与手机/TV APK 签名验证通过：[run 52897192959](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52897192959).
+- [ ] 真机 PiP、锁屏/熄屏接力、媒体通知控件、进程死亡恢复与深链接优先级尚未在物理设备上验证。
+- [ ] Feed→全屏正文预取、标记不感兴趣立即停播、切季一次返回、长剧异步分段同步及追更导入全量扫描仍需按上表逐项实测并记录设备型号/系统/结果。
+- 正式版：[v1.0.8](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/tag/v1.0.8)；手机 APK SHA-256 `fd9033e8ac8df014078ea0946e18034e932e32bc5edeb29a0bc6746c36914df8`；TV APK SHA-256 `18302a7aa6ee43b9e2a8d08127e670b105501fec8e07f9443bf49557d6418c8f`。校验文件：https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.8/SHA256SUMS.txt

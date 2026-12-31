@@ -40,3 +40,19 @@ The workflow .github/workflows/android-ci.yml performs these checks and uploads 
 - After release, update docs/HANDOFF.md, docs/PROJECT_STATUS.md and this file with exact source SHA, CI run URL/ID, signed release workflow URL/ID, release page, both APK asset URLs/SHA-256 and any manual checks that remain.
 - A future assistant must fetch current main HEAD, workflow jobs and exact-SHA Core provenance before claiming success. A previous report or message is not evidence of current state.
 - CI/release status is not claimed until pushed code has an actual GitHub Actions result.
+
+## Actual CI / signed release result — 2026-12-31
+
+Release is **published**, not pending: [v1.0.8](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/tag/v1.0.8). Release source SHA: `b43c86ce5843645534773634de90749c659c0d4b`.
+
+- Exact-source Android CI succeeded: [run 52896342871](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52896342871). Tests, mobile Debug/Release and TV Debug build, Core provenance verification and CI artifact upload passed.
+- Signed Release succeeded: [run 52897192959](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52897192959). Release unit tests, exact Core provenance, signing-keystore validation, mobile/TV Release builds and `apksigner verify` passed.
+- versionName `1.0.8`, signed versionCode `100010`.
+- Mobile APK: `https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.8/beixiaoguo-android-mobile-v1.0.8.apk`; SHA-256 `fd9033e8ac8df014078ea0946e18034e932e32bc5edeb29a0bc6746c36914df8`.
+- TV APK: `https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.8/beixiaoguo-android-TV-v1.0.8.apk`; SHA-256 `18302a7aa6ee43b9e2a8d08127e670b105501fec8e07f9443bf49557d6418c8f`.
+- SHA-256 manifest: `https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.8/SHA256SUMS.txt`; update manifest: `https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.8/beixiaoguo-android-v1.0.8-update.json`. Use the Release's `CORE_V2_PROVENANCE.txt` for the exact Core tag and source SHA.
+- Earlier run `52895961215` on the pre-fix commit failed only at the failure-path fixture in `MobileSessionStoreV2Test`; the fixture was corrected and final exact-SHA CI plus signed Release are green.
+
+**Not yet verified:** physical-device PiP and shared texture handoff, screen-off/lockscreen dual-slot continuation, player metadata and headset controls, process-death restore/position, deep-link supersession races, follow-up scan behavior under real catalog data, Feed prefetch counters and the five functional regressions. Follow `docs/DEVICE_VALIDATION.md`; do not claim them as passed until recorded on real devices.
+
+**Source-of-truth for continuation:** fetch current `main` and the matching CI run live. Binary/source provenance for the published v1.0.8 remains the release tag's exact commit above; a later docs-only commit on `main` does not change the APK source SHA.

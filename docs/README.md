@@ -25,3 +25,7 @@
 ## Latest handoff (2026-12-31)
 - [Full closure implementation handoff](IMPLEMENTATION_HANDOFF_2026-12-31.md): source scope, exact-SHA CI/Release verification, physical-device checks and continuation steps.
 - [HANDOFF.md](HANDOFF.md): latest implementation summary and architecture invariants.
+
+## Published release status
+- v1.0.8 [Release](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/tag/v1.0.8) — CI run 52896342871 and signed release run 52897192959 passed for source SHA `b43c86ce5843645534773634de90749c659c0d4b`.
+- Check `HANDOFF.md`, `IMPLEMENTATION_HANDOFF_2026-12-31.md` and `DEVICE_VALIDATION.md` for assets, checksums and remaining device validation.
