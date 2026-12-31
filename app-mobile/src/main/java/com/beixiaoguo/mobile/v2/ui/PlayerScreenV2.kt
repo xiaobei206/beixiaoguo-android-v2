@@ -473,7 +473,7 @@ fun FullscreenPlayerScreenV2(
     var fullscreenTexture by remember { mutableStateOf<TextureView?>(null) }
     // Once a user manually rotates, keep the fullscreen Surface stable instead of repeatedly
     // handing ownership back and forth between the feed TextureView and fullscreen TextureView.
-    var manualRotationUsed by remember(session.logicalKey) { mutableStateOf(false) }
+    var manualRotationUsed by remember { mutableStateOf(false) }
     // Never reuse the underlying Feed surface in PiP so the floating window stays full-bleed.
     val useUnderlyingFeedSurface = session.seamlessFromFeed && !manualRotationUsed && !isLandscape && !isTablet && !inPip &&
         playbackLabState.activeConfig.transitionModeId != com.beixiaoguo.player.v2.EpisodeTransitionMode.DUAL_RELAY.id
@@ -1347,7 +1347,7 @@ fun FullscreenPlayerScreenV2(
             ) {
                 FullscreenSeekBarOverlay(
                     positionFlow = viewModel.position,
-                    textureView = viewModel.activeTextureView(),
+                    textureView = fullscreenTexture ?: viewModel.activeTextureView(),
                     videoAspectRatio = videoRatio,
                     fallbackDurationMs = session.media.durationMs,
                     onSeek = viewModel::seekFullscreen,
