@@ -650,9 +650,11 @@ fun FullscreenPlayerScreenV2(
             ) {
                 val activeSlotId = feedState.playerSnapshot.activeSlotId
                 val warmupSlotId = feedState.playerSnapshot.warmupSlotId
+                val hasDualCoreWarmupSlot =
+                    warmupSlotId.isNotBlank() || viewModel.currentWarmupSlotId().isNotBlank()
                 val useDualRelayTextures =
                     playbackLabState.activeConfig.transitionModeId == com.beixiaoguo.player.v2.EpisodeTransitionMode.DUAL_RELAY.id &&
-                        warmupSlotId.isNotBlank()
+                        hasDualCoreWarmupSlot
                 if (useDualRelayTextures) {
                     val warmW = feedState.playerSnapshot.warmupVideoWidth
                     val warmH = feedState.playerSnapshot.warmupVideoHeight
@@ -675,9 +677,12 @@ fun FullscreenPlayerScreenV2(
                             val liveActiveSlotId = viewModel.currentActiveSlotId()
                             val liveWarmupSlotId = viewModel.currentWarmupSlotId()
                             host.setKeepScreenOnAll(playerState.isPlaying)
-                            host.updateSlotAspectRatio(liveActiveSlotId, videoRatio)
-                            if (liveWarmupSlotId.isNotBlank()) {
-                                host.updateSlotAspectRatio(liveWarmupSlotId, warmRatio)
+                            // Do not apply a ratio derived from a stale snapshot to a newly promoted slot.
+                            if (liveActiveSlotId == activeSlotId) {
+                                host.updateSlotAspectRatio(liveActiveSlotId, videoRatio)
+                                if (liveWarmupSlotId.isNotBlank()) {
+                                    host.updateSlotAspectRatio(liveWarmupSlotId, warmRatio)
+                                }
                             }
                             host.showActiveSlot(liveActiveSlotId)
                             val activeTexture = host.textureForSlot(liveActiveSlotId)
