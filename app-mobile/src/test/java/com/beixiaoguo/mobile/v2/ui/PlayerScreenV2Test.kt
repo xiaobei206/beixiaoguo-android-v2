@@ -34,4 +34,23 @@ class PlayerScreenV2Test {
         assertEquals(1f, brightnessFromSwipeV2(0.5f, 1000f, 1000f), 0.0001f)
         assertEquals(0.05f, brightnessFromSwipeV2(0.5f, -1000f, 1000f), 0.0001f)
     }
+    @Test
+    fun seasonSelectorUsesCompactOrdinalLabels() {
+        assertEquals("第一季", seasonLabelV2(0))
+        assertEquals("第二季", seasonLabelV2(1))
+        assertEquals("第三季", seasonLabelV2(2))
+        assertEquals("第11季", seasonLabelV2(10))
+    }
+
+    @Test
+    fun episodePickerSegmentFollowsEpisodeIndexAndClampsToAvailableEpisodes() {
+        assertEquals(0, episodeSegmentIndexV2(0, 250))
+        assertEquals(0, episodeSegmentIndexV2(99, 250))
+        assertEquals(1, episodeSegmentIndexV2(100, 250))
+        assertEquals(1, episodeSegmentIndexV2(199, 250))
+        assertEquals(2, episodeSegmentIndexV2(200, 250))
+        assertEquals(1, episodeSegmentIndexV2(200, 150))
+        assertEquals(0, episodeSegmentIndexV2(0, 0))
+    }
 }
+

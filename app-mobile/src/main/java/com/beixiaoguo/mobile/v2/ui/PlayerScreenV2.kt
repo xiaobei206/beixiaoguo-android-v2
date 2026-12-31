@@ -206,6 +206,11 @@ private sealed interface PlayerTouchOutcomeV2 {
     ) : PlayerTouchOutcomeV2
 }
 
+internal fun episodeSegmentIndexV2(episodeIndex: Int, episodeCount: Int): Int {
+    if (episodeCount <= 0) return 0
+    return episodeIndex.coerceIn(0, episodeCount - 1) / 100
+}
+
 internal fun shouldCommitEpisodeSwipeV2(
     deltaY: Float,
     velocityY: Float,
@@ -1422,12 +1427,15 @@ private fun EpisodePickerContentsV2(
     val segmentStart = safeSegment * 100
     val visibleEpisodes = episodes.drop(segmentStart).take(100)
     val gridState = rememberLazyGridState()
+    LaunchedEffect(currentEpisodeIndex, episodeCount) {
+        val wantedSegment = episodeSegmentIndexV2(currentEpisodeIndex, episodeCount)
+        if (wantedSegment != safeSegment) onSegmentChange(wantedSegment)
+    }
     LaunchedEffect(currentEpisodeIndex, safeSegment, episodeCount) {
-        val wantedSegment = (currentEpisodeIndex / 100).coerceIn(0, segmentCount - 1)
-        if (wantedSegment != safeSegment) {
-            onSegmentChange(wantedSegment)
-        } else if (visibleEpisodes.isNotEmpty()) {
-            gridState.scrollToItem((currentEpisodeIndex - segmentStart).coerceIn(0, visibleEpisodes.lastIndex))
+        if (visibleEpisodes.isNotEmpty()) {
+            val currentIsInVisibleSegment = currentEpisodeIndex in segmentStart until (segmentStart + visibleEpisodes.size)
+            val localIndex = if (currentIsInVisibleSegment) currentEpisodeIndex - segmentStart else 0
+            gridState.scrollToItem(localIndex.coerceIn(0, visibleEpisodes.lastIndex))
         }
     }
     Column(
@@ -1448,11 +1456,11 @@ private fun EpisodePickerContentsV2(
                 Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(seasons, key = { it.seriesId }) { season ->
+                itemsIndexed(seasons, key = { _, season -> season.seriesId }) { index, season ->
                     FilterChip(
                         selected = season.seriesId == currentSeriesId,
                         onClick = { if (season.seriesId != currentSeriesId) onSelectSeason(season) },
-                        label = { Text(season.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        label = { Text(seasonLabelV2(index), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     )
                 }
             }
@@ -1465,7 +1473,7 @@ private fun EpisodePickerContentsV2(
                 items((0 until segmentCount).toList(), key = { it }) { segment ->
                     val first = segment * 100 + 1
                     val last = minOf((segment + 1) * 100, episodeCount)
-                    PlayerFilterPillV2("$first–$last 集", safeSegment == segment) { onSegmentChange(segment) }
+                    PlayerFilterPillV2("$first–$last集", safeSegment == segment) { onSegmentChange(segment) }
                 }
             }
         }

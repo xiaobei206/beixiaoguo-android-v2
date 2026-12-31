@@ -89,9 +89,7 @@ fun SeriesScreenV2(
     onMarkWatched: (Int, Boolean) -> Unit,
 ) {
     var selectedSeasonId by remember(card.hardKey) { mutableStateOf(card.id) }
-    var chooseSeason by remember { mutableStateOf(false) }
     var episodeSegment by rememberSaveable(card.hardKey) { mutableIntStateOf(0) }
-    var segmentMenuExpanded by remember { mutableStateOf(false) }
     val segmentCount = ((detail.episodes.size + 99) / 100).coerceAtLeast(1)
     val safeSegment = episodeSegment.coerceIn(0, segmentCount - 1)
     val colors = MaterialTheme.colorScheme
@@ -189,18 +187,14 @@ fun SeriesScreenV2(
         item(key = "series-actions-divider") {
             HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = colors.outlineVariant.copy(alpha = 0.45f))
         }
-        if (seasons.size > 1) {
-            item(key = "series-seasons-heading") {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("系列 / 季", color = colors.onBackground, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.weight(1f))
-                    TextButton(onClick = { chooseSeason = !chooseSeason }) { Text(if (chooseSeason) "收起" else "切换") }
-                }
-            }
-            if (chooseSeason) item(key = "series-seasons") {
-                androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    items(seasons, key = { it.seriesId }) { season ->
-                        SeriesFilterPillV2(season.title, selectedSeasonId == season.seriesId) {
+        if (seasons.size > 1) item(key = "series-seasons") {
+            androidx.compose.foundation.lazy.LazyRow(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                itemsIndexed(seasons, key = { _, season -> season.seriesId }) { index, season ->
+                    SeriesFilterPillV2(seasonLabelV2(index), selectedSeasonId == season.seriesId) {
+                        if (selectedSeasonId != season.seriesId) {
                             selectedSeasonId = season.seriesId
                             onSelectSeason(season)
                             episodeSegment = 0
@@ -217,41 +211,15 @@ fun SeriesScreenV2(
             }
         }
         if (segmentCount > 1) item(key = "episode-segments") {
-            if (segmentCount <= 3) {
-                SingleChoiceSegmentedButtonRow(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                ) {
-                    (0 until segmentCount).forEachIndexed { index, segment ->
-                        val start = segment * 100 + 1
-                        val end = minOf((segment + 1) * 100, detail.episodes.size)
-                        SegmentedButton(
-                            selected = safeSegment == segment,
-                            onClick = { episodeSegment = segment },
-                            shape = SegmentedButtonDefaults.itemShape(index = index, count = segmentCount),
-                            label = { Text("$start–$end 集", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        )
-                    }
-                }
-            } else {
-                Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
-                    val start = safeSegment * 100 + 1
-                    val end = minOf((safeSegment + 1) * 100, detail.episodes.size)
-                    OutlinedButton(onClick = { segmentMenuExpanded = true }) {
-                        Text("第 ${safeSegment + 1} 段：$start–$end 集")
-                    }
-                    DropdownMenu(
-                        expanded = segmentMenuExpanded,
-                        onDismissRequest = { segmentMenuExpanded = false },
-                    ) {
-                        (0 until segmentCount).forEach { segment ->
-                            val from = segment * 100 + 1
-                            val to = minOf((segment + 1) * 100, detail.episodes.size)
-                            DropdownMenuItem(
-                                text = { Text("$from–$to 集") },
-                                trailingIcon = { if (safeSegment == segment) Icon(Icons.Filled.Check, contentDescription = null) },
-                                onClick = { episodeSegment = segment; segmentMenuExpanded = false },
-                            )
-                        }
+            androidx.compose.foundation.lazy.LazyRow(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                items((0 until segmentCount).toList(), key = { it }) { segment ->
+                    val start = segment * 100 + 1
+                    val end = minOf((segment + 1) * 100, detail.episodes.size)
+                    SeriesFilterPillV2("$start–$end集", safeSegment == segment) {
+                        episodeSegment = segment
                     }
                 }
             }
@@ -299,6 +267,20 @@ fun SeriesScreenV2(
     }
 }
 
+
+internal fun seasonLabelV2(index: Int): String = when (index + 1) {
+    1 -> "第一季"
+    2 -> "第二季"
+    3 -> "第三季"
+    4 -> "第四季"
+    5 -> "第五季"
+    6 -> "第六季"
+    7 -> "第七季"
+    8 -> "第八季"
+    9 -> "第九季"
+    10 -> "第十季"
+    else -> "第${index + 1}季"
+}
 
 @Composable
 private fun SeriesFilterPillV2(label: String, selected: Boolean, onClick: () -> Unit) {
