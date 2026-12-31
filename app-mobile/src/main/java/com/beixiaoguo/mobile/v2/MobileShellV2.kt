@@ -146,6 +146,12 @@ fun MobileShellV2(
     // Cold-start session restoration: only unlocks READY if this token was NOT superseded by a deep link.
     LaunchedEffect(Unit) {
         if (pendingDeepLink != null) return@LaunchedEffect
+        if (viewModel.coldStartSessionRestored) {
+            // The retained FeedViewModel already owns the live player after Activity recreation.
+            // Never reload a stale disk snapshot over that in-memory session.
+            restoreReady = true
+            return@LaunchedEffect
+        }
         val token = restoreGate.beginExclusiveOperation()
         restoreReady = false
         val job = launch {
@@ -154,6 +160,7 @@ fun MobileShellV2(
             router.restore(saved.tab, saved.seriesStacks)
             saved.fullscreenPlayer?.let { viewModel.restoreSavedFullscreenSession(it) }
             if (restoreGate.completeIfCurrent(token)) {
+                viewModel.coldStartSessionRestored = true
                 restoreReady = true
             }
         }
@@ -167,11 +174,12 @@ fun MobileShellV2(
         restoreReady = false
         restoreJob?.cancel()
         restoreJob = null
+        viewModel.coldStartSessionRestored = true
         viewModel.cancelPendingFullscreenLoad()
         when (link) {
             is DeepLinkV2.OpenTab -> {
                 if (fullscreenSession != null) viewModel.closeFullscreenPlayback(allowHandBackToFeed = false)
-                router.select(link.tab)
+                router.openTabRoot(link.tab)
             }
             is DeepLinkV2.OpenSeries -> {
                 if (fullscreenSession != null) viewModel.closeFullscreenPlayback(allowHandBackToFeed = false)
@@ -185,7 +193,7 @@ fun MobileShellV2(
             }
             is DeepLinkV2.Search -> {
                 if (fullscreenSession != null) viewModel.closeFullscreenPlayback(allowHandBackToFeed = false)
-                router.select(UiAppTab.SEARCH)
+                router.openTabRoot(UiAppTab.SEARCH)
                 externalSearchQuery = link.query
             }
         }
@@ -257,7 +265,10 @@ fun MobileShellV2(
             fullscreenSession != null -> viewModel.closeFullscreenPlayback(
                 allowHandBackToFeed = selectedCard == null && tab == MobileTabV2.FEED,
             )
-            else -> router.back()
+            else -> {
+                viewModel.cancelPendingFullscreenLoad()
+                router.back()
+            }
         }
     }
 
@@ -288,7 +299,10 @@ fun MobileShellV2(
                     MobileTabV2.values().forEach { item ->
                         NavigationBarItem(
                             selected = tab == item,
-                            onClick = { if (tab == item) router.reselect(routerTab(item)) else router.select(routerTab(item)) },
+                            onClick = {
+                                if (fullscreenSession == null) viewModel.cancelPendingFullscreenLoad()
+                                if (tab == item) router.reselect(routerTab(item)) else router.select(routerTab(item))
+                            },
                             colors = navItemColors,
                             icon = {
                                 val selected = tab == item
@@ -331,7 +345,10 @@ fun MobileShellV2(
                             seasons = seasons,
                             record = records[matchedDetail.card.hardKey] ?: records[card.hardKey],
                             playbackError = feedState.playbackError,
-                            onBack = { router.back() },
+                            onBack = {
+                                if (fullscreenSession == null) viewModel.cancelPendingFullscreenLoad()
+                                router.back()
+                            },
                             onSelectSeason = { season ->
                                 router.replaceTopSeries(WorkCardV2(
                                     id = season.seriesId,
