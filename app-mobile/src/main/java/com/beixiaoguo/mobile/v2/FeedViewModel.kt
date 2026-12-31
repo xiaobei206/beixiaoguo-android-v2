@@ -792,8 +792,8 @@ class FeedViewModel(
         player.pauseForBackground()
     }
 
-    fun onAppReturnedToForeground() {
-        val shouldResume = appInBackground && resumeFullscreenOnReturn
+    fun onAppReturnedToForeground(suppressAutoResume: Boolean = false) {
+        val shouldResume = !suppressAutoResume && appInBackground && resumeFullscreenOnReturn
         val expectedStreamId = backgroundPausedStreamId
         appInBackground = false
         resumeFullscreenOnReturn = false
@@ -982,7 +982,8 @@ class FeedViewModel(
         if (!visible) cancelFeedPrefetchJobs()
         if (fullscreenOwnsPlaybackSurface()) return
         if (!visible) {
-            feedWasPlayingBeforeHidden = player.uiState.value.isPlaying
+            feedWasPlayingBeforeHidden = player.uiState.value.isPlaying ||
+                player.uiState.value.status == PlaybackStatus.BUFFERING
             player.pauseForBackground()
         } else {
             val snapshot = mutableState.value
@@ -1764,6 +1765,7 @@ class FeedViewModel(
     private fun maybeAdvanceFullscreenOnEnded(activeKey: String) {
         val session = mutableFullscreenPlayback.value ?: return
         if (session.logicalKey != activeKey || activeKey.isBlank() || endedFullscreenKey == activeKey) return
+        if (!player.snapshot.value.activePlayWhenReady) return
         if (mutableState.value.stopAtEndOfEpisode) {
             endedFullscreenKey = activeKey
             if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
