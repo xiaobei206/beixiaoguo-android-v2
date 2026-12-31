@@ -259,7 +259,7 @@ class MainActivity : ComponentActivity() {
         if (diagnosticsEnabled) startDiagnosticReceiver()
         startNetworkProfileTracking()
         if (feedViewModel?.fullscreenPlayback?.value != null) connectMediaSessionIfNeeded()
-        feedViewModel?.onAppReturnedToForeground()
+        feedViewModel?.onAppReturnedToForeground(suppressAutoResume = pendingDeepLink != null)
         reconcileInstallStatus()
     }
 
@@ -391,7 +391,24 @@ class MainActivity : ComponentActivity() {
     private fun connectMediaSessionIfNeeded(allowWhenStopped: Boolean = false) {
         if ((!activityStarted && !allowWhenStopped) || mediaControllerFuture != null) return
         val token = SessionToken(this, ComponentName(this, PlaybackServiceV2::class.java))
-        mediaControllerFuture = MediaController.Builder(this, token).buildAsync()
+        var createdFuture: ListenableFuture<MediaController>? = null
+        val future = MediaController.Builder(this, token)
+            .setListener(object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) {
+                    if (mediaControllerFuture === createdFuture) disconnectMediaSession()
+                }
+            })
+            .buildAsync()
+        createdFuture = future
+        mediaControllerFuture = future
+        future.addListener(
+            {
+                if (runCatching { future.get() }.isFailure && mediaControllerFuture === future) {
+                    mediaControllerFuture = null
+                }
+            },
+            ContextCompat.getMainExecutor(this),
+        )
     }
 
     private fun disconnectMediaSession() {
