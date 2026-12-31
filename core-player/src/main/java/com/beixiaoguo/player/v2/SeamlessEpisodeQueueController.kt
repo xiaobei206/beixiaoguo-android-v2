@@ -185,6 +185,7 @@ class SeamlessEpisodeQueueController(
                 val activePlayer = pool.activeSlot.player
                 // Consume any stale STATE_ENDED wake-up from the prior episode.
                 endedSignal.tryReceive()
+                var warmupAudioPreStarted = false
                 while (isActive && generation == token &&
                     pool.isActiveBinding(logicalKey, currentMedia.streamId)
                 ) {
@@ -208,37 +209,47 @@ class SeamlessEpisodeQueueController(
                     val warmupReady = pool.isWarmupReady(nextLogicalKey) &&
                         (!pool.playbackLabStore.activeConfig.relayPrerenderFirstFrame ||
                             pool.isWarmupFirstFrameRendered(nextLogicalKey))
-                    val shouldPreRoll = activelyPlaying && !ended && warmupReady &&
-                        remainingWallMs <= handoffLeadMs + preRollWindowMs
-                    if ((ended && activePlayer.playWhenReady) || shouldPreRoll) {
-                        var endedNow = ended
-                        if (shouldPreRoll && pool.preStartWarmupForHandoff(nextLogicalKey, speed)) {
-                            val startedAt = SystemClock.elapsedRealtime()
-                            val maxWaitMs = minOf(55L, remainingWallMs.coerceAtLeast(1L))
-                            var aborted = false
-                            while (isActive && generation == token) {
-                                if (!pool.isActiveBinding(logicalKey, currentMedia.streamId) ||
-                                    !activePlayer.playWhenReady
-                                ) {
-                                    pool.abortWarmupPreStart(nextLogicalKey)
-                                    aborted = true
-                                    break
-                                }
-                                endedNow = activePlayer.playbackState == Player.STATE_ENDED
-                                if (endedNow || pool.warmupCurrentPositionMs(nextLogicalKey) > 0L) break
-                                if (SystemClock.elapsedRealtime() - startedAt >= maxWaitMs) break
-                                withTimeoutOrNull(4L) { endedSignal.receive() }
-                            }
-                            if (aborted) {
-                                delay(25L)
-                                continue
-                            }
-                            if (!isActive || generation != token) {
+                    val shouldPreRoll = !warmupAudioPreStarted && activelyPlaying && !ended &&
+                        warmupReady && remainingWallMs <= handoffLeadMs + preRollWindowMs
+
+                    if (shouldPreRoll && pool.preStartWarmupForHandoff(nextLogicalKey, speed)) {
+                        // Open the standby AudioTrack while muted, then park the next item back at
+                        // position zero. Priming must not itself trigger the visual/audio handoff.
+                        val startedAt = SystemClock.elapsedRealtime()
+                        val maxWaitMs = minOf(55L, remainingWallMs.coerceAtLeast(1L))
+                        var aborted = false
+                        while (isActive && generation == token) {
+                            if (!pool.isActiveBinding(logicalKey, currentMedia.streamId) ||
+                                !activePlayer.playWhenReady
+                            ) {
                                 pool.abortWarmupPreStart(nextLogicalKey)
+                                aborted = true
                                 break
                             }
+                            if (activePlayer.playbackState == Player.STATE_ENDED ||
+                                pool.warmupCurrentPositionMs(nextLogicalKey) > 0L
+                            ) break
+                            if (SystemClock.elapsedRealtime() - startedAt >= maxWaitMs) break
+                            withTimeoutOrNull(4L) { endedSignal.receive() }
                         }
+                        if (aborted) {
+                            delay(25L)
+                            continue
+                        }
+                        if (!isActive || generation != token) {
+                            pool.abortWarmupPreStart(nextLogicalKey)
+                            break
+                        }
+                        pool.abortWarmupPreStart(nextLogicalKey)
+                        warmupAudioPreStarted = true
+                        // Re-read the active clock on the next loop before deciding to hand off.
+                        continue
+                    }
 
+                    val endedNow = activePlayer.playbackState == Player.STATE_ENDED
+                    val shouldHandoff = (endedNow && activePlayer.playWhenReady) ||
+                        (activelyPlaying && !endedNow && warmupReady && remainingWallMs <= handoffLeadMs)
+                    if (shouldHandoff) {
                         val currentSpeed = activePlayer.playbackParameters.speed.coerceIn(0.5f, 5f)
                         val promoted = pool.promoteWarmupIfMatches(
                             nextLogicalKey,
