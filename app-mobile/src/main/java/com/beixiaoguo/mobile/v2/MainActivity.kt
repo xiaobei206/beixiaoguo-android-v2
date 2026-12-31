@@ -71,6 +71,7 @@ class MainActivity : ComponentActivity() {
     private var inPip by mutableStateOf(false)
     private var pipWanted = false
     private var pipAspectRatio = 9f / 16f
+    private var activityStarted = false
     private var mediaControllerFuture: ListenableFuture<MediaController>? = null
     private var followUpScanJob: Job? = null
     private var pendingDeepLink by mutableStateOf<DeepLinkV2?>(null)
@@ -225,6 +226,12 @@ class MainActivity : ComponentActivity() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) updatePipParams(wanted)
             }
         }
+        lifecycleScope.launch {
+            feedViewModel.fullscreenPlayback.collect { session ->
+                if (activityStarted && session != null) connectMediaSessionIfNeeded()
+                else if (session == null) disconnectMediaSession()
+            }
+        }
         lifecycleScope.launch { checkForUpdates(manual = false) }
     }
 
@@ -236,6 +243,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        activityStarted = true
         ContextCompat.registerReceiver(
             this,
             installStateReceiver,
@@ -246,8 +254,7 @@ class MainActivity : ComponentActivity() {
         if (handoffEnabled) startHandoffNetwork()
         if (diagnosticsEnabled) startDiagnosticReceiver()
         startNetworkProfileTracking()
-        val token = SessionToken(this, ComponentName(this, PlaybackServiceV2::class.java))
-        mediaControllerFuture = MediaController.Builder(this, token).buildAsync()
+        if (feedViewModel?.fullscreenPlayback?.value != null) connectMediaSessionIfNeeded()
         feedViewModel?.onAppReturnedToForeground()
         reconcileInstallStatus()
     }
@@ -286,6 +293,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        activityStarted = false
         followUpScanJob?.cancel()
         followUpScanJob = null
         if (installReceiverRegistered) {
@@ -295,13 +303,12 @@ class MainActivity : ComponentActivity() {
         stopHandoffNetwork()
         stopDiagnosticReceiver()
         stopNetworkProfileTracking()
-        mediaControllerFuture?.let(MediaController::releaseFuture)
-        mediaControllerFuture = null
+        disconnectMediaSession()
         super.onStop()
         val app = application as BeixiaoguoMobileApp
         val feed = feedViewModel
         val interactive = (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
-        val inFullscreen = feed?.fullscreenPlayback?.value != null
+        val inFullscreen = feed?.hasActiveOrPendingFullscreen() == true
         if (!isInPictureInPictureMode) {
             when {
                 !interactive && inFullscreen -> Unit
@@ -322,6 +329,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         currentSessionProvider = null
+        activityStarted = false
+        disconnectMediaSession()
         val app = application as BeixiaoguoMobileApp
         if (app.mediaNavigationDelegate === feedViewModel) app.mediaNavigationDelegate = null
         super.onDestroy()
@@ -340,8 +349,30 @@ class MainActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         inPip = isInPictureInPictureMode
         if (!isInPictureInPictureMode && lifecycle.currentState == Lifecycle.State.CREATED) {
+            val app = application as BeixiaoguoMobileApp
             feedViewModel?.closeFullscreenPlayback(allowHandBackToFeed = false)
+            disconnectMediaSession()
+            // Force the player field to null even if the provider still captures the previous Compose frame.
+            val closedSnapshot = if (app.sessionStore.canPersistNow()) {
+                currentSessionProvider?.invoke()?.copy(fullscreenPlayer = null)
+            } else null
+            if (closedSnapshot != null) {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    runCatching { app.sessionStore.flushNow(closedSnapshot) }
+                }
+            }
         }
+    }
+
+    private fun connectMediaSessionIfNeeded() {
+        if (!activityStarted || mediaControllerFuture != null) return
+        val token = SessionToken(this, ComponentName(this, PlaybackServiceV2::class.java))
+        mediaControllerFuture = MediaController.Builder(this, token).buildAsync()
+    }
+
+    private fun disconnectMediaSession() {
+        mediaControllerFuture?.let(MediaController::releaseFuture)
+        mediaControllerFuture = null
     }
 
     private fun canPip(): Boolean =

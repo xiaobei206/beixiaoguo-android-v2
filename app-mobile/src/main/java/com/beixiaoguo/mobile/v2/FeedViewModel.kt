@@ -124,7 +124,7 @@ class FeedViewModel(
     private var resourcePrewarmTargetKey: String = ""
     private var homeFeedBodyPrefetchJob: Job? = null
     private var homeFeedBodyPrefetchTargetKey: String = ""
-    @Volatile private var feedVisible = true
+    @Volatile private var feedVisible = false
     private var feedWasPlayingBeforeHidden = false
     @Volatile private var appInBackground = false
     @Volatile private var resumeFullscreenOnReturn = false
@@ -339,9 +339,11 @@ class FeedViewModel(
         viewModelScope.launch {
             player.snapshot.collect { snapshot ->
                 mutableState.value = mutableState.value.copy(playerSnapshot = snapshot)
-                // If resumed from notification/headset while away, let that action govern.
-                if (appInBackground && resumeFullscreenOnReturn && snapshot.activeIsPlaying) {
+                // A notification/headset play request is authoritative even if the fullscreen session was pending.
+                if (appInBackground && snapshot.activeIsPlaying) {
+                    appInBackground = false
                     resumeFullscreenOnReturn = false
+                    backgroundPausedStreamId = ""
                 }
                 if (snapshot.activeState == androidx.media3.common.Player.STATE_ENDED) {
                     maybeAdvanceFullscreenOnEnded(snapshot.activeKey)
@@ -377,6 +379,8 @@ class FeedViewModel(
         mutableFullscreenPlayback.value != null ||
             fullscreenJob?.isActive == true ||
             loadDetailJob?.isActive == true
+
+    fun hasActiveOrPendingFullscreen(): Boolean = fullscreenOwnsPlaybackSurface()
 
     fun refresh(resetPool: Boolean = false) {
         feedRefreshJob?.cancel()
@@ -757,7 +761,7 @@ class FeedViewModel(
 
     /** Mirrors V1 Player.playing so background pause never overwrites the intended resume state. */
     fun isFullscreenEffectivelyPlaying(): Boolean = when {
-        mutableFullscreenPlayback.value == null -> false
+        !hasActiveOrPendingFullscreen() -> false
         appInBackground -> resumeFullscreenOnReturn
         fullscreenJob?.isActive == true -> !pendingFullscreenStartPaused
         else -> player.uiState.value.isPlaying || player.uiState.value.status == PlaybackStatus.BUFFERING
@@ -766,9 +770,13 @@ class FeedViewModel(
     fun onFullscreenBackgrounded() {
         appInBackground = true
         val session = mutableFullscreenPlayback.value
-        if (session != null && (player.uiState.value.isPlaying || player.uiState.value.status == PlaybackStatus.BUFFERING)) {
+        val pendingAutoPlay = (fullscreenJob?.isActive == true || loadDetailJob?.isActive == true) &&
+            !pendingFullscreenStartPaused
+        val activePlaying = session != null &&
+            (player.uiState.value.isPlaying || player.uiState.value.status == PlaybackStatus.BUFFERING)
+        if (activePlaying || pendingAutoPlay) {
             resumeFullscreenOnReturn = true
-            backgroundPausedStreamId = session.media.streamId
+            backgroundPausedStreamId = session?.media?.streamId.orEmpty()
         } else {
             resumeFullscreenOnReturn = false
             backgroundPausedStreamId = ""
@@ -783,10 +791,14 @@ class FeedViewModel(
         resumeFullscreenOnReturn = false
         backgroundPausedStreamId = ""
         val session = mutableFullscreenPlayback.value
-        if (shouldResume && session != null && session.media.streamId == expectedStreamId) {
+        if (shouldResume && session != null &&
+            (expectedStreamId.isBlank() || session.media.streamId == expectedStreamId)
+        ) {
             player.resumePlayback()
         }
     }
+
+    override fun isFullscreenSessionActive(): Boolean = mutableFullscreenPlayback.value != null
 
     override fun hasNextEpisode(): Boolean {
         val session = mutableFullscreenPlayback.value ?: return false
@@ -889,7 +901,14 @@ class FeedViewModel(
                 if (keepFeedSurface) player.aliasTextureKey(previousSession!!.logicalKey, logicalKey)
                 if (previousActiveKey.isNotBlank()) player.stopActiveIfBound(previousActiveKey)
                 player.setSpeed(playbackSettings.speed)
-                player.startActive(logicalKey, media, resumePositionMs.coerceAtLeast(0L), autoPlay = !startPaused)
+                // Resolve quietly when the user backgrounds the app before this episode becomes playable.
+                val deferUntilForeground = appInBackground && !startPaused
+                if (deferUntilForeground) {
+                    resumeFullscreenOnReturn = true
+                    backgroundPausedStreamId = media.streamId
+                }
+                val effectiveAutoPlay = !startPaused && !deferUntilForeground
+                player.startActive(logicalKey, media, resumePositionMs.coerceAtLeast(0L), autoPlay = effectiveAutoPlay)
                 val preferredIncludesVariantDetails = preferred.contains(" · ")
                 val alreadyMatchesPreferred = preferred.isBlank() ||
                     media.variantLabel.equals(preferred, ignoreCase = true) ||
@@ -910,7 +929,7 @@ class FeedViewModel(
                     resumePositionMs = resumePositionMs.coerceAtLeast(0L),
                     seamlessFromFeed = keepFeedSurface,
                     feedCardKey = if (keepFeedSurface) previousSession!!.feedCardKey else "",
-                    startPaused = startPaused,
+                    startPaused = !effectiveAutoPlay,
                 )
                 mutableFullscreenPlayback.value = session
                 onNavigationStateChanged()
@@ -1326,6 +1345,33 @@ class FeedViewModel(
         loadDetailJob = viewModelScope.launch {
             loadSeriesAndPlaySuspending(seriesId, fallbackCard, episodeIndexOverride, "", 0L, 0L, startPaused)
         }
+    }
+
+    /** Keep the cold-start restore gate locked until a play deep link has settled. */
+    suspend fun playDeepLinkSeries(
+        seriesId: String,
+        episodeIndexOverride: Int? = null,
+    ): Boolean {
+        cancelPendingFullscreenLoad()
+        val job = viewModelScope.launch {
+            loadSeriesAndPlaySuspending(
+                seriesId = seriesId,
+                fallbackCard = null,
+                episodeIndexOverride = episodeIndexOverride,
+                fallbackEpisodeId = "",
+                fallbackPositionMs = 0L,
+                fallbackSavedAtMs = 0L,
+                startPaused = false,
+            )
+        }
+        loadDetailJob = job
+        try {
+            job.join()
+        } catch (cancelled: CancellationException) {
+            if (loadDetailJob === job) cancelPendingFullscreenLoad() else job.cancel()
+            throw cancelled
+        }
+        return mutableFullscreenPlayback.value?.card?.id == seriesId
     }
 
     /**
