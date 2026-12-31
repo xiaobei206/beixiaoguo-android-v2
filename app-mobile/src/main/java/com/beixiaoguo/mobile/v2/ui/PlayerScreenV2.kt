@@ -311,6 +311,7 @@ fun FullscreenPlayerScreenV2(
     var touchLocked by rememberSaveable { mutableStateOf(false) }
     var searchDialogVisible by remember { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchSubmittedQuery by rememberSaveable { mutableStateOf("") }
     var searchResults by remember { mutableStateOf<List<WorkCardV2>>(emptyList()) }
     var searchLoading by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf("") }
@@ -561,6 +562,8 @@ fun FullscreenPlayerScreenV2(
         if (normalized.isBlank()) return
         val requestSeq = ++inPlayerSearchSeq
         searchQuery = normalized
+        searchSubmittedQuery = normalized
+        searchSuggestions = emptyList()
         searchLoading = true
         searchError = ""
         scope.launch {
@@ -580,12 +583,13 @@ fun FullscreenPlayerScreenV2(
         }
     }
 
-    LaunchedEffect(searchDialogVisible, searchQuery) {
+    LaunchedEffect(searchDialogVisible, searchQuery, searchSubmittedQuery) {
         if (!searchDialogVisible) {
             searchSuggestions = emptyList()
             return@LaunchedEffect
         }
-        if (searchQuery.isBlank()) {
+        val normalized = searchQuery.trim()
+        if (normalized.isEmpty()) {
             searchSuggestions = emptyList()
             if (hotSearchTerms.isEmpty()) {
                 hotSearchTerms = try {
@@ -596,10 +600,12 @@ fun FullscreenPlayerScreenV2(
                     emptyList()
                 }
             }
+        } else if (normalized == searchSubmittedQuery) {
+            searchSuggestions = emptyList()
         } else {
             delay(220L)
             searchSuggestions = try {
-                parseSuggestionTermsInPlayerV2(catalog.searchSuggestionsJson(searchQuery))
+                parseSuggestionTermsInPlayerV2(catalog.searchSuggestionsJson(normalized))
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -1427,11 +1433,21 @@ fun FullscreenPlayerScreenV2(
             results = searchResults,
             loading = searchLoading,
             error = searchError,
-            onQueryChange = { searchQuery = it.take(128) },
+            onQueryChange = { next ->
+                searchQuery = next.take(128)
+                if (next.isBlank()) {
+                    inPlayerSearchSeq++
+                    searchSubmittedQuery = ""
+                    searchSuggestions = emptyList()
+                    searchResults = emptyList()
+                    searchError = ""
+                    searchLoading = false
+                }
+            },
             onSearch = { runInPlayerSearch() },
             hotTerms = hotSearchTerms,
             suggestions = searchSuggestions,
-            onChooseTerm = { term -> searchQuery = term; runInPlayerSearch(term) },
+            onChooseTerm = { term -> runInPlayerSearch(term) },
             onOpenResult = { result ->
                 resumeAfterSearch = false
                 searchDialogVisible = false

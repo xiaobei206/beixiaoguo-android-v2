@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,6 +79,7 @@ internal fun SearchInPlayerDialogV2(
     onOpenResult: (WorkCardV2) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
     var visible by remember { mutableStateOf(false) }
     var dismissStarted by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -133,9 +135,9 @@ internal fun SearchInPlayerDialogV2(
                             singleLine = true,
                             label = { Text("剧名 / 关键词") },
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus(); onSearch() }),
                         )
-                        Button(onClick = onSearch, enabled = !loading) { Text("搜索") }
+                        Button(onClick = { focusManager.clearFocus(); onSearch() }, enabled = !loading) { Text("搜索") }
                     }
                     val visibleTerms = if (query.isBlank()) hotTerms else suggestions
                     if (visibleTerms.isNotEmpty()) {
@@ -149,7 +151,7 @@ internal fun SearchInPlayerDialogV2(
                             items(visibleTerms.distinct(), key = { it }) { term ->
                                 FilterChip(
                                     selected = false,
-                                    onClick = { onChooseTerm(term) },
+                                    onClick = { focusManager.clearFocus(); onChooseTerm(term) },
                                     label = { Text(term, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 )
                             }

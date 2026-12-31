@@ -92,6 +92,33 @@ class CatalogPayloadParserV2Test {
     }
 
     @Test
+    fun parsesSearchSuggestionsWithPreferredKeyDeduplicationAndSanitization() {
+        val raw = """{
+            "guesses":[{"title":"热搜干扰词"}],
+            "suggestions":[
+                " 一颗星 ",
+                {"text":"一颗心"},
+                {"word":"一颗星"},
+                {"title":"ABC短剧"},
+                {"keyword":"abc短剧"},
+                {"text":"含换行\n应跳过"},
+                {"text":"   "}
+            ]
+        }"""
+        val terms = CatalogPayloadParserV2.parseHotTerms(raw, preferred = "suggestions")
+        assertEquals(listOf("一颗星", "一颗心", "ABC短剧", "热搜干扰词"), terms)
+    }
+
+    @Test
+    fun parsesNestedSearchSuggestionsFallbackEnvelopes() {
+        val raw = """{"data":{"suggest_result":[{"text":"一念永恒"},{"word":"一剑独尊"}]}}"""
+        assertEquals(
+            listOf("一念永恒", "一剑独尊"),
+            CatalogPayloadParserV2.parseHotTerms(raw, preferred = "suggestions"),
+        )
+    }
+
+    @Test
     fun parsesPopulatedHotBoardsWhenEarlierBoardArrayIsEmpty() {
         val boards = CatalogPayloadParserV2.parseHotBoards(
             """{"data":{"boards":[],"hot_search_boards":[{"title":"大家在看","items":[{"id":"hot-1","title":"热门短剧"}]}]}}"""

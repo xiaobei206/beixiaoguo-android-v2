@@ -75,6 +75,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -390,6 +391,8 @@ fun SearchScreenV2(
     var query by rememberSaveable { mutableStateOf("") }
     var submittedQuery by rememberSaveable { mutableStateOf("") }
     var suggestions by remember { mutableStateOf(emptyList<String>()) }
+    var suggestionsForQuery by remember { mutableStateOf("") }
+    var suggestionsLoading by remember { mutableStateOf(false) }
     var hotBoards by remember { mutableStateOf(emptyList<HotBoardV2>()) }
     var fallbackHotTerms by remember { mutableStateOf(emptyList<String>()) }
     var hotLoading by remember { mutableStateOf(false) }
@@ -452,19 +455,25 @@ fun SearchScreenV2(
         }
     }
     LaunchedEffect(query, submittedQuery) {
-        if (query.isBlank() || query.trim() == submittedQuery) {
+        val normalized = query.trim()
+        if (normalized.isEmpty() || normalized == submittedQuery) {
             suggestions = emptyList()
+            suggestionsForQuery = ""
+            suggestionsLoading = false
         } else {
-            // Drop stale terms immediately so a tap can never submit suggestions for the prior query.
-            suggestions = emptyList()
+            // Keep the previous rows mounted but inert while new terms are being fetched.
+            suggestionsLoading = true
             delay(250L)
-            suggestions = try {
-                parseSuggestionTermsV2(catalog.searchSuggestionsJson(query))
+            val fetched = try {
+                parseSuggestionTermsV2(catalog.searchSuggestionsJson(normalized))
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 emptyList()
             }
+            suggestions = fetched
+            suggestionsForQuery = normalized
+            suggestionsLoading = false
         }
     }
     fun submitSearch(term: String = query) {
@@ -473,6 +482,8 @@ fun SearchScreenV2(
         query = normalized
         submittedQuery = normalized
         suggestions = emptyList()
+        suggestionsForQuery = ""
+        suggestionsLoading = false
         focusManager.clearFocus()
         val requestId = ++searchRequestId
         loading = true
@@ -552,9 +563,12 @@ fun SearchScreenV2(
                 value = query,
                 onValueChange = { next ->
                     query = next.take(128)
-                    if (next.isEmpty()) {
+                    if (next.isBlank()) {
                         searchRequestId++
                         submittedQuery = ""
+                        suggestions = emptyList()
+                        suggestionsForQuery = ""
+                        suggestionsLoading = false
                         results = CatalogPageV2(emptyList())
                         cursor = ""
                         error = ""
@@ -568,18 +582,23 @@ fun SearchScreenV2(
             )
         },
     ) {
-        val showSuggestions = query.isNotBlank() && suggestions.isNotEmpty() && query.trim() != submittedQuery
+        val trimmedQuery = query.trim()
+        val editingForSuggestions = trimmedQuery.isNotEmpty() && trimmedQuery != submittedQuery
+        val hasFreshSuggestions = suggestionsForQuery == trimmedQuery && suggestions.isNotEmpty()
+        val showSuggestions = editingForSuggestions
         if (showSuggestions) {
+            val visibleSuggestions = suggestions.distinct()
             LazyColumn(
                 modifier = Modifier.fillMaxSize().imePadding(),
                 contentPadding = PaddingValues(vertical = 4.dp),
             ) {
-                items(suggestions.distinct().take(7), key = { it }) { term ->
+                items(visibleSuggestions, key = { it }) { term ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
-                            .clickable { submitSearch(term) }
+                            .alpha(if (hasFreshSuggestions) 1f else 0.45f)
+                            .clickable(enabled = hasFreshSuggestions) { submitSearch(term) }
                             .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -595,6 +614,21 @@ fun SearchScreenV2(
                             style = MaterialTheme.typography.bodyLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (suggestionsLoading) {
+                    item(key = "search-suggestions-loading") {
+                        LinearProgressIndicator(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        )
+                    }
+                } else if (suggestionsForQuery == trimmedQuery && visibleSuggestions.isEmpty()) {
+                    item(key = "search-suggestions-empty") {
+                        Text(
+                            "暂无联想词",
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }

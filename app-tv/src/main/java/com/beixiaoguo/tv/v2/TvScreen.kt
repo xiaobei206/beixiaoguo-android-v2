@@ -277,11 +277,11 @@ private fun TvSearchPage(
                     }
                 }
             }
-        } else if (state.searchSubmittedQuery != query && state.searchSuggestions.isNotEmpty()) {
+        } else if (state.searchSubmittedQuery != query.trim() && state.searchSuggestions.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("搜索联想", color = Color.LightGray, fontSize = 12.sp)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(state.searchSuggestions, key = { it }) { term ->
+                    items(state.searchSuggestions.distinct(), key = { it }) { term ->
                         OutlinedButton(onClick = { submit(term) }) { Text(term, maxLines = 1) }
                     }
                 }

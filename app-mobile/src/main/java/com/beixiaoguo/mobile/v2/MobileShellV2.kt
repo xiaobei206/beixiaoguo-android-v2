@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -322,7 +323,13 @@ fun MobileShellV2(
             }
         },
     ) { innerPadding ->
-        Box(Modifier.fillMaxSize().padding(bottom = innerPadding.calculateBottomPadding()).background(MaterialTheme.colorScheme.background)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(bottom = innerPadding.calculateBottomPadding())
+                .consumeWindowInsets(innerPadding)
+                .background(MaterialTheme.colorScheme.background),
+        ) {
             when {
                 selectedCard != null -> {
                     val card = selectedCard!!

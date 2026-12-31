@@ -329,6 +329,12 @@ class TvViewModel(
     fun loadSearchSuggestions(prefix: String) {
         searchSuggestionJob?.cancel()
         val normalized = prefix.trim().take(128)
+        if (normalized.isNotEmpty() && normalized == mutableState.value.searchSubmittedQuery) {
+            if (mutableState.value.searchSuggestions.isNotEmpty()) {
+                mutableState.value = mutableState.value.copy(searchSuggestions = emptyList())
+            }
+            return
+        }
         searchSuggestionJob = viewModelScope.launch {
             if (normalized.isNotBlank()) delay(180L)
             val raw = try {
@@ -346,7 +352,9 @@ class TvViewModel(
                 if (mutableState.value.query.trim().isEmpty()) {
                     mutableState.value = mutableState.value.copy(hotSearchTerms = terms, searchSuggestions = emptyList())
                 }
-            } else if (mutableState.value.query.trim() == normalized) {
+            } else if (mutableState.value.query.trim() == normalized &&
+                mutableState.value.searchSubmittedQuery != normalized
+            ) {
                 mutableState.value = mutableState.value.copy(searchSuggestions = terms)
             }
         }
@@ -363,6 +371,7 @@ class TvViewModel(
 
     fun search() {
         val query = mutableState.value.query.trim()
+        searchSuggestionJob?.cancel()
         searchJob?.cancel()
         val generation = ++searchGeneration
         if (query.isEmpty()) {
@@ -372,13 +381,21 @@ class TvViewModel(
                 searchHasMore = false,
                 searchError = "",
                 searchSubmittedQuery = "",
+                searchSuggestions = emptyList(),
             )
             searchCursor = ""
             return
         }
+        mutableState.value = mutableState.value.copy(
+            searchLoading = true,
+            searchHasMore = false,
+            searchResults = emptyList(),
+            searchError = "",
+            searchSubmittedQuery = query,
+            searchSuggestions = emptyList(),
+        )
         searchCursor = ""
         searchJob = viewModelScope.launch {
-            mutableState.value = mutableState.value.copy(searchLoading = true, searchHasMore = false, searchResults = emptyList(), searchError = "")
             try {
                 awaitLibraryReady()
                 libraryStore.addSearchHistory(query)
