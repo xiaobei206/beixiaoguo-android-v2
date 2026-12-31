@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.SimpleBasePlayer
 import androidx.media3.common.Timeline
 import androidx.media3.session.MediaSession
@@ -25,9 +26,10 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [35])
 class MediaSessionBridgeV2Test {
     private class StubMediaPlayer(
-        private val item: MediaItem,
+        private var item: MediaItem,
         private var playing: Boolean,
     ) : SimpleBasePlayer(android.os.Looper.getMainLooper()) {
+        var playCalls = 0
         var pauseCalls = 0
 
         override fun getState(): State = State.Builder()
@@ -47,9 +49,14 @@ class MediaSessionBridgeV2Test {
             .build()
 
         override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
-            if (!playWhenReady) pauseCalls++
+            if (playWhenReady) playCalls++ else pauseCalls++
             playing = playWhenReady
             return Futures.immediateVoidFuture()
+        }
+
+        fun transitionTo(next: MediaItem) {
+            item = next
+            invalidateState()
         }
     }
 
@@ -145,4 +152,55 @@ class MediaSessionBridgeV2Test {
             session.release()
         }
     }
+
+    @Test
+    fun underlyingPushCallbacksSanitizeCapabilityItemsAndTimeline() {
+        val original = MediaItem.Builder().setMediaId("mobile:ep-1")
+            .setUri("http://127.0.0.1:48011/v1/media/capability/secret-one").build()
+        val nav = object : MediaSessionNavigationDelegateV2 {
+            override fun hasNextEpisode() = true
+            override fun hasPreviousEpisode() = false
+            override fun stepEpisode(delta: Int) = Unit
+            override fun isFullscreenSessionActive() = true
+        }
+        val stub = StubMediaPlayer(original, playing = false)
+        val wrapper = MediaSessionForwardingPlayerV2(stub) { nav }
+        var pushedItem: MediaItem? = null
+        var pushedTimeline: Timeline? = null
+        val listener = object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { pushedItem = mediaItem }
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) { pushedTimeline = timeline }
+        }
+        wrapper.addListener(listener)
+        stub.transitionTo(
+            MediaItem.Builder().setMediaId("mobile:ep-2")
+                .setUri("http://127.0.0.1:48011/v1/media/capability/secret-two").build()
+        )
+        assertNull(pushedItem?.localConfiguration)
+        assertFalse(pushedItem.toString().contains("secret-two"))
+        assertFalse(pushedTimeline?.getWindow(0, Timeline.Window())?.mediaItem?.toString()?.contains("127.0.0.1") == true)
+        wrapper.removeListener(listener)
+    }
+
+    @Test
+    fun inactiveFullscreenSessionHidesFeedAndBlocksExternalPlayback() {
+        val item = MediaItem.Builder().setMediaId("feed:preview")
+            .setUri("http://127.0.0.1:48011/v1/media/capability/feed-secret").build()
+        val nav = object : MediaSessionNavigationDelegateV2 {
+            override fun hasNextEpisode() = true
+            override fun hasPreviousEpisode() = true
+            override fun stepEpisode(delta: Int) = Unit
+            override fun isFullscreenSessionActive() = false
+        }
+        val stub = StubMediaPlayer(item, playing = false)
+        val wrapper = MediaSessionForwardingPlayerV2(stub) { nav }
+        assertNull(wrapper.currentMediaItem)
+        assertEquals(0, wrapper.mediaItemCount)
+        assertTrue(wrapper.currentTimeline.isEmpty)
+        assertFalse(wrapper.isCommandAvailable(Player.COMMAND_PLAY_PAUSE))
+        wrapper.play()
+        wrapper.playWhenReady = true
+        assertEquals(0, stub.playCalls)
+    }
+
 }
