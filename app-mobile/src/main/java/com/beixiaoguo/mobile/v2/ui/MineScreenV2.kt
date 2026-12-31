@@ -120,6 +120,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import com.beixiaoguo.domain.v2.CatalogPageV2
 import com.beixiaoguo.domain.v2.CoreCatalogV2
+import com.beixiaoguo.domain.v2.FollowUpScannerV2
+import com.beixiaoguo.domain.v2.FollowUpStoreV2
 import com.beixiaoguo.domain.v2.LibraryPlaybackSettingsV2
 import com.beixiaoguo.domain.v2.LibraryRecord
 import com.beixiaoguo.domain.v2.LibraryStoreV2
@@ -176,6 +178,8 @@ fun MineScreenV2(
     settings: LibraryPlaybackSettingsV2,
     ignoredKeys: Set<String>,
     libraryStore: LibraryStoreV2,
+    followUpStore: FollowUpStoreV2,
+    followUpScanner: FollowUpScannerV2,
     catalog: CoreCatalogV2,
     viewModel: FeedViewModel,
     onOpenSeries: (WorkCardV2) -> Unit,
@@ -214,6 +218,7 @@ fun MineScreenV2(
     var decoderDetails by remember { mutableStateOf("") }
     var licenseVisible by remember { mutableStateOf(false) }
     var licenseText by remember { mutableStateOf("") }
+    val followUpScanning by followUpStore.scanning.collectAsState()
     LaunchedEffect(diagnosticsVisible) {
         if (diagnosticsVisible) {
             if (diagnosticDiscoveryNetwork == null) {
@@ -263,7 +268,11 @@ fun MineScreenV2(
                     } ?: error("无法读取备份文件")
                 }
             }.getOrElse { message = "导入失败：" + it.javaClass.simpleName; return@launch }
-            message = runCatching { libraryStore.importBackupJson(raw); "备份已合并导入" }.getOrElse { "导入失败：" + it.javaClass.simpleName }
+            message = runCatching {
+                libraryStore.importBackupJson(raw)
+                followUpStore.syncWithLibraryRecords(libraryStore.records.value)
+                "备份已合并导入"
+            }.getOrElse { "导入失败：" + it.javaClass.simpleName }
         }
     }
     val diagnosticExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
@@ -409,8 +418,26 @@ fun MineScreenV2(
             }
             if (following.isNotEmpty()) {
                 fullLine("mine-following-heading") {
-                    Text("追更预约", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("追更预约（${following.size}）", color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.weight(1f))
+                        TextButton(
+                            enabled = !followUpScanning,
+                            onClick = {
+                                scope.launch {
+                                    val summary = followUpScanner.scan(force = true, scanAll = true)
+                                    message = when {
+                                        summary.skippedReason.isNotBlank() -> summary.skippedReason
+                                        summary.failedCount > 0 ->
+                                            "已检查 ${summary.checkedCount} 部追更（${summary.failedCount} 部失败），发现 ${summary.newNoticeCount} 项新动态"
+                                        summary.newNoticeCount > 0 ->
+                                            "已检查全部 ${summary.checkedCount} 部追更，发现 ${summary.newNoticeCount} 项新动态"
+                                        else -> "已检查全部 ${summary.checkedCount} 部追更，暂无新动态"
+                                    }
+                                }
+                            },
+                        ) { Text(if (followUpScanning) "检查中…" else "立即检查") }
+                    }
                 }
                 gridItems(following, key = { "following:${it.workId}" }) { record ->
                     val card = cardFromRecord(record)
@@ -418,7 +445,7 @@ fun MineScreenV2(
                         card = card, subtitle = "追更中" + if (record.episodeCount > 0) " · 全${record.episodeCount}集" else "",
                         isFavorite = record.isFavorite, isFollowing = true, onClick = { onOpenSeries(card) },
                         onToggleFavorite = { scope.launch { libraryStore.upsert(record.copy(isFavorite = !record.isFavorite)) } },
-                        onToggleFollowing = { scope.launch { libraryStore.upsert(record.copy(isFollowing = false)); message = "已取消追更" } },
+                        onToggleFollowing = { scope.launch { viewModel.toggleFollowing(card); message = "已取消追更" } },
                     )
                 }
             }

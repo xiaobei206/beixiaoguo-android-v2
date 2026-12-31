@@ -48,6 +48,28 @@ class AppRouter {
         stacks.getValue(tab).add(AppRoute.Series(card))
     }
 
+    /** Replaces the top Series route (e.g. season switch) so Back exits the drama in one tap. */
+    fun replaceTopSeries(card: WorkCardV2) {
+        val stack = stacks.getValue(tab)
+        if (stack.isEmpty()) {
+            stack.add(AppRoute.Series(card))
+        } else {
+            stack[stack.lastIndex] = AppRoute.Series(card)
+        }
+    }
+
+    fun snapshotSeriesStacks(): Map<AppTab, List<WorkCardV2>> =
+        stacks.mapValues { (_, list) -> list.mapNotNull { (it as? AppRoute.Series)?.card } }
+
+    fun restore(targetTab: AppTab, seriesStacks: Map<AppTab, List<WorkCardV2>>) {
+        tab = targetTab
+        AppTab.entries.forEach { t ->
+            val stack = stacks.getValue(t)
+            stack.clear()
+            seriesStacks[t].orEmpty().forEach { stack.add(AppRoute.Series(it)) }
+        }
+    }
+
     fun submitSearch(raw: String) {
         val q = raw.trim()
         if (q.isEmpty()) return

@@ -6,10 +6,13 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.ImageDecoderDecoder
 import com.beixiaoguo.domain.v2.CoreCatalogV2
+import com.beixiaoguo.domain.v2.FollowUpScannerV2
+import com.beixiaoguo.domain.v2.FollowUpStoreV2
 import com.beixiaoguo.domain.v2.LibraryStoreV2
 import com.beixiaoguo.ffi.v2.CoreV2ClientProvider
 import com.beixiaoguo.ffi.v2.CoreV2Gateway
 import com.beixiaoguo.player.v2.DualPlayerPool
+import com.beixiaoguo.player.v2.MediaSessionNavigationDelegateV2
 import com.beixiaoguo.player.v2.PlaybackOrchestrator
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -48,13 +51,30 @@ class BeixiaoguoMobileApp : Application(), ImageLoaderFactory {
     val libraryStore: LibraryStoreV2 by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         LibraryStoreV2(File(filesDir, "library-v2.json"), parentScope = libraryScope)
     }
+    val followUpStore: FollowUpStoreV2 by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        FollowUpStoreV2(File(filesDir, "follow-ups-v2.json"), parentScope = libraryScope)
+    }
+    val followUpScanner: FollowUpScannerV2 by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        FollowUpScannerV2(catalog, followUpStore)
+    }
+    val sessionStore: MobileSessionStoreV2 by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        MobileSessionStoreV2(File(filesDir, "session-v2.json"), scope = libraryScope)
+    }
+    @Volatile var mediaNavigationDelegate: MediaSessionNavigationDelegateV2? = null
+    @Volatile var onMediaNavigationStateChanged: (() -> Unit)? = null
 
     override fun onCreate() {
         super.onCreate()
         libraryScope.launch {
             // Corrupt/old local data must not prevent startup; the store still remains usable.
             runCatching { libraryStore.restore() }
+            runCatching { followUpStore.restore() }
+            runCatching { followUpStore.syncWithLibraryRecords(libraryStore.records.value) }
             libraryReady.complete(Unit)
+            // Keep FollowUpStoreV2 synced on every UI toggle and runtime backup import.
+            libraryStore.records.collect { records ->
+                runCatching { followUpStore.syncWithLibraryRecords(records) }
+            }
         }
     }
 
@@ -65,6 +85,7 @@ class BeixiaoguoMobileApp : Application(), ImageLoaderFactory {
     suspend fun flushLibrary() {
         awaitLibraryReady()
         libraryStore.flushNow()
+        followUpStore.flushNow()
     }
 
     override fun onTerminate() {
