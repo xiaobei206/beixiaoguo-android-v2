@@ -758,7 +758,7 @@ fun FullscreenPlayerScreenV2(
                 enabled = true,
                 isPlaying = playerState.isPlaying,
                 positionMsProvider = viewModel::currentPlaybackPositionMs,
-                modifier = Modifier.fillMaxSize().padding(top = if (isLandscape) 52.dp else 120.dp),
+                modifier = Modifier.fillMaxSize().padding(top = MobileDanmakuLayoutV2.topInsetDp(isLandscape).dp),
                 laneCount = 4,
                 fontSize = 14.sp,
             )

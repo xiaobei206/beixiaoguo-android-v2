@@ -79,6 +79,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -334,6 +335,8 @@ private fun FeedVideoPage(
 ) {
     val coverUrl = remember(card.coverUrl) { secureArtworkUrl(card.coverUrl) }
     val context = LocalContext.current
+    val screenConfiguration = LocalConfiguration.current
+    val isLandscape = screenConfiguration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     val coverRequest = remember(card.hardKey, coverUrl) {
         ImageRequest.Builder(context).data(coverUrl).crossfade(false).build()
     }
@@ -432,7 +435,7 @@ private fun FeedVideoPage(
                     enabled = true,
                     isPlaying = isPlaying,
                     positionMsProvider = onPositionNow,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().padding(top = MobileDanmakuLayoutV2.topInsetDp(isLandscape).dp),
                     laneCount = 5,
                     fontSize = 16.sp,
                 )
