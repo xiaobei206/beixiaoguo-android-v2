@@ -493,7 +493,6 @@ fun FullscreenPlayerScreenV2(
                 if (oldLightNavigation != null) activeController.isAppearanceLightNavigationBars = oldLightNavigation
             }
             window?.decorView?.keepScreenOn = false
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
     androidx.compose.runtime.DisposableEffect(activity, hideSystemBars) {
@@ -642,10 +641,14 @@ fun FullscreenPlayerScreenV2(
             ) {
                 val activeSlotId = feedState.playerSnapshot.activeSlotId
                 val warmupSlotId = feedState.playerSnapshot.warmupSlotId
-                if (warmupSlotId.isNotBlank()) {
+                val useDualRelayTextures =
+                    playbackLabState.activeConfig.transitionModeId == com.beixiaoguo.player.v2.EpisodeTransitionMode.DUAL_RELAY.id &&
+                        warmupSlotId.isNotBlank()
+                if (useDualRelayTextures) {
                     Box(Modifier.fillMaxSize()) {
                         listOf("slot-A", "slot-B").forEach { slotId ->
                             val isActiveSlot = slotId == activeSlotId
+                            val attachSlot = isActiveSlot || playbackLabState.activeConfig.relayPrerenderFirstFrame
                             val slotW = if (isActiveSlot) vw else feedState.playerSnapshot.warmupVideoWidth
                             val slotH = if (isActiveSlot) vh else feedState.playerSnapshot.warmupVideoHeight
                             val slotRatio = if (slotW > 0 && slotH > 0) slotW.toFloat() / slotH.toFloat() else videoRatio
@@ -658,7 +661,7 @@ fun FullscreenPlayerScreenV2(
                                     .zIndex(if (isActiveSlot) 1f else 0f)
                                     .background(if (isActiveSlot) Color.Black else Color.Transparent),
                             ) {
-                                AndroidView(
+                                if (attachSlot) AndroidView(
                                     factory = { TextureView(it).apply { isOpaque = true; keepScreenOn = true } },
                                     modifier = slotVideoModifier,
                                     update = { texture ->
@@ -723,7 +726,7 @@ fun FullscreenPlayerScreenV2(
                 enabled = true,
                 isPlaying = playerState.isPlaying,
                 positionMsProvider = viewModel::currentPlaybackPositionMs,
-                modifier = Modifier.fillMaxSize().padding(top = 52.dp),
+                modifier = Modifier.fillMaxSize().padding(top = if (isLandscape) 52.dp else 120.dp),
                 laneCount = 4,
                 fontSize = 14.sp,
             )
@@ -1142,10 +1145,9 @@ fun FullscreenPlayerScreenV2(
                             tint = if (touchLocked) Color(0xFFE2C27A) else Color.White,
                         )
                     }
-                    if (!isTablet && (isLandscape || (videoRatio != null && videoRatio > 1f) ||
-                            rotationPolicy?.held != null || rotationPolicy?.locked == true)
-                    ) androidx.compose.material3.IconButton(onClick = {
+                    if (!isTablet) androidx.compose.material3.IconButton(onClick = {
                         rotationPolicy?.turn(landscape = !isLandscape)
+                        controlsVisible = true
                     }) {
                         Icon(Icons.Filled.ScreenRotation, contentDescription = if (isLandscape) "竖屏观看" else "横屏观看", tint = Color.White)
                     }

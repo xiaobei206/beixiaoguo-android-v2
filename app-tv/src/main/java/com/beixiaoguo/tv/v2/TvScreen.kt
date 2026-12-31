@@ -602,6 +602,9 @@ private fun TvImmersivePlayerOverlay(
     }
     val devices by (handoffNetwork?.devices ?: emptyDevicesFlow).collectAsState()
     val activity = LocalContext.current as? Activity
+    androidx.compose.runtime.SideEffect {
+        activity?.window?.decorView?.keepScreenOn = state.playing
+    }
     val scope = rememberCoroutineScope()
     var handoffStatus by remember { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
@@ -651,7 +654,6 @@ private fun TvImmersivePlayerOverlay(
             View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
             View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
             View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-        decor?.keepScreenOn = true
         onDispose {
             decor?.systemUiVisibility = old
             decor?.keepScreenOn = false

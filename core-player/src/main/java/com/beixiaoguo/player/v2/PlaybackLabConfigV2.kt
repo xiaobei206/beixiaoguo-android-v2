@@ -32,7 +32,7 @@ enum class CacheEngineMode(
         "direct_ram",
         "DirectRAM 引擎",
         "堆外大内存 · 0 写闪存",
-        "使用 DirectByteBuffer 堆外内存缓存媒体正文；Core Range 自动置 0，避免双份占用。",
+        "使用 DirectByteBuffer 堆外内存缓存媒体正文；Core Range 仅保留 0–4 MiB 元数据缓存，避免正文双份占用。",
     );
 
     companion object {
