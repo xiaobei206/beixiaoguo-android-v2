@@ -592,12 +592,15 @@ class TvViewModel(
                 currentPlayerKey = key
                 autoNextHandledKey = ""
                 fallbackAttemptedStreamId = null
+                // A request still resolving when the TV app is backgrounded must not start audio.
+                val autoPlay = !appInBackground
                 mutableState.value = mutableState.value.copy(
+                    playing = autoPlay,
                     availableVariants = media.variants.map { it.label },
                     selectedVariantLabel = media.variantLabel,
                 )
                 activeTextureView?.let { pool.bindTextureForKey(key, it) }
-                pool.startActive(key, media, mutableState.value.speed, resumePositionMs)
+                pool.startActive(key, media, mutableState.value.speed, resumePositionMs, autoPlay = autoPlay)
                 activeTextureView?.let { pool.bindTextureForKey(key, it) }
                 val activePlayer = pool.activeSlot.player
                 playback.publishPosition(
@@ -610,13 +613,13 @@ class TvViewModel(
                 )
                 playback.updateUiState {
                     it.copy(
-                        status = PlaybackStatus.PLAYING,
+                        status = if (autoPlay) PlaybackStatus.PLAYING else PlaybackStatus.PAUSED,
                         workId = detail.card.id,
                         workTitle = detail.card.title,
                         episodeId = episode.id,
                         episodeTitle = episode.title,
                         episodeIndex = index,
-                        isPlaying = true,
+                        isPlaying = autoPlay,
                         dualCoreActive = false,
                         variantTitle = media.variantLabel,
                         decoderName = media.codec,
