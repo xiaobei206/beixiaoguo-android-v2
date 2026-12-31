@@ -266,7 +266,8 @@ fun FullscreenPlayerScreenV2(
     val context = LocalContext.current
     val screenConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
     val isLandscape = screenConfiguration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-    val isTablet = screenConfiguration.screenWidthDp >= 600
+    // Use smallest width, not current orientation width, so a landscape phone does not become a tablet.
+    val isTablet = screenConfiguration.smallestScreenWidthDp >= 600
     val scope = rememberCoroutineScope()
     val playerState by viewModel.playbackUiState.collectAsState()
     val feedState by viewModel.state.collectAsState()
