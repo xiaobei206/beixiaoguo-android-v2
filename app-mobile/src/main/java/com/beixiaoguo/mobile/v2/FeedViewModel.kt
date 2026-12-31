@@ -130,6 +130,8 @@ class FeedViewModel(
     @Volatile private var resumeFullscreenOnReturn = false
     @Volatile private var backgroundPausedStreamId = ""
     @Volatile private var pendingFullscreenStartPaused = false
+    /** Prevents Activity recreation from restoring an old disk snapshot over a live session. */
+    @Volatile var coldStartSessionRestored: Boolean = false
     private val requestedDanmakuStreams = LinkedHashSet<String>()
     private val mobileQueueLazy = lazy(LazyThreadSafetyMode.NONE) {
         SeamlessEpisodeQueueController(
@@ -731,6 +733,7 @@ class FeedViewModel(
     fun flushLibraryAndSessionForBackground(
         sessionStore: MobileSessionStoreV2,
         sessionSnapshot: MobileSessionV2?,
+        followUpStore: com.beixiaoguo.domain.v2.FollowUpStoreV2? = null,
     ) {
         viewModelScope.launch {
             runCatching {
@@ -743,6 +746,7 @@ class FeedViewModel(
                     persistProgress(full.card, full.episode, currentPosition.positionMs)
                 }
                 libraryStore.flushNow()
+                followUpStore?.flushNow()
                 if (sessionSnapshot != null) {
                     sessionStore.flushNow(sessionSnapshot)
                 }
@@ -972,7 +976,7 @@ class FeedViewModel(
     fun onFeedVisibilityChanged(visible: Boolean) {
         feedVisible = visible
         if (!visible) cancelFeedPrefetchJobs()
-        if (mutableFullscreenPlayback.value != null) return
+        if (fullscreenOwnsPlaybackSurface()) return
         if (!visible) {
             feedWasPlayingBeforeHidden = player.uiState.value.isPlaying
             player.pauseForBackground()
