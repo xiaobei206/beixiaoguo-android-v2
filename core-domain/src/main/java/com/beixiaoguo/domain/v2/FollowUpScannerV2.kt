@@ -154,8 +154,8 @@ class FollowUpScannerV2(
                     }
                 }
 
+                if (!primarySucceeded) failedCount++
                 if (!primarySucceeded && !deepSearchSucceeded) {
-                    failedCount++
                     store.updateItem(
                         current.copy(
                             lastAttemptAtMs = checkedAt,

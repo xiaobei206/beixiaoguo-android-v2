@@ -144,4 +144,29 @@ class FollowUpScannerV2Test {
         assertEquals(FollowUpStoreV2.MAX_NOTICES, store.notices.value.size)
         store.closeAndFlush()
     }
+
+    @Test
+    fun countsPrimaryFailureEvenWhenSupplementalSearchReturnsEmpty() = runBlocking {
+        val now = 1_767_000_000_000L
+        val store = FollowUpStoreV2(File(tempFolder.root, "primary-fail.json"), debounceMs = 0L, ioDispatcher = Dispatchers.IO)
+        store.syncWithLibraryRecords(
+            mapOf(
+                "beixiaoguo-core:s1" to LibraryRecord(
+                    workId = "beixiaoguo-core:s1", title = "剧甲", isFollowing = true, episodeCount = 20, updatedAtMs = now,
+                ),
+            )
+        )
+        val catalog = object : FollowUpCatalogSourceV2 {
+            override suspend fun getSeriesSeasons(seriesId: String): List<SeriesSeasonV2> = throw IOException("seasons timeout")
+            override suspend fun getSeriesDetailModel(card: WorkCardV2, forceRefresh: Boolean): WorkDetailV2 = throw IOException("detail timeout")
+            override suspend fun searchPage(query: String, cursor: String, pageSize: Int) = CatalogPageV2(emptyList())
+            override suspend fun newReleasePage(date: String, cursor: String) = CatalogPageV2(emptyList())
+        }
+        val summary = FollowUpScannerV2(catalog, store, nowMs = { now }).scan(force = true, scanAll = true)
+
+        assertEquals(1, summary.checkedCount)
+        assertEquals(1, summary.failedCount)
+        store.closeAndFlush()
+    }
+
 }

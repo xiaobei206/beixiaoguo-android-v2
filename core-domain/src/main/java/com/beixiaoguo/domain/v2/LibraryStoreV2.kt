@@ -1,5 +1,6 @@
 package com.beixiaoguo.domain.v2
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -477,7 +478,13 @@ class LibraryStoreV2(
         pendingWrite?.cancel()
         pendingWrite = scope.launch {
             delay(debounceMs)
-            flushNow()
+            try {
+                flushNow()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Leave persistedRevision behind revision so a later flush retries safely.
+            }
         }
     }
 
