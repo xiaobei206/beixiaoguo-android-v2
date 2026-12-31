@@ -146,21 +146,21 @@ fun MobileShellV2(
     // Cold-start session restoration: only unlocks READY if this token was NOT superseded by a deep link.
     LaunchedEffect(Unit) {
         if (pendingDeepLink != null) return@LaunchedEffect
-        if (viewModel.coldStartSessionRestored) {
-            // The retained FeedViewModel already owns the live player after Activity recreation.
-            // Never reload a stale disk snapshot over that in-memory session.
-            restoreReady = true
-            return@LaunchedEffect
-        }
         val token = restoreGate.beginExclusiveOperation()
         restoreReady = false
         val job = launch {
             val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { sessionStore.load() }
             if (!restoreGate.isCurrent(token)) return@launch
             router.restore(saved.tab, saved.seriesStacks)
-            saved.fullscreenPlayer?.let { viewModel.restoreSavedFullscreenSession(it) }
+            val shouldRestorePlayer = !viewModel.coldStartSessionRestored &&
+                !viewModel.hasActiveOrPendingFullscreen()
+            // Set the guard after a successful suspend. If a configuration change cancels the
+            // first restoration in flight, the new composition must still be allowed to retry it.
+            if (shouldRestorePlayer) {
+                saved.fullscreenPlayer?.let { viewModel.restoreSavedFullscreenSession(it) }
+            }
+            viewModel.coldStartSessionRestored = true
             if (restoreGate.completeIfCurrent(token)) {
-                viewModel.coldStartSessionRestored = true
                 restoreReady = true
             }
         }
