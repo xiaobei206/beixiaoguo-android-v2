@@ -188,3 +188,7 @@
 - [ ] 真机 PiP、锁屏/熄屏接力、媒体通知控件、进程死亡恢复与深链接优先级尚未在物理设备上验证。
 - [ ] Feed→全屏正文预取、标记不感兴趣立即停播、切季一次返回、长剧异步分段同步及追更导入全量扫描仍需按上表逐项实测并记录设备型号/系统/结果。
 - 正式版：[v1.0.8](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/tag/v1.0.8)；手机 APK SHA-256 `fd9033e8ac8df014078ea0946e18034e932e32bc5edeb29a0bc6746c36914df8`；TV APK SHA-256 `18302a7aa6ee43b9e2a8d08127e670b105501fec8e07f9443bf49557d6418c8f`。校验文件：https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.8/SHA256SUMS.txt
+
+## v1.0.9 device regression checklist
+
+新增设备验收：竖屏弹幕首行下移；横屏旋转控件可见；连续横竖屏旋转 10 次并观察 30 秒无闪退；首页媒体通知和蓝牙播放隔离；冷启/加载中退后台的深链接恢复；关闭 PiP 后不恢复；TV 暂停时可息屏。未实际执行的项目保持 Pending。

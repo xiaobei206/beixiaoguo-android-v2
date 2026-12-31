@@ -108,3 +108,7 @@ V2 的工程结构、Core V2 接入、单测和 APK 自动构建已有可用基�
 The v1.0.8 source pass adds mobile PiP, safe MediaSession forwarding, screen-off fullscreen continuity, Core-ABI-backed follow-up scanning, validated beixiaoguo deep links, session restoration, and regression fixes for prefetch, season navigation, long-series segment sync and not-interested audio stopping. It does not change Rust Core or fabricate JNI calls. Test/build/release results must be recorded against exact commit SHAs; physical-device acceptance remains separate.
 ## 2026-12-31 v1.0.8 release result
 正式版 `v1.0.8` 已发布，源代码 SHA `b43c86ce5843645534773634de90749c659c0d4b`。精确 SHA 的 [Android CI](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52896342871) 与 [签名 Release 工作流](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52897192959) 均成功。手机/TV APK 已完成签名校验并上传；下载链接和 SHA-256 在 `docs/HANDOFF.md`、`docs/IMPLEMENTATION_HANDOFF_2026-12-31.md` 与 [Release 页面](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/tag/v1.0.8)。本次只证明自动测试、构建与签名；PiP、真实熄屏接力、进程死亡恢复等设备专项仍需按 `docs/DEVICE_VALIDATION.md` 实测。
+
+## Current closure: v1.0.9
+
+当前修复工作以 v1.0.8 正式版为基线，逐项收口 MediaSession 能力 URL 泄漏、冷启/深链接/后台播放竞态、旋转与弹幕 UI、PiP/TV 生命周期和持久化容错。具体状态见 [实施交接](IMPLEMENTATION_HANDOFF_2026-12-31_V1.0.9.md)。

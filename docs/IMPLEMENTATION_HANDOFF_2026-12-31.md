@@ -56,3 +56,7 @@ Release is **published**, not pending: [v1.0.8](https://github.com/xiaobei206/be
 **Not yet verified:** physical-device PiP and shared texture handoff, screen-off/lockscreen dual-slot continuation, player metadata and headset controls, process-death restore/position, deep-link supersession races, follow-up scan behavior under real catalog data, Feed prefetch counters and the five functional regressions. Follow `docs/DEVICE_VALIDATION.md`; do not claim them as passed until recorded on real devices.
 
 **Source-of-truth for continuation:** fetch current `main` and the matching CI run live. Binary/source provenance for the published v1.0.8 remains the release tag's exact commit above; a later docs-only commit on `main` does not change the APK source SHA.
+
+## v1.0.9 follow-up
+
+后续修复与设备验收清单已新增于 [IMPLEMENTATION_HANDOFF_2026-12-31_V1.0.9.md](IMPLEMENTATION_HANDOFF_2026-12-31_V1.0.9.md)。该文件会记录精确 SHA、CI 与真机验收，未完成项目必须保留 Pending。

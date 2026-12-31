@@ -29,3 +29,7 @@
 ## Published release status
 - v1.0.8 [Release](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/tag/v1.0.8) — CI run 52896342871 and signed release run 52897192959 passed for source SHA `b43c86ce5843645534773634de90749c659c0d4b`.
 - Check `HANDOFF.md`, `IMPLEMENTATION_HANDOFF_2026-12-31.md` and `DEVICE_VALIDATION.md` for assets, checksums and remaining device validation.
+
+## v1.0.9 current handoff
+
+当前修复清单及新会话交接请看 [IMPLEMENTATION_HANDOFF_2026-12-31_V1.0.9.md](IMPLEMENTATION_HANDOFF_2026-12-31_V1.0.9.md)。

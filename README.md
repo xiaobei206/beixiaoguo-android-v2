@@ -54,3 +54,7 @@ CI 会动态解析最新稳定 Core Release、核验 AAR digest 与 manifest 后
 - 精确源码 SHA：`b43c86ce5843645534773634de90749c659c0d4b`；[CI](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52896342871) 与 [签名 Release](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52897192959) 均成功。
 - 下载：[手机 APK](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.8/beixiaoguo-android-mobile-v1.0.8.apk)、[TV APK](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.8/beixiaoguo-android-TV-v1.0.8.apk)、[SHA256SUMS.txt](https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.8/SHA256SUMS.txt)。
 - 设备验收尚未宣称完成；新对话接手请先读 `docs/IMPLEMENTATION_HANDOFF_2026-12-31.md` 和 `docs/DEVICE_VALIDATION.md`。
+
+## v1.0.9 fixes and validation
+
+v1.0.9 修复范围和真机必测项见 [`docs/IMPLEMENTATION_HANDOFF_2026-12-31_V1.0.9.md`](docs/IMPLEMENTATION_HANDOFF_2026-12-31_V1.0.9.md)。候选版本只有通过精确 SHA CI 和签名发布才可称为正式版；真机结果单独记录。

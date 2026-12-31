@@ -129,3 +129,7 @@ Scope: Android V2 only; no Rust Core/JNI changes. This source pass applies the u
 
 ### 新对话快速接续
 先读取本节与 `docs/IMPLEMENTATION_HANDOFF_2026-12-31.md`，然后实时获取 `main` HEAD 和对应 CI。`v1.0.8` 的正式二进制固定在上面记录的 `b43c86ce...`；之后若 `main` 因文档更新产生新 SHA，不要把那个文档提交误当作 APK 的构建源码。真机未通过前，只能报告“CI/签名发布通过，设备验收待做”。
+
+## v1.0.9 closure in progress (2026-12-31)
+
+本轮修复范围、测试命令和真机待验证项见 [v1.0.9 实施交接](IMPLEMENTATION_HANDOFF_2026-12-31_V1.0.9.md)。正式版发布与设备验证状态以对应精确 SHA Actions 和发布资产为准。
