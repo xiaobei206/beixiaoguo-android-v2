@@ -220,6 +220,13 @@ class MediaSessionBridgeV2Test {
         assertEquals(0L, wrapper.currentPosition)
         assertEquals(0L, wrapper.bufferedPosition)
         assertEquals(C.TIME_UNSET, wrapper.duration)
+        assertEquals(0L, wrapper.contentPosition)
+        assertEquals(0L, wrapper.contentBufferedPosition)
+        assertEquals(C.TIME_UNSET, wrapper.contentDuration)
+        assertEquals(0L, wrapper.totalBufferedDuration)
+        assertEquals(0, wrapper.currentMediaItemIndex)
+        assertEquals(0, wrapper.currentPeriodIndex)
+        assertNull(wrapper.playerError)
         assertEquals(PlaybackParameters.DEFAULT, wrapper.playbackParameters)
         assertFalse(wrapper.isLoading)
     }
