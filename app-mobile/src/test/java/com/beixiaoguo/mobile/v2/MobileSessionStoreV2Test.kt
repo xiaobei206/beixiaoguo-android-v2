@@ -67,9 +67,10 @@ class MobileSessionStoreV2Test {
 
     @Test
     fun flushReturnsFalseWhenDestinationCannotBeWritten() = runBlocking {
-        val directoryAsFile = tempFolder.newFolder("not-a-regular-file")
+        val parentThatIsAFile = tempFolder.newFile("not-a-directory")
+        val impossibleDestination = File(parentThatIsAFile, "session.json")
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val store = MobileSessionStoreV2(directoryAsFile, scope, debounceMs = 0L)
+        val store = MobileSessionStoreV2(impossibleDestination, scope, debounceMs = 0L)
         store.restorePhase = SessionRestorePhaseV2.READY
 
         assertFalse(store.flushNow(MobileSessionV2(tab = AppTab.RANK)))
