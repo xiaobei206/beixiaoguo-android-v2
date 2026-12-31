@@ -34,6 +34,7 @@ object DebugCrashRecorderV2 {
     private const val EXIT_FILE = "system-exits.log"
     private const val CRASH_FILE = "crash-latest.txt"
     private const val PLAYER_STATE_FILE = "player-last-state.txt"
+    private const val PLAYBACK_PROGRESS_FILE = "playback-progress.txt"
     private const val PREVIOUS_PLAYER_STATE_FILE = "previous-session-player-state.log"
     private const val EXIT_MARKER_FILE = "last-imported-exit-ms.txt"
     private const val MAX_EVENT_BYTES = 512 * 1024L
@@ -52,6 +53,8 @@ object DebugCrashRecorderV2 {
     @Volatile private var appContext: Context? = null
     @Volatile private var previousHandler: Thread.UncaughtExceptionHandler? = null
     @Volatile private var latestPlayerSnapshot = "No player snapshot has been recorded."
+    @Volatile private var latestPlaybackProgress = "No playback progress has been recorded."
+    @Volatile private var lastProgressPersistElapsedMs = 0L
     @Volatile private var crashHandlerInstalled = false
 
     private val urlPattern = Regex("(?i)\\bhttps?://[^\\s\\\"'<>]+")
@@ -82,6 +85,14 @@ object DebugCrashRecorderV2 {
                     ?: "No player snapshot has been recorded."
             }
 
+            runCatching {
+                latestPlaybackProgress = File(directory(app), PLAYBACK_PROGRESS_FILE)
+                    .takeIf { it.isFile }
+                    ?.readText(StandardCharsets.UTF_8)
+                    ?.take(1_000)
+                    ?.ifBlank { "No playback progress has been recorded." }
+                    ?: "No playback progress has been recorded."
+            }
             enabled = true
             record(
                 "app.start",
@@ -154,6 +165,29 @@ object DebugCrashRecorderV2 {
         val safe = sanitizeForLog(snapshot).take(8_000)
         latestPlayerSnapshot = safe
         runCatching { writeAtomic(File(directory(app), PLAYER_STATE_FILE), safe + "\n", durable = false) }
+    }
+
+    /**
+     * Called from the existing position ticker. The in-memory value follows playback closely for
+     * Java crashes; disk is updated at most every five seconds for native process termination.
+     */
+    fun updatePlaybackProgress(positionMs: Long, bufferedPositionMs: Long, durationMs: Long, codec: String) {
+        if (!enabled) return
+        val safe = sanitizeForLog(
+            "positionMs=${positionMs.coerceAtLeast(0L)}; " +
+                "bufferedPositionMs=${bufferedPositionMs.coerceAtLeast(0L)}; " +
+                "durationMs=${durationMs.coerceAtLeast(0L)}; codec=${codec.take(120)}",
+        )
+        latestPlaybackProgress = safe
+        val now = SystemClock.elapsedRealtime()
+        val previous = lastProgressPersistElapsedMs
+        if (previous == 0L || now - previous >= 5_000L) {
+            lastProgressPersistElapsedMs = now
+            val app = appContext ?: return
+            runCatching {
+                writeAtomic(File(directory(app), PLAYBACK_PROGRESS_FILE), safe + "\n", durable = false)
+            }
+        }
     }
 
     internal fun sanitizeForLog(value: String): String {
@@ -282,6 +316,13 @@ object DebugCrashRecorderV2 {
                             ?: "unavailable"
                     }.getOrDefault("unavailable").let(::sanitizeForLog),
                 )
+                appendLine("lastPersistedPlaybackProgress:")
+                appendLine(
+                    runCatching {
+                        File(dir, PLAYBACK_PROGRESS_FILE).takeIf { it.isFile }?.readText(StandardCharsets.UTF_8)
+                            ?: "unavailable"
+                    }.getOrDefault("unavailable").let(::sanitizeForLog),
+                )
                 appendLine("nativeOrAnrTrace:")
                 val trace = readTrace(exit)
                 appendLine(if (trace.isBlank()) "[No system trace exposed for this exit]" else sanitizeForLog(trace))
@@ -353,6 +394,9 @@ object DebugCrashRecorderV2 {
             appendLine()
             appendLine("===== LAST PLAYER SNAPSHOT =====")
             appendLine(latestPlayerSnapshot)
+            appendLine()
+            appendLine("===== LAST PLAYBACK PROGRESS =====")
+            appendLine(latestPlaybackProgress)
             appendLine()
             appendLine("===== UNCAUGHT EXCEPTION =====")
             val writer = StringWriter()
