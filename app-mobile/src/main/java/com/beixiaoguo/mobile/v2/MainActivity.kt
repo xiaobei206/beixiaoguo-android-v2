@@ -228,8 +228,12 @@ class MainActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             feedViewModel.fullscreenPlayback.collect { session ->
-                if (activityStarted && session != null) connectMediaSessionIfNeeded()
-                else if (session == null) disconnectMediaSession()
+                val interactive = (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
+                if (session != null && (activityStarted || !interactive)) {
+                    connectMediaSessionIfNeeded(allowWhenStopped = !interactive)
+                } else if (session == null) {
+                    disconnectMediaSession()
+                }
             }
         }
         lifecycleScope.launch { checkForUpdates(manual = false) }
@@ -293,6 +297,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        val changingConfig = isChangingConfigurations
         activityStarted = false
         followUpScanJob?.cancel()
         followUpScanJob = null
@@ -303,36 +308,47 @@ class MainActivity : ComponentActivity() {
         stopHandoffNetwork()
         stopDiagnosticReceiver()
         stopNetworkProfileTracking()
-        disconnectMediaSession()
-        super.onStop()
         val app = application as BeixiaoguoMobileApp
         val feed = feedViewModel
         val interactive = (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
         val inFullscreen = feed?.hasActiveOrPendingFullscreen() == true
-        if (!isInPictureInPictureMode) {
+        val keepMediaSession = changingConfig || isInPictureInPictureMode || (!interactive && inFullscreen)
+        if (!keepMediaSession) {
+            disconnectMediaSession()
+        } else if (!interactive && inFullscreen) {
+            // Bind before background restrictions apply. If playback is still resolving, the collector
+            // above will connect again when the fullscreen session becomes available.
+            connectMediaSessionIfNeeded(allowWhenStopped = true)
+        }
+        super.onStop()
+        if (!isInPictureInPictureMode && !changingConfig) {
             when {
                 !interactive && inFullscreen -> Unit
                 inFullscreen -> feed?.onFullscreenBackgrounded()
                 else -> playerViewModel?.pauseForBackground()
             }
         }
-        val sessionSnapshot = if (app.sessionStore.canPersistNow()) currentSessionProvider?.invoke() else null
-        if (feed != null) {
-            feed.flushLibraryAndSessionForBackground(app.sessionStore, sessionSnapshot, app.followUpStore)
-        } else {
-            lifecycleScope.launch(Dispatchers.IO) {
-                runCatching { app.flushLibrary() }
-                if (sessionSnapshot != null) runCatching { app.sessionStore.flushNow(sessionSnapshot) }
+        // A configuration teardown must not race the new Activity's RESTORING session-store phase.
+        if (!changingConfig) {
+            val sessionSnapshot = if (app.sessionStore.canPersistNow()) currentSessionProvider?.invoke() else null
+            if (feed != null) {
+                feed.flushLibraryAndSessionForBackground(app.sessionStore, sessionSnapshot, app.followUpStore)
+            } else {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    runCatching { app.flushLibrary() }
+                    if (sessionSnapshot != null) runCatching { app.sessionStore.flushNow(sessionSnapshot) }
+                }
             }
         }
     }
 
     override fun onDestroy() {
+        val changingConfig = isChangingConfigurations
         currentSessionProvider = null
         activityStarted = false
         disconnectMediaSession()
         val app = application as BeixiaoguoMobileApp
-        if (app.mediaNavigationDelegate === feedViewModel) app.mediaNavigationDelegate = null
+        if (!changingConfig && app.mediaNavigationDelegate === feedViewModel) app.mediaNavigationDelegate = null
         super.onDestroy()
     }
 
@@ -372,8 +388,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun connectMediaSessionIfNeeded() {
-        if (!activityStarted || mediaControllerFuture != null) return
+    private fun connectMediaSessionIfNeeded(allowWhenStopped: Boolean = false) {
+        if ((!activityStarted && !allowWhenStopped) || mediaControllerFuture != null) return
         val token = SessionToken(this, ComponentName(this, PlaybackServiceV2::class.java))
         mediaControllerFuture = MediaController.Builder(this, token).buildAsync()
     }
