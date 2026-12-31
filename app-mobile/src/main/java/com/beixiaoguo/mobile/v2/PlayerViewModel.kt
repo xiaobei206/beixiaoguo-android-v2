@@ -293,8 +293,11 @@ class PlayerViewModel(
             }
             replacement.inheritCacheScopeFrom(current)
             fallbackAttemptedKey = null
+            // Re-check at commit time: the user may pause or background the app while Core
+            // resolves the replacement. A stale true intent must not restart playback afterward.
+            val resumePlayback = shouldAutoPlay && pool.activeSlot.player.playWhenReady
             pool.stopActiveIfBound(key)
-            startActive(key, replacement, resumePosition, autoPlay = shouldAutoPlay)
+            startActive(key, replacement, resumePosition, autoPlay = resumePlayback)
             onActiveMediaReplaced?.invoke(key, replacement)
             if (oldStreamId != replacement.streamId) runCatching { releaseMediaStream(oldStreamId) }
         }
@@ -339,13 +342,16 @@ class PlayerViewModel(
                     return@launch
                 }
                 fallback.inheritCacheScopeFrom(previous)
+                // Do not restart sound if the user paused or the app went to background while
+                // the fallback stream was being prepared.
+                val resumePlayback = shouldAutoPlay && pool.activeSlot.player.playWhenReady
                 pool.stopActiveIfBound(key)
                 startActive(
                     key,
                     fallback,
                     resumePosition,
                     resetFallbackBudget = false,
-                    autoPlay = shouldAutoPlay,
+                    autoPlay = resumePlayback,
                 )
                 onActiveMediaReplaced?.invoke(key, fallback)
                 if (oldStreamId != fallback.streamId) runCatching { releaseMediaStream(oldStreamId) }
