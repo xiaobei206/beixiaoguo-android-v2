@@ -1663,6 +1663,12 @@ class FeedViewModel(
     private fun onActiveMediaReplaced(key: String, replacement: PreparedMediaStream) {
         val session = mutableFullscreenPlayback.value
         if (session != null && session.logicalKey == key) {
+            if (appInBackground && resumeFullscreenOnReturn &&
+                (backgroundPausedStreamId.isBlank() || backgroundPausedStreamId == session.media.streamId)
+            ) {
+                // Follow the active logical session when a stream is replaced in the background.
+                backgroundPausedStreamId = replacement.streamId
+            }
             if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
             val updated = session.copy(media = replacement)
             mutableFullscreenPlayback.value = updated

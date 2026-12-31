@@ -134,7 +134,7 @@ object DebugCrashRecorderV2 {
         }
     }
 
-    /** Breadcrumbs are best-effort and bounded; durable=true forces the write to storage. */
+    /** Breadcrumbs are memory-first and bounded; durable=true fsyncs on the serial background writer. */
     fun record(event: String, detail: String = "", durable: Boolean = false) {
         if (!enabled) return
         val app = appContext ?: return
@@ -149,16 +149,26 @@ object DebugCrashRecorderV2 {
             recentEvents.addLast(line)
             while (recentEvents.size > MAX_RECENT_EVENTS) recentEvents.removeFirst()
         }
+        // File writes and durable fsyncs run on the same serial worker as state snapshots. The
+        // recentEvents ring above remains synchronous/in-memory for crash-dump capture.
+        val eventFile = File(File(app.filesDir, DIRECTORY_NAME), EVENT_FILE)
+        val payload = "$line\n"
         runCatching {
-            appendRotating(
-                File(directory(app), EVENT_FILE),
-                "$line\n",
-                MAX_EVENT_BYTES,
-                backupCount = 3,
-                durable = durable,
-            )
+            snapshotIoExecutor.execute {
+                runCatching {
+                    appendRotating(
+                        eventFile,
+                        payload,
+                        MAX_EVENT_BYTES,
+                        backupCount = 3,
+                        durable = durable,
+                    )
+                }.onFailure { error ->
+                    runCatching { Log.w(TAG, "Unable to append diagnostic breadcrumb: ${error.javaClass.simpleName}") }
+                }
+            }
         }.onFailure { error ->
-            runCatching { Log.w(TAG, "Unable to append diagnostic breadcrumb: ${error.javaClass.simpleName}") }
+            runCatching { Log.w(TAG, "Unable to queue diagnostic breadcrumb: ${error.javaClass.simpleName}") }
         }
     }
 

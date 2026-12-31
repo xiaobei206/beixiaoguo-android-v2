@@ -57,6 +57,10 @@ class PlaybackServiceV2 : MediaSessionService() {
      *   if (session?.player?.playWhenReady != true) stopSelf()
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
+        // The MediaSession wrapper intentionally ignores external controls when no fullscreen
+        // delegate is active. Pause the real pool as a final safety net if Activity teardown
+        // has already cleared that delegate.
+        runCatching { (application as? BeixiaoguoMobileApp)?.playerPool?.pauseAll() }
         session?.player?.pause()
         stopSelf()
     }

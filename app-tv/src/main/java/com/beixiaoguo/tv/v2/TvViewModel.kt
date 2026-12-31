@@ -106,6 +106,8 @@ class TvViewModel(
     private var mediaChangeJob: Job? = null
     private var playGeneration: Long = 0L
     private var activeTextureView: TextureView? = null
+    @Volatile private var appInBackground = false
+    private var secondaryShelvesReloadJob: Job? = null
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val seamlessQueueHolder = lazy(LazyThreadSafetyMode.NONE) {
         SeamlessEpisodeQueueController(
@@ -227,7 +229,14 @@ class TvViewModel(
             val today = SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date())
             val releases = runCatching { catalog.newReleasePage(today).items }.getOrDefault(emptyList())
                 .filterNot { it.hardKey in ignored }
-            mutableState.value = mutableState.value.copy(rankCards = ranking, newReleaseCards = releases)
+            // Re-check immediately before publishing: a concurrent "not interested" action may
+            // complete while either network request above is still in flight.
+            val latestIgnored = libraryStore.notInterestedWorkIds.value
+            val current = mutableState.value
+            mutableState.value = current.copy(
+                rankCards = ranking.filterNot { it.hardKey in latestIgnored },
+                newReleaseCards = releases.filterNot { it.hardKey in latestIgnored },
+            )
         }
         viewModelScope.launch {
             awaitLibraryReady()
@@ -270,6 +279,7 @@ class TvViewModel(
                     return@launch
                 }
                 applyPage(page, append = false)
+                reloadSecondaryShelvesIfEmpty()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -282,6 +292,33 @@ class TvViewModel(
                     )
                 }
             }
+        }
+    }
+
+    private fun reloadSecondaryShelvesIfEmpty() {
+        if (mutableState.value.rankCards.isNotEmpty() && mutableState.value.newReleaseCards.isNotEmpty()) return
+        if (secondaryShelvesReloadJob?.isActive == true) return
+        secondaryShelvesReloadJob = viewModelScope.launch {
+            awaitLibraryReady()
+            val ignored = libraryStore.notInterestedWorkIds.value
+            val current = mutableState.value
+            val ranking = current.rankCards.ifEmpty {
+                runCatching { catalog.shortRankPage("all", "").items }.getOrDefault(emptyList())
+                    .filterNot { it.hardKey in ignored }
+            }
+            val today = SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date())
+            val releases = current.newReleaseCards.ifEmpty {
+                runCatching { catalog.newReleasePage(today).items }.getOrDefault(emptyList())
+                    .filterNot { it.hardKey in ignored }
+            }
+            // Re-filter at commit time too, so a simultaneous "not interested" action cannot be
+            // undone by a slower refresh response.
+            val latestIgnored = libraryStore.notInterestedWorkIds.value
+            val latestState = mutableState.value
+            mutableState.value = latestState.copy(
+                rankCards = latestState.rankCards.ifEmpty { ranking }.filterNot { it.hardKey in latestIgnored },
+                newReleaseCards = latestState.newReleaseCards.ifEmpty { releases }.filterNot { it.hardKey in latestIgnored },
+            )
         }
     }
 
@@ -569,12 +606,15 @@ class TvViewModel(
                 currentPlayerKey = key
                 autoNextHandledKey = ""
                 fallbackAttemptedStreamId = null
+                // A request still resolving when the TV app is backgrounded must not start audio.
+                val autoPlay = !appInBackground
                 mutableState.value = mutableState.value.copy(
+                    playing = autoPlay,
                     availableVariants = media.variants.map { it.label },
                     selectedVariantLabel = media.variantLabel,
                 )
                 activeTextureView?.let { pool.bindTextureForKey(key, it) }
-                pool.startActive(key, media, mutableState.value.speed, resumePositionMs)
+                pool.startActive(key, media, mutableState.value.speed, resumePositionMs, autoPlay = autoPlay)
                 activeTextureView?.let { pool.bindTextureForKey(key, it) }
                 val activePlayer = pool.activeSlot.player
                 playback.publishPosition(
@@ -587,13 +627,13 @@ class TvViewModel(
                 )
                 playback.updateUiState {
                     it.copy(
-                        status = PlaybackStatus.PLAYING,
+                        status = if (autoPlay) PlaybackStatus.PLAYING else PlaybackStatus.PAUSED,
                         workId = detail.card.id,
                         workTitle = detail.card.title,
                         episodeId = episode.id,
                         episodeTitle = episode.title,
                         episodeIndex = index,
-                        isPlaying = true,
+                        isPlaying = autoPlay,
                         dualCoreActive = false,
                         variantTitle = media.variantLabel,
                         decoderName = media.codec,
@@ -670,10 +710,10 @@ class TvViewModel(
         seamlessQueue.cancelPendingQueue()
         mediaChangeJob?.cancel()
         val token = ++playGeneration
+        val shouldAutoPlay = pool.activeSlot.player.playWhenReady
         mediaChangeJob = viewModelScope.launch {
             var resolved: PreparedMediaStream? = null
             try {
-                val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
                 val quality = target.definition.ifBlank { target.quality }
                 val codecs = target.codec.takeIf { it.isNotBlank() }?.let(::listOf)
                 val replacement = playback.prepareEpisodePreferred(
@@ -702,25 +742,29 @@ class TvViewModel(
                     return@launch
                 }
                 replacement.inheritCacheScopeFrom(oldMedia)
+                // Read the position after Core resolves the new stream; never rewind by network latency.
+                val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
+                val resumePlayback = shouldAutoPlay && !appInBackground && pool.activeSlot.player.playWhenReady
                 pool.stopActiveIfBound(key)
                 currentMedia = replacement
                 activeTextureView?.let { pool.bindTextureForKey(key, it) }
-                pool.startActive(key, replacement, mutableState.value.speed, resumePosition)
+                pool.startActive(key, replacement, mutableState.value.speed, resumePosition, autoPlay = resumePlayback)
                 mutableState.value = mutableState.value.copy(
+                    playing = resumePlayback,
                     availableVariants = replacement.variants.map { it.label },
                     selectedVariantLabel = replacement.variantLabel,
                     playbackError = "",
                 )
                 playback.updateUiState {
                     it.copy(
-                        status = PlaybackStatus.PLAYING,
+                        status = if (resumePlayback) PlaybackStatus.PLAYING else PlaybackStatus.PAUSED,
                         episodeId = replacement.episodeId,
                         variantTitle = replacement.variantLabel,
                         decoderName = replacement.codec,
                         videoWidth = replacement.width,
                         videoHeight = replacement.height,
                         availableVariants = replacement.variants.map { variant -> variant.label },
-                        isPlaying = true,
+                        isPlaying = resumePlayback,
                         errorMessage = "",
                     )
                 }
@@ -760,6 +804,7 @@ class TvViewModel(
         val detail = mutableState.value.detail ?: return
         mediaChangeJob?.cancel()
         val token = ++playGeneration
+        val shouldAutoPlay = pool.activeSlot.player.playWhenReady
         fallbackAttemptedStreamId = oldMedia.streamId
         fallbackInProgressStreamId = oldMedia.streamId
         seamlessQueue.cancelPendingQueue()
@@ -767,7 +812,6 @@ class TvViewModel(
         mediaChangeJob = viewModelScope.launch {
             var resolved: PreparedMediaStream? = null
             try {
-                val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
                 val quality = oldMedia.definition
                 val fallback = playback.prepareEpisodePreferred(
                     episodeId = oldMedia.episodeId,
@@ -790,25 +834,28 @@ class TvViewModel(
                     return@launch
                 }
                 fallback.inheritCacheScopeFrom(oldMedia)
+                val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
+                val resumePlayback = shouldAutoPlay && !appInBackground && pool.activeSlot.player.playWhenReady
                 pool.stopActiveIfBound(key)
                 currentMedia = fallback
                 activeTextureView?.let { pool.bindTextureForKey(key, it) }
-                pool.startActive(key, fallback, mutableState.value.speed, resumePosition)
+                pool.startActive(key, fallback, mutableState.value.speed, resumePosition, autoPlay = resumePlayback)
                 mutableState.value = mutableState.value.copy(
+                    playing = resumePlayback,
                     availableVariants = fallback.variants.map { it.label },
                     selectedVariantLabel = fallback.variantLabel,
                     playbackError = "",
                 )
                 playback.updateUiState {
                     it.copy(
-                        status = PlaybackStatus.PLAYING,
+                        status = if (resumePlayback) PlaybackStatus.PLAYING else PlaybackStatus.PAUSED,
                         episodeId = fallback.episodeId,
                         variantTitle = fallback.variantLabel,
                         decoderName = fallback.codec,
                         videoWidth = fallback.width,
                         videoHeight = fallback.height,
                         availableVariants = fallback.variants.map { variant -> variant.label },
-                        isPlaying = true,
+                        isPlaying = resumePlayback,
                         errorMessage = "",
                     )
                 }
@@ -962,8 +1009,8 @@ class TvViewModel(
     }
 
     fun togglePlayback() {
-        pool.pauseOrResume()
-        mutableState.value = mutableState.value.copy(playing = pool.activeSlot.player.isPlaying)
+        val willPlay = pool.pauseOrResume()
+        mutableState.value = mutableState.value.copy(playing = willPlay)
     }
 
     fun setSpeed(speed: Float) {
@@ -1057,6 +1104,7 @@ class TvViewModel(
     }
 
     fun flushLibraryForBackground() {
+        appInBackground = true
         pool.pauseAll()
         viewModelScope.launch {
             runCatching {
@@ -1065,6 +1113,10 @@ class TvViewModel(
                 libraryStore.flushNow()
             }
         }
+    }
+
+    fun onAppReturnedToForeground() {
+        appInBackground = false
     }
 
     fun playNext() {

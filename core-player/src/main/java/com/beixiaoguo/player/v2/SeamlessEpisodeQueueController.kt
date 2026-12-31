@@ -166,7 +166,9 @@ class SeamlessEpisodeQueueController(
                             nextLogicalKey,
                             speed,
                             requireReady = true,
-                            requireFirstFrame = pool.playbackLabStore.activeConfig.relayPrerenderFirstFrame,
+                            // Screen-off audio produces no rendered frames; once the active episode ended,
+                            // a READY warmup slot can still be safely promoted without cold-starting again.
+                            requireFirstFrame = !ended && pool.playbackLabStore.activeConfig.relayPrerenderFirstFrame,
                         )
                         if (!promoted) {
                             if (!ended) {

@@ -274,7 +274,6 @@ class PlayerViewModel(
         val token = ++replacementGeneration
         val shouldAutoPlay = pool.activeSlot.player.playWhenReady
         mediaReplacementJob = viewModelScope.launch {
-            val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
             val quality = target.definition.ifBlank { target.quality }
             val codecs = target.codec.takeIf { it.isNotBlank() }?.let(::listOf)
             val replacement = try {
@@ -296,6 +295,8 @@ class PlayerViewModel(
             // Re-check at commit time: the user may pause or background the app while Core
             // resolves the replacement. A stale true intent must not restart playback afterward.
             val resumePlayback = shouldAutoPlay && pool.activeSlot.player.playWhenReady
+            // Resolve may take seconds; sample immediately before swapping to avoid jumping backward.
+            val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
             pool.stopActiveIfBound(key)
             startActive(key, replacement, resumePosition, autoPlay = resumePlayback)
             onActiveMediaReplaced?.invoke(key, replacement)
@@ -325,7 +326,6 @@ class PlayerViewModel(
         fallbackInProgressKey = key
         mediaReplacementJob = viewModelScope.launch {
             try {
-                val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
                 val quality = previous.definition
                 val fallback = prepareEpisodePreferred(
                     episodeId = episodeId,
@@ -343,7 +343,8 @@ class PlayerViewModel(
                 }
                 fallback.inheritCacheScopeFrom(previous)
                 // Do not restart sound if the user paused or the app went to background while
-                // the fallback stream was being prepared.
+                // the fallback stream was being prepared. Also sample position after resolution.
+                val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
                 val resumePlayback = shouldAutoPlay && pool.activeSlot.player.playWhenReady
                 pool.stopActiveIfBound(key)
                 startActive(
@@ -370,10 +371,15 @@ class PlayerViewModel(
     private fun String.isAvcCodec(): Boolean = lowercase() in setOf("h264", "avc", "avc1")
 
     fun togglePlayback() {
-        val wasPlaying = pool.activeSlot.player.isPlaying
-        pool.pauseOrResume()
+        val willPlay = pool.pauseOrResume()
+        val playerState = pool.activeSlot.player.playbackState
+        val nextStatus = when {
+            !willPlay -> PlaybackStatus.PAUSED
+            playerState == androidx.media3.common.Player.STATE_BUFFERING -> PlaybackStatus.BUFFERING
+            else -> PlaybackStatus.PLAYING
+        }
         playback.updateUiState {
-            it.copy(status = if (wasPlaying) PlaybackStatus.PAUSED else PlaybackStatus.PLAYING, isPlaying = !wasPlaying)
+            it.copy(status = nextStatus, isPlaying = pool.activeSlot.player.isPlaying)
         }
     }
 

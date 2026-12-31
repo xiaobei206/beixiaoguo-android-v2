@@ -474,6 +474,11 @@ fun FullscreenPlayerScreenV2(
     // Once a user manually rotates, keep the fullscreen Surface stable instead of repeatedly
     // handing ownership back and forth between the feed TextureView and fullscreen TextureView.
     var manualRotationUsed by remember { mutableStateOf(false) }
+    // Automatic orientation changes and PiP also hand ownership to the fullscreen surface.
+    // Keep that decision sticky after returning to portrait/fullscreen to avoid a surface swap.
+    LaunchedEffect(isLandscape, inPip) {
+        if (isLandscape || inPip) manualRotationUsed = true
+    }
     // Never reuse the underlying Feed surface in PiP so the floating window stays full-bleed.
     val useUnderlyingFeedSurface = session.seamlessFromFeed && !manualRotationUsed && !isLandscape && !isTablet && !inPip &&
         playbackLabState.activeConfig.transitionModeId != com.beixiaoguo.player.v2.EpisodeTransitionMode.DUAL_RELAY.id

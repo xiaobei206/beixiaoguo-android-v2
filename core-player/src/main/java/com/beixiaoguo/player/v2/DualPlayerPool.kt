@@ -58,6 +58,13 @@ data class PlayerPoolSnapshot(
     val lastSwitchLatencyMs: Long? = null,
 )
 
+/** True when the toggle button should pause the current playback request. */
+internal fun shouldPausePlayerForToggleV2(
+    isPlaying: Boolean,
+    playWhenReady: Boolean,
+    playbackState: Int,
+): Boolean = isPlaying || (playWhenReady && playbackState == Player.STATE_BUFFERING)
+
 object Media3CodecCapabilitiesV2 {
     @Volatile private var cachedOptionsJson: String? = null
 
@@ -784,20 +791,27 @@ class DualPlayerPool(
         publishSnapshot()
     }
 
-    fun pauseOrResume() {
+    /** Returns true when playback is requested to play/buffer, false when paused. */
+    fun pauseOrResume(): Boolean {
         val player = activeSlot.player
+        val shouldPause = shouldPausePlayerForToggleV2(
+            isPlaying = player.isPlaying,
+            playWhenReady = player.playWhenReady,
+            playbackState = player.playbackState,
+        )
         DebugCrashRecorderV2.record(
             "player.pause_or_resume",
-            "slot=${activeSlot.id}; beforePlaying=${player.isPlaying}; state=${player.playbackState}; positionMs=${player.currentPosition.coerceAtLeast(0L)}",
+            "slot=${activeSlot.id}; beforePlaying=${player.isPlaying}; playWhenReady=${player.playWhenReady}; state=${player.playbackState}; positionMs=${player.currentPosition.coerceAtLeast(0L)}",
             durable = true,
         )
-        if (player.isPlaying) {
+        if (shouldPause) {
             player.pause()
         } else {
             if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
             player.play()
         }
         publishSnapshot()
+        return !shouldPause
     }
 
     fun setSpeed(speed: Float) {
