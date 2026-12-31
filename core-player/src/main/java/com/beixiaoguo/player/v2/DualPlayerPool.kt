@@ -242,8 +242,11 @@ class DualPlayerPool(
         playbackLabStore.setNetworkMode(isWifi)
     }
 
-    fun updateFeedCacheWindow(keepWorkIds: Set<String>, unlimitedBack: Boolean) =
-        mediaCache.setFeedWindow(keepWorkIds, unlimitedBack)
+    fun updateFeedCacheWindow(keepWorkIds: Set<String>, unlimitedBack: Boolean) {
+        // Queue a stable copy so trimming runs off-main and in FIFO order with episode changes.
+        val keepIds = keepWorkIds.toSet()
+        cacheWindowOps.trySend { mediaCache.setFeedWindow(keepIds, unlimitedBack) }
+    }
 
     fun retainCrossSeasonCacheWorkId(anchorWorkId: String, nextSeasonWorkId: String) {
         cacheWindowOps.trySend { mediaCache.setCrossSeasonWorkId(anchorWorkId, nextSeasonWorkId) }
