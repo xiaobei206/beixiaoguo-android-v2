@@ -13,7 +13,7 @@ class CoreCatalogV2(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val detailTtlMs: Long = DEFAULT_DETAIL_TTL_MS,
     private val maxCachedDetails: Int = DEFAULT_MAX_CACHED_DETAILS,
-) {
+) : FollowUpCatalogSourceV2 {
     private data class CachedDetail(val detail: WorkDetailV2, val cachedAtMs: Long)
     private data class LockEntry(val mutex: Mutex = Mutex(), val users: AtomicInteger = AtomicInteger(0))
     private val cacheLock = Any()
@@ -30,7 +30,7 @@ class CoreCatalogV2(
         return CatalogPayloadParserV2.parseCatalogPage(gateway.discoverCatalog(channel, cursor))
     }
 
-    suspend fun searchPage(query: String, cursor: String = "", pageSize: Int = 20): CatalogPageV2 {
+    override suspend fun searchPage(query: String, cursor: String, pageSize: Int): CatalogPageV2 {
         val normalized = query.trim()
         if (normalized.isEmpty()) return CatalogPageV2(emptyList())
         require(normalized.length <= 256) { "Search text is too long." }
@@ -56,7 +56,7 @@ class CoreCatalogV2(
         CatalogPayloadParserV2.parseCatalogPage(gateway.shortRank(content, board, cursor))
 
     /** Typed release-calendar page from the pinned ABI v2 NewReleases operation. */
-    suspend fun newReleasePage(date: String, cursor: String = ""): CatalogPageV2 =
+    override suspend fun newReleasePage(date: String, cursor: String): CatalogPageV2 =
         CatalogPayloadParserV2.parseCatalogPage(gateway.newReleases(date, cursor))
 
     suspend fun hotSearchJson(): String = gateway.hotSearch()
@@ -76,12 +76,12 @@ class CoreCatalogV2(
         return gateway.getSeriesDetail(seriesId)
     }
 
-    suspend fun getSeriesSeasons(seriesId: String): List<SeriesSeasonV2> {
+    override suspend fun getSeriesSeasons(seriesId: String): List<SeriesSeasonV2> {
         require(seriesId.isNotBlank()) { "seriesId must not be blank." }
         return CatalogPayloadParserV2.parseSeriesSeasons(gateway.seriesSeasons(seriesId))
     }
 
-    suspend fun getSeriesDetailModel(card: WorkCardV2, forceRefresh: Boolean = false): WorkDetailV2 {
+    override suspend fun getSeriesDetailModel(card: WorkCardV2, forceRefresh: Boolean): WorkDetailV2 {
         require(card.id.isNotBlank()) { "seriesId must not be blank." }
         val key = card.hardKey
         val entry = detailLocks.compute(key) { _, existing ->

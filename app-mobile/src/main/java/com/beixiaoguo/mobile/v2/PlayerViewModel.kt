@@ -167,12 +167,13 @@ class PlayerViewModel(
         media: PreparedMediaStream,
         resumePositionMs: Long = 0L,
         resetFallbackBudget: Boolean = true,
+        autoPlay: Boolean = true,
     ) {
         val alreadyBound = pool.isActiveBinding(key, media.streamId)
         if (resetFallbackBudget && !alreadyBound &&
             !media.codec.isAvcCodec() && fallbackInProgressKey != key
         ) fallbackAttemptedKey = null
-        pool.startActive(key, media, speed = currentSpeed, startPositionMs = resumePositionMs)
+        pool.startActive(key, media, speed = currentSpeed, startPositionMs = resumePositionMs, autoPlay = autoPlay)
         val activePlayer = pool.activeSlot.player
         val initialPositionMs = if (alreadyBound) activePlayer.currentPosition.coerceAtLeast(0L)
             else resumePositionMs.coerceAtLeast(0L)
@@ -186,14 +187,14 @@ class PlayerViewModel(
         )
         playback.updateUiState {
             it.copy(
-                status = PlaybackStatus.PLAYING,
+                status = if (autoPlay) PlaybackStatus.PLAYING else PlaybackStatus.PAUSED,
                 episodeId = media.episodeId,
                 variantTitle = media.variantLabel,
                 decoderName = media.codec,
                 videoWidth = media.width,
                 videoHeight = media.height,
                 availableVariants = media.variants.map { it.label },
-                isPlaying = true,
+                isPlaying = autoPlay,
                 errorMessage = "",
             )
         }

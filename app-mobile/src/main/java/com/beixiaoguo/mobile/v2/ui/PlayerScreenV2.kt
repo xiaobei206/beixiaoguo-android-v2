@@ -90,6 +90,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -131,6 +132,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
@@ -251,6 +260,8 @@ fun FullscreenPlayerScreenV2(
     onOpenSeries: () -> Unit = {},
     onCheckUpdate: () -> Unit = {},
     watchedEpisodeIndices: Set<Int> = emptySet(),
+    inPip: Boolean = false,
+    onEnterPip: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val screenConfiguration = androidx.compose.ui.platform.LocalConfiguration.current
@@ -353,7 +364,20 @@ fun FullscreenPlayerScreenV2(
         val active = discoveryNetwork
         onDispose { active?.close() }
     }
-    BackHandler(enabled = episodesVisible && isTablet) { episodesVisible = false }
+    BackHandler(enabled = !inPip && episodesVisible && isTablet) { episodesVisible = false }
+    LaunchedEffect(inPip) {
+        if (inPip) {
+            brightness = 1f
+            controlsVisible = false
+            episodesVisible = false
+            moreMenuExpanded = false
+            compactSpeedMenuVisible = false
+            handoffDialogVisible = false
+            searchDialogVisible = false
+            diagnosticsVisible = false
+            statsVisible = false
+        }
+    }
 
     val sendHandoff: (HandoffDeviceV2) -> Unit = { target ->
         val network = activeHandoffNetwork
@@ -446,9 +470,10 @@ fun FullscreenPlayerScreenV2(
     }
     DisposableEffect(rotationPolicy) { onDispose { rotationPolicy?.close() } }
     var fullscreenTexture by remember { mutableStateOf<TextureView?>(null) }
-    val useUnderlyingFeedSurface = session.seamlessFromFeed && !isLandscape && !isTablet &&
+    // Never reuse the underlying Feed surface in PiP so the floating window stays full-bleed.
+    val useUnderlyingFeedSurface = session.seamlessFromFeed && !isLandscape && !isTablet && !inPip &&
         playbackLabState.activeConfig.transitionModeId != com.beixiaoguo.player.v2.EpisodeTransitionMode.DUAL_RELAY.id
-    val hideSystemBars = isLandscape || (isTablet && !episodesVisible)
+    val hideSystemBars = isLandscape || inPip || (isTablet && !episodesVisible)
     var episodeSwipeOffset by remember(session.media.streamId) { mutableStateOf(0f) }
     var episodeSwipeAnimJob by remember(session.media.streamId) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     DisposableEffect(session.media.streamId) {
@@ -575,8 +600,30 @@ fun FullscreenPlayerScreenV2(
         }
     }
 
+    val keyboardFocus = remember { FocusRequester() }
+    LaunchedEffect(searchDialogVisible, inPip) {
+        if (!searchDialogVisible && !inPip) runCatching { keyboardFocus.requestFocus() }
+    }
+
     PlayerTheme {
-    Box(Modifier.fillMaxSize().background(if (useUnderlyingFeedSurface) Color.Transparent else Color.Black)) {
+    Box(
+        Modifier.fillMaxSize()
+            .background(if (useUnderlyingFeedSurface) Color.Transparent else Color.Black)
+            .focusRequester(keyboardFocus)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (searchDialogVisible || inPip || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.Spacebar -> { viewModel.toggleFullscreenPlayback(); true }
+                    Key.DirectionLeft -> { viewModel.seekFullscreenBy(-10_000L); true }
+                    Key.DirectionRight -> { viewModel.seekFullscreenBy(10_000L); true }
+                    Key.DirectionUp -> { viewModel.stepEpisode(-1); true }
+                    Key.DirectionDown -> { viewModel.stepEpisode(1); true }
+                    Key.Escape -> { onClose(); true }
+                    else -> false
+                }
+            }
+    ) {
         Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
         val vw = feedState.playerSnapshot.activeVideoWidth.takeIf { it > 0 }
@@ -670,7 +717,7 @@ fun FullscreenPlayerScreenV2(
                 )
             }
         }
-        if (danmakuEnabled && danmaku.isNotEmpty()) {
+        if (!inPip && danmakuEnabled && danmaku.isNotEmpty()) {
             SmoothDanmakuLayer(
                 messages = danmaku,
                 enabled = true,
@@ -681,12 +728,13 @@ fun FullscreenPlayerScreenV2(
                 fontSize = 14.sp,
             )
         }
-        if (brightness < 0.999f) {
+        if (!inPip && brightness < 0.999f) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = ((1f - brightness) * 0.8f).coerceIn(0f, 0.8f))))
         }
-        if (isSeeking) {
+        if (!inPip && isSeeking) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.52f)))
         }
+        if (!inPip) {
         Box(
             Modifier.fillMaxSize()
                 .pointerInput(session.media.streamId, touchLocked) {
@@ -999,7 +1047,8 @@ fun FullscreenPlayerScreenV2(
                     }
                 }
         )
-        if (!playerState.isPlaying && playerState.status != PlaybackStatus.BUFFERING && fullscreenError.isBlank()) {
+        }
+        if (!inPip && !playerState.isPlaying && playerState.status != PlaybackStatus.BUFFERING && fullscreenError.isBlank()) {
             Icon(
                 Icons.Filled.PlayArrow,
                 contentDescription = "已暂停",
@@ -1007,14 +1056,14 @@ fun FullscreenPlayerScreenV2(
                 modifier = Modifier.align(Alignment.Center).size(76.dp),
             )
         }
-        if (isSeeking) SeekPreviewOverlayV2(
+        if (!inPip && isSeeking) SeekPreviewOverlayV2(
             positionMs = seekPreviewMs,
             startPositionMs = seekStartMs,
             bitmap = seekPreviewBitmap,
             durationMs = viewModel.position.value.durationMs.takeIf { it > 0L } ?: session.media.durationMs,
             modifier = Modifier.align(Alignment.Center),
         )
-        if (gestureLabel.isNotBlank()) {
+        if (!inPip && gestureLabel.isNotBlank()) {
             val speedHint = gestureLabel.contains("2×") || gestureLabel.contains("松手锁定") || gestureLabel.contains("松手取消")
             val thresholdPassed = gestureLabel.contains("松手")
             Surface(
@@ -1028,7 +1077,7 @@ fun FullscreenPlayerScreenV2(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
             }
         }
-        if (statsVisible) {
+        if (!inPip && statsVisible) {
             PlaybackStatsOverlayV2(
                 positionFlow = viewModel.position,
                 resolutionFallback = if (vw > 0 && vh > 0) "${vw}×${vh}" else "",
@@ -1043,7 +1092,7 @@ fun FullscreenPlayerScreenV2(
         }
         with(this@Column) {
         AnimatedVisibility(
-            visible = controlsVisible,
+            visible = !inPip && controlsVisible,
             enter = fadeIn(animationSpec = tween(180)),
             exit = fadeOut(animationSpec = tween(220)),
             modifier = Modifier.fillMaxSize(),
@@ -1192,6 +1241,14 @@ fun FullscreenPlayerScreenV2(
                                         trailingIcon = { Switch(checked = danmakuEnabled, onCheckedChange = null) },
                                         onClick = onToggleDanmaku,
                                     )
+                                    if (onEnterPip != null) DropdownMenuItem(
+                                        text = { Text("画中画小窗") },
+                                        leadingIcon = { Icon(Icons.Filled.PictureInPictureAlt, contentDescription = null) },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            onEnterPip()
+                                        },
+                                    )
                                     androidx.compose.material3.HorizontalDivider()
                                     DropdownMenuItem(
                                         text = { Text(if (isFavorite) "取消收藏这部剧" else "收藏这部剧") },
@@ -1310,7 +1367,7 @@ fun FullscreenPlayerScreenV2(
         }
         }
         }
-        if (!isLandscape && !isTablet) {
+        if (!inPip && !isLandscape && !isTablet) {
             if (useUnderlyingFeedSurface) {
                 Box(
                     Modifier.fillMaxWidth().background(Color(0xFF0B0B0D)).navigationBarsPadding()
@@ -1329,14 +1386,14 @@ fun FullscreenPlayerScreenV2(
             }
         }
         }
-        if (handoffDialogVisible) CastHandoffDialogV2(
+        if (!inPip && handoffDialogVisible) CastHandoffDialogV2(
             devices = playHandoffDevices,
             busy = handoffSending,
             status = handoffMessage,
             onSend = sendHandoff,
             onDismiss = { handoffDialogVisible = false },
         )
-        if (searchDialogVisible) SearchInPlayerDialogV2(
+        if (!inPip && searchDialogVisible) SearchInPlayerDialogV2(
             query = searchQuery,
             results = searchResults,
             loading = searchLoading,
@@ -1353,7 +1410,7 @@ fun FullscreenPlayerScreenV2(
             },
             onDismiss = { closePlayerSearch() },
         )
-        if (episodesVisible && isTablet) {
+        if (!inPip && episodesVisible && isTablet) {
             Surface(
                 modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(320.dp)
                     .statusBarsPadding().navigationBarsPadding(),
@@ -1377,7 +1434,7 @@ fun FullscreenPlayerScreenV2(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-        } else if (episodesVisible) {
+        } else if (!inPip && episodesVisible) {
             ModalBottomSheet(
                 onDismissRequest = { episodesVisible = false },
                 containerColor = Color(0xFF17171D),
