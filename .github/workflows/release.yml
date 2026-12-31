@@ -145,6 +145,8 @@ jobs:
           echo "Locking signed release to Core $core_release ($core_sha) from CI run $ANDROID_CI_RUN_ID."
 
       - name: Download and verify exact Core release from CI
+        env:
+          CORE_GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           bash scripts/fetch-core-v2-aar.sh
