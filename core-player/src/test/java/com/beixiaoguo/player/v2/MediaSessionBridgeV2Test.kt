@@ -3,8 +3,10 @@
 package com.beixiaoguo.player.v2
 
 import android.content.Context
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.SimpleBasePlayer
@@ -207,7 +209,71 @@ class MediaSessionBridgeV2Test {
         assertFalse(wrapper.isCommandAvailable(Player.COMMAND_PLAY_PAUSE))
         wrapper.play()
         wrapper.playWhenReady = true
+        wrapper.pause()
+        wrapper.stop()
+        wrapper.seekTo(10_000L)
+        wrapper.setPlaybackSpeed(2f)
+        wrapper.setPlaybackParameters(PlaybackParameters(2f))
         assertEquals(0, stub.playCalls)
+        assertEquals(0, stub.pauseCalls)
+        assertEquals(0L, wrapper.currentPosition)
+        assertEquals(0L, wrapper.bufferedPosition)
+        assertEquals(C.TIME_UNSET, wrapper.duration)
+        assertEquals(PlaybackParameters.DEFAULT, wrapper.playbackParameters)
+        assertFalse(wrapper.isLoading)
+    }
+
+    @Test
+    fun inactiveSessionSuppressesFeedPushEventsAndNotifiesIdleOnFullscreenExit() {
+        val item = MediaItem.Builder().setMediaId("mobile:ep-1")
+            .setUri("http://127.0.0.1:48011/v1/media/capability/secret-exit")
+            .setMediaMetadata(MediaMetadata.Builder().setTitle("短剧丙").build())
+            .build()
+        var fullscreenActive = true
+        val nav = object : MediaSessionNavigationDelegateV2 {
+            override fun hasNextEpisode() = false
+            override fun hasPreviousEpisode() = false
+            override fun stepEpisode(delta: Int) = Unit
+            override fun isFullscreenSessionActive() = fullscreenActive
+        }
+        val stub = StubMediaPlayer(item, playing = true)
+        val wrapper = MediaSessionForwardingPlayerV2(stub) { nav }
+
+        var lastState = Player.STATE_READY
+        var lastIsPlaying = true
+        var lastMetadata: MediaMetadata? = item.mediaMetadata
+        var onEventsCalls = 0
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) { lastState = playbackState }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { lastIsPlaying = isPlaying }
+            override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) { lastMetadata = mediaMetadata }
+            override fun onEvents(player: Player, events: Player.Events) { onEventsCalls++ }
+        }
+        wrapper.addListener(listener)
+
+        // Seamless hand-back to Feed: the underlying player may continue playing, but the
+        // MediaSession-facing player must become idle and clear its metadata immediately.
+        fullscreenActive = false
+        wrapper.notifyNavigationChanged()
+        assertEquals(Player.STATE_IDLE, lastState)
+        assertFalse(lastIsPlaying)
+        assertEquals(MediaMetadata.EMPTY, lastMetadata)
+        assertEquals(1, onEventsCalls)
+
+        // Even if the feed continues emitting state/metadata callbacks, they remain isolated.
+        val sanitizer = SanitizingPlayerListenerV2(listener) { fullscreenActive }
+        sanitizer.onPlaybackStateChanged(Player.STATE_READY)
+        sanitizer.onPlayWhenReadyChanged(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+        sanitizer.onIsPlayingChanged(true)
+        sanitizer.onIsLoadingChanged(true)
+        sanitizer.onMediaMetadataChanged(MediaMetadata.Builder().setTitle("首页预览剧").build())
+        sanitizer.onPlaylistMetadataChanged(MediaMetadata.Builder().setTitle("首页列表").build())
+        sanitizer.onEvents(stub, Player.Events(FlagSet.Builder().add(Player.EVENT_PLAYBACK_STATE_CHANGED).build()))
+        assertEquals(Player.STATE_IDLE, lastState)
+        assertFalse(lastIsPlaying)
+        assertEquals(MediaMetadata.EMPTY, lastMetadata)
+        assertEquals(1, onEventsCalls)
+        wrapper.removeListener(listener)
     }
 
 }
