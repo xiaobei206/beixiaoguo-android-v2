@@ -995,8 +995,8 @@ class TvViewModel(
     }
 
     fun togglePlayback() {
-        pool.pauseOrResume()
-        mutableState.value = mutableState.value.copy(playing = pool.activeSlot.player.isPlaying)
+        val willPlay = pool.pauseOrResume()
+        mutableState.value = mutableState.value.copy(playing = willPlay)
     }
 
     fun setSpeed(speed: Float) {
@@ -1090,6 +1090,7 @@ class TvViewModel(
     }
 
     fun flushLibraryForBackground() {
+        appInBackground = true
         pool.pauseAll()
         viewModelScope.launch {
             runCatching {
@@ -1098,6 +1099,10 @@ class TvViewModel(
                 libraryStore.flushNow()
             }
         }
+    }
+
+    fun onAppReturnedToForeground() {
+        appInBackground = false
     }
 
     fun playNext() {
