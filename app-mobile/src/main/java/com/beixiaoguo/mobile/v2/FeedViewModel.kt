@@ -1,5 +1,7 @@
 package com.beixiaoguo.mobile.v2
 
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.view.TextureView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,6 +20,7 @@ import com.beixiaoguo.ffi.v2.CoreV2Gateway
 import com.beixiaoguo.player.v2.LivePlaybackMetricsV2
 import com.beixiaoguo.player.v2.HandoffPlayReplyV2
 import com.beixiaoguo.player.v2.HandoffPlayRequestV2
+import com.beixiaoguo.player.v2.MediaSessionNavigationDelegateV2
 import com.beixiaoguo.player.v2.PlayerPoolSnapshot
 import com.beixiaoguo.player.v2.PreparedMediaStream
 import com.beixiaoguo.player.v2.PlaybackLabStats
@@ -28,6 +31,7 @@ import com.beixiaoguo.player.v2.SeamlessEpisodeQueueController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -41,6 +45,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 
 data class FeedUiState(
@@ -83,6 +88,7 @@ data class MobileEpisodeSessionV2(
     val resumePositionMs: Long = 0L,
     val seamlessFromFeed: Boolean = false,
     val feedCardKey: String = "",
+    val startPaused: Boolean = false,
 ) {
     val episode: EpisodeV2 get() = detail.episodes[episodeIndex]
 }
@@ -94,7 +100,8 @@ class FeedViewModel(
     private val gateway: CoreV2Gateway,
     private val libraryStore: LibraryStoreV2,
     private val awaitLibraryReady: suspend () -> Unit,
-) : ViewModel() {
+    private val onNavigationStateChanged: () -> Unit = {},
+) : ViewModel(), MediaSessionNavigationDelegateV2 {
     private val mutableState = MutableStateFlow(FeedUiState(loading = true))
     val state: StateFlow<FeedUiState> = mutableState.asStateFlow()
     val position = player.position
@@ -119,6 +126,10 @@ class FeedViewModel(
     private var homeFeedBodyPrefetchTargetKey: String = ""
     @Volatile private var feedVisible = true
     private var feedWasPlayingBeforeHidden = false
+    @Volatile private var appInBackground = false
+    @Volatile private var resumeFullscreenOnReturn = false
+    @Volatile private var backgroundPausedStreamId = ""
+    @Volatile private var pendingFullscreenStartPaused = false
     private val requestedDanmakuStreams = LinkedHashSet<String>()
     private val mobileQueueLazy = lazy(LazyThreadSafetyMode.NONE) {
         SeamlessEpisodeQueueController(
@@ -328,6 +339,10 @@ class FeedViewModel(
         viewModelScope.launch {
             player.snapshot.collect { snapshot ->
                 mutableState.value = mutableState.value.copy(playerSnapshot = snapshot)
+                // If resumed from notification/headset while away, let that action govern.
+                if (appInBackground && resumeFullscreenOnReturn && snapshot.activeIsPlaying) {
+                    resumeFullscreenOnReturn = false
+                }
                 if (snapshot.activeState == androidx.media3.common.Player.STATE_ENDED) {
                     maybeAdvanceFullscreenOnEnded(snapshot.activeKey)
                 } else {
@@ -621,9 +636,9 @@ class FeedViewModel(
             val nextIndex = snapshot.currentIndex.coerceAtMost((remaining.size - 1).coerceAtLeast(0))
             mutableState.value = snapshot.copy(cards = remaining, currentIndex = nextIndex, playbackError = "", danmaku = emptyList())
             preparingByKey.remove(card.hardKey)?.cancel()
+            player.stopActiveIfBound(card.hardKey)
+            player.discardIfBound(card.hardKey)
             preparedByKey.remove(card.hardKey)?.let { prepared ->
-                player.stopActiveIfBound(card.hardKey)
-                player.discardIfBound(card.hardKey)
                 viewModelScope.launch { runCatching { player.releaseMediaStream(prepared.media.streamId) } }
             }
             ensureWindow()
@@ -708,12 +723,102 @@ class FeedViewModel(
         }
     }
 
+    /** Persists active progress to LibraryStoreV2 first, then flushes the session snapshot in order. */
+    fun flushLibraryAndSessionForBackground(
+        sessionStore: MobileSessionStoreV2,
+        sessionSnapshot: MobileSessionV2?,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                awaitLibraryReady()
+                val full = mutableFullscreenPlayback.value
+                val currentPosition = player.position.value
+                if (full != null && player.isActiveBinding(full.logicalKey, full.media.streamId) &&
+                    currentPosition.episodeId == full.media.episodeId && currentPosition.positionMs > 0L
+                ) {
+                    persistProgress(full.card, full.episode, currentPosition.positionMs)
+                }
+                libraryStore.flushNow()
+                if (sessionSnapshot != null) {
+                    sessionStore.flushNow(sessionSnapshot)
+                }
+            }
+        }
+    }
+
+    /** Cancels any in-flight cold-start restore or detail/fullscreen playback load. */
+    fun cancelPendingFullscreenLoad() {
+        loadDetailJob?.cancel()
+        loadDetailJob = null
+        fullscreenJob?.cancel()
+        fullscreenJob = null
+        fullscreenGeneration++
+    }
+
+    /** Mirrors V1 Player.playing so background pause never overwrites the intended resume state. */
+    fun isFullscreenEffectivelyPlaying(): Boolean = when {
+        mutableFullscreenPlayback.value == null -> false
+        appInBackground -> resumeFullscreenOnReturn
+        fullscreenJob?.isActive == true -> !pendingFullscreenStartPaused
+        else -> player.uiState.value.isPlaying || player.uiState.value.status == PlaybackStatus.BUFFERING
+    }
+
+    fun onFullscreenBackgrounded() {
+        appInBackground = true
+        val session = mutableFullscreenPlayback.value
+        if (session != null && (player.uiState.value.isPlaying || player.uiState.value.status == PlaybackStatus.BUFFERING)) {
+            resumeFullscreenOnReturn = true
+            backgroundPausedStreamId = session.media.streamId
+        } else {
+            resumeFullscreenOnReturn = false
+            backgroundPausedStreamId = ""
+        }
+        player.pauseForBackground()
+    }
+
+    fun onAppReturnedToForeground() {
+        val shouldResume = appInBackground && resumeFullscreenOnReturn
+        val expectedStreamId = backgroundPausedStreamId
+        appInBackground = false
+        resumeFullscreenOnReturn = false
+        backgroundPausedStreamId = ""
+        val session = mutableFullscreenPlayback.value
+        if (shouldResume && session != null && session.media.streamId == expectedStreamId) {
+            player.resumePlayback()
+        }
+    }
+
+    override fun hasNextEpisode(): Boolean {
+        val session = mutableFullscreenPlayback.value ?: return false
+        return ((session.episodeIndex + 1) until session.detail.episodes.size)
+            .any { session.detail.episodes[it].playable }
+    }
+
+    override fun hasPreviousEpisode(): Boolean {
+        val session = mutableFullscreenPlayback.value ?: return false
+        return (session.episodeIndex - 1 downTo 0)
+            .any { session.detail.episodes[it].playable }
+    }
+
+    override fun stepEpisode(delta: Int) {
+        val session = mutableFullscreenPlayback.value ?: return
+        val target = if (delta > 0) {
+            ((session.episodeIndex + 1) until session.detail.episodes.size)
+                .firstOrNull { session.detail.episodes[it].playable }
+        } else {
+            (session.episodeIndex - 1 downTo 0)
+                .firstOrNull { session.detail.episodes[it].playable }
+        } ?: return
+        playEpisodeFromFullscreen(target)
+    }
+
     fun startFullscreenPlayback(
         card: WorkCardV2,
         detail: WorkDetailV2,
         episodeIndex: Int,
         resumePositionMs: Long = 0L,
         cancelDetailLoad: Boolean = true,
+        startPaused: Boolean = false,
     ) {
         homeFeedSnapshotDetails[card.hardKey] = detail
         val episode = detail.episodes.getOrNull(episodeIndex) ?: return
@@ -731,6 +836,7 @@ class FeedViewModel(
             loadDetailJob = null
         }
         val generation = ++fullscreenGeneration
+        pendingFullscreenStartPaused = startPaused
         mutableState.value = mutableState.value.copy(
             stopAtEndOfEpisode = false,
             fullscreenNotice = "",
@@ -757,11 +863,18 @@ class FeedViewModel(
                 val playbackSettings = libraryStore.playbackSettings.value
                 val preferred = playbackSettings.preferredVariantLabel.trim()
                 val requestedQuality = preferred.substringBefore(" · ").trim()
+                val artworkDeferred = async(Dispatchers.IO) { loadLockScreenArtworkBytes(card.coverUrl) }
                 val media = player.prepareEpisodePreferred(
                     episodeId = episode.id,
                     preferredQuality = requestedQuality,
                 )
                 media.setCacheScope(card.hardKey, episode.index)
+                media.setDisplayMetadata(
+                    title = card.title,
+                    subtitle = "第 ${episode.index + 1} 集",
+                    artworkUrl = card.coverUrl,
+                    artworkJpegBytes = withTimeoutOrNull(300L) { artworkDeferred.await() },
+                )
                 resolved = media
                 if (generation != fullscreenGeneration) {
                     runCatching { player.releaseMediaStream(media.streamId) }
@@ -776,7 +889,7 @@ class FeedViewModel(
                 if (keepFeedSurface) player.aliasTextureKey(previousSession!!.logicalKey, logicalKey)
                 if (previousActiveKey.isNotBlank()) player.stopActiveIfBound(previousActiveKey)
                 player.setSpeed(playbackSettings.speed)
-                player.startActive(logicalKey, media, resumePositionMs.coerceAtLeast(0L))
+                player.startActive(logicalKey, media, resumePositionMs.coerceAtLeast(0L), autoPlay = !startPaused)
                 val preferredIncludesVariantDetails = preferred.contains(" · ")
                 val alreadyMatchesPreferred = preferred.isBlank() ||
                     media.variantLabel.equals(preferred, ignoreCase = true) ||
@@ -797,8 +910,10 @@ class FeedViewModel(
                     resumePositionMs = resumePositionMs.coerceAtLeast(0L),
                     seamlessFromFeed = keepFeedSurface,
                     feedCardKey = if (keepFeedSurface) previousSession!!.feedCardKey else "",
+                    startPaused = startPaused,
                 )
                 mutableFullscreenPlayback.value = session
+                onNavigationStateChanged()
                 scheduleMediaPrefetch(card, detail, episodeIndex, media.streamId)
                 mutableState.value = mutableState.value.copy(playbackError = "")
                 if (matchedVariant != null && matchedVariant.label != media.variantLabel) {
@@ -949,6 +1064,7 @@ class FeedViewModel(
         // Drop slot references before Compose releases the temporary fullscreen view.
         player.clearSlotTextures()
         mutableFullscreenPlayback.value = null
+        onNavigationStateChanged()
         if (canHandBackToFeed) {
             val feedCard = requireNotNull(currentFeedCard)
             preparedByKey[feedCard.hardKey] = PreparedFeedEpisode(
@@ -987,7 +1103,7 @@ class FeedViewModel(
     fun attachFullscreenTexture(session: MobileEpisodeSessionV2, texture: TextureView) {
         player.bindTextureForKey(session.logicalKey, texture)
         if (!player.isActiveBinding(session.logicalKey, session.media.streamId)) {
-            player.startActive(session.logicalKey, session.media, session.resumePositionMs)
+            player.startActive(session.logicalKey, session.media, session.resumePositionMs, autoPlay = !session.startPaused)
             player.bindTextureForKey(session.logicalKey, texture)
         }
     }
@@ -1141,6 +1257,8 @@ class FeedViewModel(
                                 seamlessFromFeed = true,
                                 feedCardKey = card.hardKey,
                             )
+                            onNavigationStateChanged()
+                            scheduleMediaPrefetch(card, detail, playingIndex, livePrepared.media.streamId)
                             mutableState.value = mutableState.value.copy(
                                 playbackError = "",
                                 stopAtEndOfEpisode = false,
@@ -1195,6 +1313,126 @@ class FeedViewModel(
                 }
             }
         }
+    }
+
+    /** Opens fullscreen playback by ID for beixiaoguo:// deep links. */
+    fun loadSeriesAndPlay(
+        seriesId: String,
+        fallbackCard: WorkCardV2? = null,
+        episodeIndexOverride: Int? = null,
+        startPaused: Boolean = false,
+    ) {
+        cancelPendingFullscreenLoad()
+        loadDetailJob = viewModelScope.launch {
+            loadSeriesAndPlaySuspending(seriesId, fallbackCard, episodeIndexOverride, "", 0L, 0L, startPaused)
+        }
+    }
+
+    /**
+     * Suspends until saved fullscreen playback has either started or failed.
+     * Cancelling the caller immediately cancels both loadDetailJob and fullscreenJob.
+     */
+    suspend fun restoreSavedFullscreenSession(saved: MobileSessionPlayerV2): Boolean {
+        cancelPendingFullscreenLoad()
+        val job = viewModelScope.launch {
+            loadSeriesAndPlaySuspending(
+                seriesId = saved.card.id,
+                fallbackCard = saved.card,
+                episodeIndexOverride = saved.episodeIndex,
+                fallbackEpisodeId = saved.episodeId,
+                fallbackPositionMs = saved.positionMs,
+                fallbackSavedAtMs = saved.savedAtMs,
+                startPaused = !saved.wasPlaying,
+            )
+        }
+        loadDetailJob = job
+        try {
+            job.join()
+        } catch (cancelled: CancellationException) {
+            if (loadDetailJob === job) {
+                cancelPendingFullscreenLoad()
+            } else {
+                job.cancel()
+            }
+            throw cancelled
+        }
+        return mutableFullscreenPlayback.value?.card?.id == saved.card.id
+    }
+
+    private suspend fun loadSeriesAndPlaySuspending(
+        seriesId: String,
+        fallbackCard: WorkCardV2?,
+        episodeIndexOverride: Int?,
+        fallbackEpisodeId: String,
+        fallbackPositionMs: Long,
+        fallbackSavedAtMs: Long,
+        startPaused: Boolean,
+    ) {
+        cancelFeedPrefetchJobs()
+        player.pauseForBackground()
+        try {
+            awaitLibraryReady()
+            val record = fallbackCard?.hardKey?.let { libraryStore.records.value[it] }
+                ?: libraryStore.records.value.values.firstOrNull { it.workId.endsWith(":$seriesId") }
+            val sourceId = fallbackCard?.sourceId
+                ?: record?.workId?.substringBefore(':')?.takeIf { it.isNotBlank() }
+                ?: "beixiaoguo-core"
+            val seed = fallbackCard ?: WorkCardV2(
+                id = seriesId,
+                title = record?.title.orEmpty().ifBlank { "加载中…" },
+                coverUrl = record?.coverUrl.orEmpty(),
+                episodeCount = record?.episodeCount ?: 0,
+                sourceId = sourceId,
+            )
+            val detail = catalog.getSeriesDetailModel(seed)
+            val index = fallbackEpisodeId.takeIf { it.isNotBlank() }
+                ?.let { targetId -> detail.episodes.indexOfFirst { it.playable && it.id == targetId }.takeIf { it >= 0 } }
+                ?: episodeIndexOverride?.takeIf { it in detail.episodes.indices && detail.episodes[it].playable }
+                ?: detail.episodes.indexOfFirst { it.playable && it.id == record?.lastEpisodeId }.takeIf { it >= 0 }
+                ?: detail.episodes.indexOfFirst { it.playable }
+            if (index < 0) {
+                mutableState.value = mutableState.value.copy(playbackError = "该短剧暂时没有可播放分集。")
+                return
+            }
+            val episode = detail.episodes[index]
+            val effectivePosition = resolveRestoredPositionMsV2(
+                sessionPositionMs = if (fallbackEpisodeId.isBlank() || fallbackEpisodeId == episode.id) fallbackPositionMs else 0L,
+                sessionSavedAtMs = fallbackSavedAtMs,
+                libraryPositionMs = record?.positionMs ?: 0L,
+                libraryUpdatedAtMs = record?.updatedAtMs ?: 0L,
+                libraryEpisodeMatches = record?.lastEpisodeId == episode.id,
+            )
+            val resume = if (effectivePosition > 5_000L &&
+                (episode.durationMs <= 0L || effectivePosition < episode.durationMs - 10_000L)
+            ) (effectivePosition - 3_000L).coerceAtLeast(0L) else 0L
+            startFullscreenPlayback(detail.card, detail, index, resume, cancelDetailLoad = false, startPaused = startPaused)
+            fullscreenJob?.join()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            mutableState.value = mutableState.value.copy(
+                playbackError = "详情加载失败（" + safeCatalogFailureSummary(error) + "）",
+            )
+        }
+    }
+
+    /** Uses internal fun secureArtworkUrl() from FeedScreen.kt (same package com.beixiaoguo.mobile.v2). */
+    private suspend fun loadLockScreenArtworkBytes(coverUrl: String): ByteArray? {
+        val safeUrl = secureArtworkUrl(coverUrl)
+        if (safeUrl.isBlank()) return null
+        return runCatching {
+            val request = coil.request.ImageRequest.Builder(player.applicationContext)
+                .data(safeUrl)
+                .size(256)
+                .allowHardware(false)
+                .build()
+            val result = coil.Coil.imageLoader(player.applicationContext).execute(request)
+            val bitmap = (result.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
+            ByteArrayOutputStream().use { out ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                out.toByteArray().takeIf { it.size <= PreparedMediaStream.MAX_ARTWORK_BYTES }
+            }
+        }.getOrNull()
     }
 
     suspend fun resetNetworkPool() {
@@ -1419,6 +1657,7 @@ class FeedViewModel(
             feedCardKey = if (keepFeedSurface) previous!!.feedCardKey else "",
         )
         mutableFullscreenPlayback.value = session
+        onNavigationStateChanged()
         scheduleMediaPrefetch(card, detail, index, media.streamId)
         val activePlayer = player.pool.activeSlot.player
         player.playback.publishPosition(
@@ -1740,6 +1979,7 @@ class FeedViewModel(
                 )
                 val episodeIndex = episode.index.coerceAtLeast(0)
                 media.setCacheScope(card.hardKey, episodeIndex)
+                media.setDisplayMetadata(card.title, "第 ${episodeIndex + 1} 集", card.coverUrl)
                 val prepared = PreparedFeedEpisode(card, episode, media, resumePositionMs)
                 if (!isWithinWindow(key)) {
                     player.discardIfBound(key)

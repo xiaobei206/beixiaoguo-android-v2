@@ -1,17 +1,23 @@
 package com.beixiaoguo.mobile.v2
 
+import android.app.PictureInPictureParams
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
+import android.util.Rational
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
@@ -30,14 +36,21 @@ import com.beixiaoguo.mobile.v2.update.UpdateInfo
 import com.beixiaoguo.mobile.v2.update.UpdateUiState
 import com.beixiaoguo.player.v2.LanHandoffNetworkV2
 import com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReceiverV2
+import com.beixiaoguo.mobile.v2.playback.PlaybackServiceV2
 import com.beixiaoguo.mobile.v2.ui.AppThemeMode
 import com.beixiaoguo.mobile.v2.ui.BeixiaoguoTheme
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicLong
@@ -55,6 +68,13 @@ class MainActivity : ComponentActivity() {
     private var diagnosticInboxRevision by androidx.compose.runtime.mutableIntStateOf(0)
     private var themeMode by mutableStateOf(AppThemeMode.SYSTEM)
     private var diagnosticReceiver: PhoneDiagnosticReceiverV2? = null
+    private var inPip by mutableStateOf(false)
+    private var pipWanted = false
+    private var pipAspectRatio = 9f / 16f
+    private var mediaControllerFuture: ListenableFuture<MediaController>? = null
+    private var followUpScanJob: Job? = null
+    private var pendingDeepLink by mutableStateOf<DeepLinkV2?>(null)
+    private var currentSessionProvider: (() -> MobileSessionV2?)? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val networkProfileSequence = AtomicLong(0L)
 
@@ -117,13 +137,24 @@ class MainActivity : ComponentActivity() {
         val feedFactory = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 if (modelClass.isAssignableFrom(FeedViewModel::class.java)) {
-                    return FeedViewModel(app.catalog, playerViewModel, app.coreGateway, app.libraryStore, app::awaitLibraryReady) as T
+                    return FeedViewModel(
+                        catalog = app.catalog,
+                        player = playerViewModel,
+                        gateway = app.coreGateway,
+                        libraryStore = app.libraryStore,
+                        awaitLibraryReady = app::awaitLibraryReady,
+                        onNavigationStateChanged = { app.onMediaNavigationStateChanged?.invoke() },
+                    ) as T
                 }
                 throw IllegalArgumentException("Unknown feed ViewModel: " + modelClass.name)
             }
         }
         val feedViewModel = ViewModelProvider(this, feedFactory)[FeedViewModel::class.java]
         this.feedViewModel = feedViewModel
+        app.mediaNavigationDelegate = feedViewModel
+        if (savedInstanceState == null) {
+            pendingDeepLink = DeepLinkV2.parse(intent?.data)
+        }
         setContent {
             BeixiaoguoTheme(themeMode = themeMode) {
                 Box(Modifier.fillMaxSize()) {
@@ -132,6 +163,14 @@ class MainActivity : ComponentActivity() {
                         catalog = app.catalog,
                         gateway = app.coreGateway,
                         libraryStore = app.libraryStore,
+                        followUpStore = app.followUpStore,
+                        followUpScanner = app.followUpScanner,
+                        sessionStore = app.sessionStore,
+                        inPip = inPip,
+                        onEnterPip = if (canPip()) ::enterPictureInPictureManually else null,
+                        pendingDeepLink = pendingDeepLink,
+                        onDeepLinkConsumed = { pendingDeepLink = null },
+                        onRegisterSessionProvider = { currentSessionProvider = it },
                         onCheckUpdate = { checkForUpdates(manual = true) },
                         handoffEnabled = handoffEnabled,
                         onHandoffEnabledChange = ::updateHandoffEnabled,
@@ -168,7 +207,31 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        // Only fullscreen playback is eligible for PiP; never collect the 250ms position flow here.
+        lifecycleScope.launch {
+            combine(
+                feedViewModel.fullscreenPlayback,
+                playerViewModel.uiState,
+                playerViewModel.snapshot,
+            ) { session, ui, snap ->
+                val wanted = session != null && (ui.isPlaying || ui.status == com.beixiaoguo.player.v2.PlaybackStatus.BUFFERING)
+                val w = snap.activeVideoWidth.takeIf { it > 0 } ?: session?.media?.width ?: 0
+                val h = snap.activeVideoHeight.takeIf { it > 0 } ?: session?.media?.height ?: 0
+                val aspect = if (w > 0 && h > 0) w.toFloat() / h.toFloat() else 9f / 16f
+                wanted to aspect
+            }.collect { (wanted, aspect) ->
+                pipWanted = wanted
+                pipAspectRatio = aspect
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) updatePipParams(wanted)
+            }
+        }
         lifecycleScope.launch { checkForUpdates(manual = false) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        DeepLinkV2.parse(intent.data)?.let { pendingDeepLink = it }
     }
 
     override fun onStart() {
@@ -183,11 +246,37 @@ class MainActivity : ComponentActivity() {
         if (handoffEnabled) startHandoffNetwork()
         if (diagnosticsEnabled) startDiagnosticReceiver()
         startNetworkProfileTracking()
+        val token = SessionToken(this, ComponentName(this, PlaybackServiceV2::class.java))
+        mediaControllerFuture = MediaController.Builder(this, token).buildAsync()
+        feedViewModel?.onAppReturnedToForeground()
         reconcileInstallStatus()
     }
 
     override fun onResume() {
         super.onResume()
+        val app = application as BeixiaoguoMobileApp
+        if (followUpScanJob?.isActive != true) {
+            followUpScanJob = lifecycleScope.launch {
+                app.awaitLibraryReady()
+                launch {
+                    var knownIds = app.followUpStore.items.value.mapTo(HashSet()) { it.workId }
+                    app.followUpStore.items.collect { items ->
+                        val currentIds = items.mapTo(HashSet()) { it.workId }
+                        val added = (currentIds - knownIds).isNotEmpty()
+                        knownIds = currentIds
+                        if (added) {
+                            while (app.followUpStore.scanning.value) delay(250L)
+                            app.followUpScanner.scan(force = true, scanAll = false)
+                        }
+                    }
+                }
+                app.followUpScanner.scan(force = false, scanAll = false)
+                while (isActive) {
+                    delay(15L * 60_000L)
+                    app.followUpScanner.scan(force = false, scanAll = false)
+                }
+            }
+        }
         val state = updateUiState
         if (state is UpdateUiState.AwaitingPermission && AppUpdater.canInstallPackages(this)) {
             startUpdate(state.info)
@@ -197,6 +286,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        followUpScanJob?.cancel()
+        followUpScanJob = null
         if (installReceiverRegistered) {
             runCatching { unregisterReceiver(installStateReceiver) }
             installReceiverRegistered = false
@@ -204,12 +295,82 @@ class MainActivity : ComponentActivity() {
         stopHandoffNetwork()
         stopDiagnosticReceiver()
         stopNetworkProfileTracking()
+        mediaControllerFuture?.let(MediaController::releaseFuture)
+        mediaControllerFuture = null
         super.onStop()
-        playerViewModel?.pauseForBackground()
         val app = application as BeixiaoguoMobileApp
         val feed = feedViewModel
-        if (feed != null) feed.flushLibraryForBackground()
-        else lifecycleScope.launch(Dispatchers.IO) { runCatching { app.flushLibrary() } }
+        val interactive = (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
+        val inFullscreen = feed?.fullscreenPlayback?.value != null
+        if (!isInPictureInPictureMode) {
+            when {
+                !interactive && inFullscreen -> Unit
+                inFullscreen -> feed?.onFullscreenBackgrounded()
+                else -> playerViewModel?.pauseForBackground()
+            }
+        }
+        val sessionSnapshot = if (app.sessionStore.canPersistNow()) currentSessionProvider?.invoke() else null
+        if (feed != null) {
+            feed.flushLibraryAndSessionForBackground(app.sessionStore, sessionSnapshot)
+        } else {
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { app.flushLibrary() }
+                if (sessionSnapshot != null) runCatching { app.sessionStore.flushNow(sessionSnapshot) }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        currentSessionProvider = null
+        val app = application as BeixiaoguoMobileApp
+        if (app.mediaNavigationDelegate === feedViewModel) app.mediaNavigationDelegate = null
+        super.onDestroy()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S &&
+            pipWanted && canPip()
+        ) {
+            runCatching { enterPictureInPictureMode(buildPipParams(autoEnter = true)) }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        if (!isInPictureInPictureMode && lifecycle.currentState == Lifecycle.State.CREATED) {
+            feedViewModel?.closeFullscreenPlayback(allowHandBackToFeed = false)
+        }
+    }
+
+    private fun canPip(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun enterPictureInPictureManually() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && canPip() &&
+            feedViewModel?.fullscreenPlayback?.value != null
+        ) {
+            runCatching { enterPictureInPictureMode(buildPipParams(autoEnter = pipWanted)) }
+        }
+    }
+
+    private fun updatePipParams(autoEnter: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && canPip()) {
+            runCatching { setPictureInPictureParams(buildPipParams(autoEnter)) }
+        }
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
+    private fun buildPipParams(autoEnter: Boolean): PictureInPictureParams {
+        val safeRatio = pipAspectRatio.coerceIn(1f / 2.39f + 0.001f, 2.39f - 0.001f)
+        val builder = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational((safeRatio * 10_000f).toInt(), 10_000))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnter).setSeamlessResizeEnabled(false)
+        }
+        return builder.build()
     }
 
     private fun startNetworkProfileTracking() {

@@ -46,6 +46,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beixiaoguo.domain.v2.CoreCatalogV2
+import com.beixiaoguo.domain.v2.FollowUpScannerV2
+import com.beixiaoguo.domain.v2.FollowUpStoreV2
 import com.beixiaoguo.domain.v2.LibraryStoreV2
 import com.beixiaoguo.domain.v2.SeriesSeasonV2
 import com.beixiaoguo.domain.v2.WorkCardV2
@@ -70,6 +72,14 @@ fun MobileShellV2(
     catalog: CoreCatalogV2,
     gateway: CoreV2Gateway,
     libraryStore: LibraryStoreV2,
+    followUpStore: FollowUpStoreV2,
+    followUpScanner: FollowUpScannerV2,
+    sessionStore: MobileSessionStoreV2,
+    inPip: Boolean = false,
+    onEnterPip: (() -> Unit)? = null,
+    pendingDeepLink: DeepLinkV2? = null,
+    onDeepLinkConsumed: () -> Unit = {},
+    onRegisterSessionProvider: ((() -> MobileSessionV2?)?) -> Unit = {},
     onCheckUpdate: () -> Unit,
     handoffEnabled: Boolean = false,
     onHandoffEnabledChange: (Boolean) -> Unit = {},
@@ -84,6 +94,8 @@ fun MobileShellV2(
     val feedState by viewModel.state.collectAsState()
     val records by libraryStore.records.collectAsState()
     val playbackSettings by libraryStore.playbackSettings.collectAsState()
+    val playbackUiState by viewModel.playbackUiState.collectAsState()
+    val followUpNotices by followUpStore.notices.collectAsState()
     val uiScope = rememberCoroutineScope()
     val fullscreenSession by viewModel.fullscreenPlayback.collectAsState()
     val router = remember { UiAppRouter() }
@@ -103,6 +115,92 @@ fun MobileShellV2(
     }
     val tabStateHolder = rememberSaveableStateHolder()
     val selectedCard = (router.top as? UiAppRoute.Series)?.card
+    val restoreGate = remember(sessionStore) { SessionRestoreGateV2(sessionStore) }
+    var restoreReady by remember { mutableStateOf(false) }
+    var restoreJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var externalSearchQuery by remember { mutableStateOf("") }
+    var externalSearchNonce by remember { mutableIntStateOf(0) }
+
+    fun buildSessionSnapshot(): MobileSessionV2 {
+        val fs = fullscreenSession
+        return MobileSessionV2(
+            tab = router.tab,
+            seriesStacks = router.snapshotSeriesStacks(),
+            fullscreenPlayer = fs?.let {
+                MobileSessionPlayerV2(
+                    card = it.card,
+                    episodeId = it.episode.id,
+                    episodeIndex = it.episodeIndex,
+                    positionMs = viewModel.currentPlaybackPositionMs(),
+                    wasPlaying = viewModel.isFullscreenEffectivelyPlaying(),
+                    savedAtMs = System.currentTimeMillis(),
+                )
+            },
+        )
+    }
+
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onRegisterSessionProvider { if (sessionStore.canPersistNow()) buildSessionSnapshot() else null }
+        onDispose { onRegisterSessionProvider(null) }
+    }
+
+    // Cold-start session restoration: only unlocks READY if this token was NOT superseded by a deep link.
+    LaunchedEffect(Unit) {
+        if (pendingDeepLink != null) return@LaunchedEffect
+        val token = restoreGate.beginExclusiveOperation()
+        restoreReady = false
+        val job = launch {
+            val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { sessionStore.load() }
+            if (!restoreGate.isCurrent(token)) return@launch
+            router.restore(saved.tab, saved.seriesStacks)
+            saved.fullscreenPlayer?.let { viewModel.restoreSavedFullscreenSession(it) }
+            if (restoreGate.completeIfCurrent(token)) {
+                restoreReady = true
+            }
+        }
+        restoreJob = job
+    }
+
+    // Deep links always claim exclusive ownership and cancel any in-flight session restoration first.
+    LaunchedEffect(pendingDeepLink) {
+        val link = pendingDeepLink ?: return@LaunchedEffect
+        val token = restoreGate.beginExclusiveOperation()
+        restoreReady = false
+        restoreJob?.cancel()
+        restoreJob = null
+        viewModel.cancelPendingFullscreenLoad()
+        when (link) {
+            is DeepLinkV2.OpenTab -> {
+                if (fullscreenSession != null) viewModel.closeFullscreenPlayback(allowHandBackToFeed = false)
+                router.select(link.tab)
+            }
+            is DeepLinkV2.OpenSeries -> {
+                if (fullscreenSession != null) viewModel.closeFullscreenPlayback(allowHandBackToFeed = false)
+                router.openSeries(WorkCardV2(id = link.seriesId, title = "加载中…"))
+            }
+            is DeepLinkV2.PlaySeries -> {
+                viewModel.loadSeriesAndPlay(
+                    seriesId = link.seriesId,
+                    episodeIndexOverride = link.episodeNumber?.minus(1),
+                )
+            }
+            is DeepLinkV2.Search -> {
+                if (fullscreenSession != null) viewModel.closeFullscreenPlayback(allowHandBackToFeed = false)
+                router.select(UiAppTab.SEARCH)
+                externalSearchQuery = link.query
+                externalSearchNonce++
+            }
+        }
+        onDeepLinkConsumed()
+        if (restoreGate.completeIfCurrent(token)) {
+            restoreReady = true
+        }
+    }
+
+    LaunchedEffect(restoreReady, router.tab, selectedCard?.hardKey, fullscreenSession?.logicalKey, playbackUiState.isPlaying) {
+        if (!restoreReady || !sessionStore.canPersistNow()) return@LaunchedEffect
+        sessionStore.saveDebounced(buildSessionSnapshot())
+    }
     val chromeView = LocalView.current
     val darkChrome = fullscreenSession != null || (tab == MobileTabV2.FEED && selectedCard == null)
     val lightChromeSurface = !darkChrome && MaterialTheme.colorScheme.background.luminance() > 0.5f
@@ -149,14 +247,14 @@ fun MobileShellV2(
             } catch (error: Exception) {
                 detail = null
                 detailCardKey = ""
-                detailError = "详情加载失败（" + error.javaClass.simpleName + "）"
+                detailError = "详情加载失败（" + safeCatalogFailureSummary(error) + "）"
             } finally {
                 detailLoading = false
             }
         }
     }
 
-    BackHandler(enabled = fullscreenSession != null || router.canGoBack) {
+    BackHandler(enabled = !inPip && (fullscreenSession != null || router.canGoBack)) {
         when {
             fullscreenSession != null -> viewModel.closeFullscreenPlayback(
                 allowHandBackToFeed = selectedCard == null && tab == MobileTabV2.FEED,
@@ -236,7 +334,7 @@ fun MobileShellV2(
                             playbackError = feedState.playbackError,
                             onBack = { router.back() },
                             onSelectSeason = { season ->
-                                router.openSeries(WorkCardV2(
+                                router.replaceTopSeries(WorkCardV2(
                                     id = season.seriesId,
                                     title = season.title,
                                     coverUrl = season.coverUrl,
@@ -288,6 +386,8 @@ fun MobileShellV2(
                         history = libraryStore.searchHistory.collectAsState().value,
                         viewModel = viewModel,
                         onOpenSeries = { router.openSeries(it) },
+                        externalSearchQuery = externalSearchQuery,
+                        externalSearchNonce = externalSearchNonce,
                     )
                     MobileTabV2.MINE -> MineScreenV2(
                         records = records,
@@ -295,6 +395,8 @@ fun MobileShellV2(
                         settings = playbackSettings,
                         ignoredKeys = libraryStore.notInterestedWorkIds.collectAsState().value,
                         libraryStore = libraryStore,
+                        followUpStore = followUpStore,
+                        followUpScanner = followUpScanner,
                         catalog = catalog,
                         viewModel = viewModel,
                         onOpenSeries = { router.openSeries(it) },
@@ -351,8 +453,47 @@ fun MobileShellV2(
                 },
                 onCheckUpdate = onCheckUpdate,
                 watchedEpisodeIndices = records[activeSession.card.hardKey]?.watchedEpisodeIndices.orEmpty(),
+                inPip = inPip,
+                onEnterPip = onEnterPip,
             )
         }
+    }
+    if (!inPip && followUpNotices.isNotEmpty()) {
+        val visibleNotices = followUpNotices.take(5)
+        val dismissAll = { uiScope.launch { followUpStore.dismissNotices(followUpNotices.map { it.key }) } }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { dismissAll() },
+            title = {
+                Text(
+                    if (followUpNotices.size == 1) "追更有新消息"
+                    else "追更有新消息（${followUpNotices.size} 项）",
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    visibleNotices.forEach { notice ->
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(notice.title, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                            Text(notice.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    if (followUpNotices.size > visibleNotices.size) {
+                        Text("另有 ${followUpNotices.size - visibleNotices.size} 项变化", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    val first = visibleNotices.firstOrNull()
+                    dismissAll()
+                    if (first != null) {
+                        if (fullscreenSession != null) viewModel.closeFullscreenPlayback(allowHandBackToFeed = false)
+                        router.openSeries(WorkCardV2(id = first.targetSeriesId, title = first.title, coverUrl = first.coverUrl, sourceId = first.sourceId))
+                    }
+                }) { Text("查看剧集") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { dismissAll() }) { Text("知道了") } },
+        )
     }
 }
 }

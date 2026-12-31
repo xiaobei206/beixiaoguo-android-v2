@@ -51,6 +51,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,12 +90,31 @@ fun SeriesScreenV2(
     onMarkWatched: (Int, Boolean) -> Unit,
 ) {
     var selectedSeasonId by remember(card.hardKey) { mutableStateOf(card.id) }
-    var episodeSegment by rememberSaveable(card.hardKey) { mutableIntStateOf(0) }
-    val segmentCount = ((detail.episodes.size + 99) / 100).coerceAtLeast(1)
-    val safeSegment = episodeSegment.coerceIn(0, segmentCount - 1)
     val colors = MaterialTheme.colorScheme
     val resumeEpisodeIndex = detail.episodes.indexOfFirst { it.id == record?.lastEpisodeId && it.playable }
         .takeIf { it >= 0 } ?: detail.episodes.indexOfFirst { it.playable }.takeIf { it >= 0 } ?: 0
+    val segmentCount = ((detail.episodes.size + 99) / 100).coerceAtLeast(1)
+    var episodeSegment by rememberSaveable(card.hardKey) {
+        mutableIntStateOf((resumeEpisodeIndex / 100).coerceIn(0, segmentCount - 1))
+    }
+    var lastSyncedEpisodeId by rememberSaveable(card.hardKey) {
+        mutableStateOf(record?.lastEpisodeId.orEmpty())
+    }
+    var manualSegmentChosen by rememberSaveable(card.hardKey) { mutableStateOf(false) }
+    LaunchedEffect(card.hardKey, record?.lastEpisodeId, detail.episodes.size) {
+        val next = resolveSeriesEpisodeSegmentSyncV2(
+            currentSegment = episodeSegment,
+            lastSyncedEpisodeId = lastSyncedEpisodeId,
+            manualSegmentChosen = manualSegmentChosen,
+            recordEpisodeId = record?.lastEpisodeId.orEmpty(),
+            resumeEpisodeIndex = resumeEpisodeIndex,
+            segmentCount = segmentCount,
+        )
+        episodeSegment = next.segment
+        lastSyncedEpisodeId = next.syncedEpisodeId
+        manualSegmentChosen = next.manualSegmentChosen
+    }
+    val safeSegment = episodeSegment.coerceIn(0, segmentCount - 1)
     val selectedEpisodes = detail.episodes.drop(safeSegment * 100).take(100)
     val listState = rememberLazyListState()
     val showScrolledTitle = listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 160
@@ -198,6 +218,7 @@ fun SeriesScreenV2(
                             selectedSeasonId = season.seriesId
                             onSelectSeason(season)
                             episodeSegment = 0
+                            manualSegmentChosen = false
                         }
                     }
                 }
@@ -220,6 +241,7 @@ fun SeriesScreenV2(
                     val end = minOf((segment + 1) * 100, detail.episodes.size)
                     SeriesFilterPillV2("$start–${end}集", safeSegment == segment) {
                         episodeSegment = segment
+                        manualSegmentChosen = true
                     }
                 }
             }
@@ -267,6 +289,36 @@ fun SeriesScreenV2(
     }
 }
 
+internal data class SeriesSegmentSyncStateV2(
+    val segment: Int,
+    val syncedEpisodeId: String,
+    val manualSegmentChosen: Boolean,
+)
+
+/**
+ * Syncs the visible 100-episode segment when watch history loads asynchronously or advances
+ * to a new episode, while never snapping back after an explicit manual segment pick.
+ */
+internal fun resolveSeriesEpisodeSegmentSyncV2(
+    currentSegment: Int,
+    lastSyncedEpisodeId: String,
+    manualSegmentChosen: Boolean,
+    recordEpisodeId: String,
+    resumeEpisodeIndex: Int,
+    segmentCount: Int,
+): SeriesSegmentSyncStateV2 {
+    val maxSegment = (segmentCount - 1).coerceAtLeast(0)
+    val safeCurrent = currentSegment.coerceIn(0, maxSegment)
+    if (recordEpisodeId.isBlank() || recordEpisodeId == lastSyncedEpisodeId) {
+        return SeriesSegmentSyncStateV2(safeCurrent, lastSyncedEpisodeId, manualSegmentChosen)
+    }
+    // Respect a manual pick made before async history finished loading.
+    if (manualSegmentChosen && lastSyncedEpisodeId.isBlank()) {
+        return SeriesSegmentSyncStateV2(safeCurrent, recordEpisodeId, true)
+    }
+    val target = (resumeEpisodeIndex.coerceAtLeast(0) / 100).coerceIn(0, maxSegment)
+    return SeriesSegmentSyncStateV2(target, recordEpisodeId, false)
+}
 
 internal fun seasonLabelV2(index: Int): String = when (index + 1) {
     1 -> "第一季"
