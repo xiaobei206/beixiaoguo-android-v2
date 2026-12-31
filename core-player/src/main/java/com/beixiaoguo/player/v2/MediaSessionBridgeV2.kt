@@ -210,6 +210,14 @@ class MediaSessionForwardingPlayerV2(
     override fun getCurrentPosition(): Long = if (!isSessionActive()) 0L else super.getCurrentPosition()
     override fun getBufferedPosition(): Long = if (!isSessionActive()) 0L else super.getBufferedPosition()
     override fun getDuration(): Long = if (!isSessionActive()) C.TIME_UNSET else super.getDuration()
+    override fun getContentPosition(): Long = if (!isSessionActive()) 0L else super.getContentPosition()
+    override fun getContentBufferedPosition(): Long = if (!isSessionActive()) 0L else super.getContentBufferedPosition()
+    override fun getContentDuration(): Long = if (!isSessionActive()) C.TIME_UNSET else super.getContentDuration()
+    override fun getTotalBufferedDuration(): Long = if (!isSessionActive()) 0L else super.getTotalBufferedDuration()
+    override fun getCurrentMediaItemIndex(): Int = if (!isSessionActive()) 0 else super.getCurrentMediaItemIndex()
+    override fun getCurrentPeriodIndex(): Int = if (!isSessionActive()) 0 else super.getCurrentPeriodIndex()
+    override fun getPlayerError(): androidx.media3.common.PlaybackException? =
+        if (!isSessionActive()) null else super.getPlayerError()
     override fun getPlaybackParameters(): PlaybackParameters =
         if (!isSessionActive()) PlaybackParameters.DEFAULT else super.getPlaybackParameters()
 
