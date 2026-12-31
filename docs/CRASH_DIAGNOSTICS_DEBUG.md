@@ -7,7 +7,8 @@ This build captures evidence for playback crashes that cannot be diagnosed from 
 - Java/Kotlin uncaught exception: exception/cause stack, crashing thread and a bounded snapshot of other thread stacks.
 - Android 11+ historical process exit details on the next launch, including native crash / ANR trace when Android exposes one.
 - A bounded timeline of Activity lifecycle, player state/error changes, decoder initialization, first frame and TextureView attach/detach.
-- The last persisted active/warmup player snapshot, including codec, dimensions, state, position and MediaCodec error code.
+- The last persisted active/warmup player snapshot, including codec, dimensions, state and MediaCodec error code.
+- Current playback position/buffer/duration in memory, with a disk checkpoint updated every five seconds for native crashes.
 - Device model, Android API and app version.
 
 Recording is enabled only in the app-mobile Debug build. URLs, proxy capability URLs, authorization/cookie fields, common token/signature/password fields and bearer values are redacted before writing. Logs stay in the app's private storage; they are not uploaded automatically.
@@ -34,6 +35,7 @@ adb exec-out run-as com.beixiaoguo.mobile.v2.debug cat files/crash-diagnostics-v
 adb exec-out run-as com.beixiaoguo.mobile.v2.debug cat files/crash-diagnostics-v2/system-exits.log > system-exits.log
 adb exec-out run-as com.beixiaoguo.mobile.v2.debug cat files/crash-diagnostics-v2/events.log > events.log
 adb exec-out run-as com.beixiaoguo.mobile.v2.debug cat files/crash-diagnostics-v2/player-last-state.txt > player-last-state.txt
+adb exec-out run-as com.beixiaoguo.mobile.v2.debug cat files/crash-diagnostics-v2/playback-progress.txt > playback-progress.txt
 ~~~
 
 The crash-latest.txt file contains Java/Kotlin uncaught exceptions. If the process died in native code, inspect system-exits.log and events.log; Android typically reports the native exit on the next startup rather than through Java's uncaught-exception handler.
