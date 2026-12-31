@@ -743,13 +743,17 @@ class FeedViewModel(
                 if (full != null && player.isActiveBinding(full.logicalKey, full.media.streamId) &&
                     currentPosition.episodeId == full.media.episodeId && currentPosition.positionMs > 0L
                 ) {
-                    persistProgress(full.card, full.episode, currentPosition.positionMs)
+                    runCatching {
+                        persistProgress(full.card, full.episode, currentPosition.positionMs)
+                    }
                 }
-                libraryStore.flushNow()
-                followUpStore?.flushNow()
-                if (sessionSnapshot != null) {
-                    sessionStore.flushNow(sessionSnapshot)
-                }
+            }
+            // Attempt each durable store independently: one corrupt/write-failing store must not
+            // prevent the follow-up notice state or fullscreen session snapshot from being flushed.
+            runCatching { libraryStore.flushNow() }
+            runCatching { followUpStore?.flushNow() }
+            if (sessionSnapshot != null) {
+                runCatching { sessionStore.flushNow(sessionSnapshot) }
             }
         }
     }
