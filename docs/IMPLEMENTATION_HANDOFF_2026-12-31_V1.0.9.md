@@ -49,3 +49,19 @@ bash scripts/fetch-core-v2-aar.sh
 ## 接手步骤
 
 新会话优先阅读本文件、`AGENTS.md`、`docs/HANDOFF.md`，确认 main 头部、对应 Actions run 和发布资产 SHA。不要只依据分支存在或提交消息就判断修复完成。未取得真机结果的项目必须继续标记为待验证。
+
+## 最终发布结果（2026-12-31）
+
+v1.0.9 已经发布为正式 Release：https://github.com/xiaobei206/beixiaoguo-android-v2/releases/tag/v1.0.9
+
+- APK 构建源码 SHA：`af5c94997c9c67af3ed56c519cc5f6753f6f7477`
+- Android CI：run 52927332861，成功：https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52927332861
+- 签名 Release：run 52927687619，成功：https://github.com/xiaobei206/beixiaoguo-android-v2/actions/runs/52927687619
+- 版本：`1.0.9`，versionCode `100011`
+- 手机 APK SHA-256：`8a0bd6fceb847e46593ca6a5d13300c1723e089ce72bbf16baa9248670d2ec7b`
+- TV APK SHA-256：`7e9eedac2f381bbb20a5a535596abb768824849938b5092c5737db3cae885d60`
+- 手机下载：https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.9/beixiaoguo-android-mobile-v1.0.9.apk
+- TV 下载：https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.9/beixiaoguo-android-TV-v1.0.9.apk
+- 校验文件：https://github.com/xiaobei206/beixiaoguo-android-v2/releases/download/v1.0.9/SHA256SUMS.txt
+
+此前“等待 CI 和签名发布”的状态已过时，以上结果为准。CI 通过不代表真机验收完成；尤其横屏旋回竖屏是否还闪退，必须安装此 APK 后实际复测。弹幕高度、旋转控件、锁屏与蓝牙隔离、PiP 关闭和 TV 息屏同样仍须按设备清单验收。
