@@ -89,3 +89,29 @@ CI 构建的 Release APK 是 unsigned；TV Release 需要通过正式签名发�
 旧的源码修复与自动化基线 `291dbc8cc5b548ee5670b45602775715d2852edb` / Run #133 只作为历史记录。当前安装包必须从与 main HEAD SHA 完全匹配的 [Android V2 CI](https://github.com/xiaobei206/beixiaoguo-android-v2/actions/workflows/android-ci.yml) run 获取；最新源码含 alpha.17 默认版本和 Core v1.0.2 的原生 Range 缓存设置。随后将真机结果追加到 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md)；不得以 CI 通过代替目标设备验收。
 
 逐项验收模板见 [DEVICE_VALIDATION.md](DEVICE_VALIDATION.md)。
+
+## 2026-12-31 — Full closure pass (source baseline v1.0.7)
+
+Scope: Android V2 only; no Rust Core/JNI changes. This source pass applies the uploaded full Gemini closure report and carries its tests into the repository, correcting integration boundaries where needed.
+
+### Changes included
+- Mobile PiP lifecycle and explicit PiP menu entry, limited to fullscreen episode playback; PiP must not reuse the home Feed surface.
+- Media3 MediaSession service and forwarding bridge that follows DualPlayerPool active-slot promotion, refreshes previous/next commands, and strips local proxy playback URIs from exposed MediaItems and Timelines.
+- Screen-off fullscreen continuation, media metadata and bounded local artwork; swiping the task away from Recents retains the documented stop-playback policy.
+- Core ABI v2 follow-up persistence/scanning, API 24-safe dates, baseline initialization, retry timestamps, notice deduplication/filtering, backup sync and manual full scan.
+- Validated beixiaoguo:// deep links; session persistence for tab, series stack, episode, position and play/pause state; monotonic restore ownership gate.
+- Fixes for Feed-to-fullscreen prefetch, not-interested audio stop, season route replacement, long-series segment restoration and external search injection.
+- Regression tests for MediaSession URL redaction/slot navigation, follow-up scanning, deep links, session restore/position and episode segment sync.
+
+### Version and validation contract
+- Source defaults: versionName 1.0.8 and versionCode 100010. Signed Release computes a monotonic versionCode from its workflow run number.
+- Validate the exact final commit SHA with scripts/fetch-core-v2-aar.sh, ./gradlew --no-daemon testDebugUnitTest, and ./gradlew --no-daemon :app-mobile:assembleDebug :app-mobile:assembleRelease :app-tv:assembleDebug.
+- Do not publish v1.0.8 until Android V2 CI succeeds for the exact source SHA and signed Release verifies both APK signatures.
+- CI success is not physical-device proof. See docs/DEVICE_VALIDATION.md for PiP, lockscreen/screen-off, dual-slot transition and session-restore checks.
+
+### New-conversation handoff steps
+1. Read this section, docs/IMPLEMENTATION_HANDOFF_2026-12-31.md, AGENTS.md and docs/DEVICE_VALIDATION.md.
+2. Fetch current main HEAD and matching Android V2 CI run. Never infer success from an older SHA.
+3. If CI is red, inspect failing job steps/logs, fix source without weakening tests, push a fix and validate the new SHA.
+4. After exact-SHA CI is green, trigger signed release using a release/v1.0.8 branch at that exact SHA; record release URL, APK assets and checksums.
+5. Never persist or expose playback capability URLs, CENC keys, protected media payloads or secret headers. Keep 250ms playback progress out of the app root.

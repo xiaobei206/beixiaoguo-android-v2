@@ -103,3 +103,6 @@ V2 的工程结构、Core V2 接入、单测和 APK 自动构建已有可用基�
 - [ ] 播放实验室引擎选择固定在网络模式选择之后，设置区独立滚动，反馈/恢复默认/应用栏固定；DirectRAM 档位采用 15 个离散值，切集策略按需展开。
 - [ ] 新增 RamByteCache 整集覆盖、CatalogErrorSummary 脱敏及 DirectRAM 离散档位映射单测；必须以最终 commit 对应的 Android V2 CI 结果确认测试与 debug/release/TV 构建。
 - [ ] alpha.28 的手机/TV 真机画面、连续切集、Feed 断点、无 Content-Length 预取、切网、内存压力和运行时诊断仍需设备验收；CI 通过不等于真机 PASS。
+
+## 2026-12-31 full closure implementation
+The v1.0.8 source pass adds mobile PiP, safe MediaSession forwarding, screen-off fullscreen continuity, Core-ABI-backed follow-up scanning, validated beixiaoguo deep links, session restoration, and regression fixes for prefetch, season navigation, long-series segment sync and not-interested audio stopping. It does not change Rust Core or fabricate JNI calls. Test/build/release results must be recorded against exact commit SHAs; physical-device acceptance remains separate.

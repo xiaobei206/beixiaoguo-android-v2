@@ -21,3 +21,7 @@
 - **阻塞**：依赖设备、密钥、上游契约或其他当前不可替代的条件。
 
 不要把估算百分比、文件存在、编译成功或旧 SHA 的成功 CI 当作交付完成证据。每次接力更新都应记录检查日期、HEAD SHA、匹配 CI run，以及仍未完成的项目。
+
+## Latest handoff (2026-12-31)
+- [Full closure implementation handoff](IMPLEMENTATION_HANDOFF_2026-12-31.md): source scope, exact-SHA CI/Release verification, physical-device checks and continuation steps.
+- [HANDOFF.md](HANDOFF.md): latest implementation summary and architecture invariants.
