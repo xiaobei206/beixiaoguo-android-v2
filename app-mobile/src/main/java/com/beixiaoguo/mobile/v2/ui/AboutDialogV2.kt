@@ -53,7 +53,7 @@ internal fun AboutDialogV2(
                     Image(
                         painter = painterResource(com.beixiaoguo.mobile.v2.R.drawable.ic_launcher_foreground),
                         contentDescription = "贝小果 V2 图标",
-                        modifier = Modifier.fillMaxSize().padding(6.dp),
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
                 Text("贝小果 V2", color = Color(0xFFE2C27A), fontWeight = FontWeight.Bold, fontSize = 20.sp, textAlign = TextAlign.Center)
