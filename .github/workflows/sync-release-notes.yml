@@ -1,0 +1,43 @@
+name: Sync versioned release notes
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/release-notes/v*.md"
+
+permissions:
+  contents: write
+
+jobs:
+  sync-release-notes:
+    name: Update matching published release body
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release notes
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Update published release descriptions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+          CURRENT_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t notes < <(git diff --name-only "$BEFORE_SHA" "$CURRENT_SHA" -- .github/release-notes | grep -E '^\.github/release-notes/v[0-9]+\.[0-9]+\.[0-9]+(-[[:alnum:].-]+)?\.md$' || true)
+          if (( ${#notes[@]} == 0 )); then
+            echo "No versioned release-note files changed."
+            exit 0
+          fi
+          for note in "${notes[@]}"; do
+            tag="$(basename "$note" .md)"
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file "$note"
+              echo "Updated published release body for $tag from $note"
+            else
+              echo "No published release for $tag yet; the signed release workflow will use $note when creating it."
+            fi
+          done
