@@ -25,19 +25,36 @@ internal class RamByteCache(private val chunkBytes:Int=DEFAULT_CHUNK_BYTES) {
     private val chunks=LinkedHashMap<ChunkKey,Chunk>(16,.75f,true)
     private val lengths=HashMap<ResourceKey,Long>()
     private val feedWorkIds=LinkedHashSet<String>()
+    private var crossSeasonAnchorWorkId=""
+    private var crossSeasonRetainedWorkId=""
     @Volatile private var budget=0L;private var allocated=0L;private var cached=0L;private var hits=0L
     init{require(chunkBytes>0)}
     @Synchronized fun configure(maxBytes:Long){budget=maxBytes.coerceAtLeast(0L);if(budget==0L)clearLocked(true) else evictToBudget(0L)}
     fun effectiveBudgetBytes():Long=budget
     @Synchronized fun setResourceLength(resourceKey:String,scopeKey:String,totalLength:Long){if(resourceKey.isNotBlank()&&scopeKey.isNotBlank()&&totalLength>=0)lengths[ResourceKey(scopeKey,resourceKey)]=totalLength}
     @Synchronized fun resourceLength(resourceKey:String,scopeKey:String)=lengths[ResourceKey(scopeKey,resourceKey)]
+    @Synchronized fun setCrossSeasonWorkId(anchorWorkId:String,nextSeasonWorkId:String){
+        if(anchorWorkId.isBlank()||nextSeasonWorkId.isBlank()||anchorWorkId==nextSeasonWorkId){
+            crossSeasonAnchorWorkId="";crossSeasonRetainedWorkId=""
+        }else{
+            crossSeasonAnchorWorkId=anchorWorkId;crossSeasonRetainedWorkId=nextSeasonWorkId
+        }
+    }
     @Synchronized fun setActiveEpisode(workId:String,episodeIndex:Int,backCacheEpisodes:Int,forwardCacheEpisodes:Int=0){
         if(workId.isBlank()||episodeIndex<0){pruneFeedWindow();return}
+        if(crossSeasonAnchorWorkId.isNotBlank()&&workId!=crossSeasonAnchorWorkId){
+            crossSeasonAnchorWorkId="";crossSeasonRetainedWorkId=""
+        }
         val back=backCacheEpisodes.coerceIn(0,50);val forward=forwardCacheEpisodes.coerceIn(0,70)
         val first=if(back==0)0 else (episodeIndex-back).coerceAtLeast(0)
         val last=(episodeIndex.toLong()+forward).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        prune { scope->val work=scope.substringBefore('#');if(work in feedWorkIds)true else if(work!=workId)false
-            else scope.substringAfter('#',"").substringBefore('|').toIntOrNull()?.let{it in first..last}==true}
+        prune { scope->
+            val work=scope.substringBefore('#')
+            if(work in feedWorkIds)true
+            else if(crossSeasonRetainedWorkId.isNotBlank()&&work==crossSeasonRetainedWorkId)true
+            else if(work!=workId)false
+            else scope.substringAfter('#',"").substringBefore('|').toIntOrNull()?.let{it in first..last}==true
+        }
     }
     @Synchronized fun setFeedWindow(keepWorkIds:Set<String>,unlimitedBack:Boolean){
         val valid=keepWorkIds.filterTo(LinkedHashSet()){it.isNotBlank()}
@@ -145,7 +162,11 @@ internal class RamByteCache(private val chunkBytes:Int=DEFAULT_CHUNK_BYTES) {
     private fun remove(it:MutableIterator<MutableMap.MutableEntry<ChunkKey,Chunk>>,chunk:Chunk){
         it.remove();allocated=(allocated-chunk.allocation).coerceAtLeast(0);cached=(cached-chunk.covered).coerceAtLeast(0)
     }
-    private fun clearLocked(resetHits:Boolean){chunks.clear();lengths.clear();allocated=0;cached=0;if(resetHits)hits=0}
+    private fun clearLocked(resetHits:Boolean){
+        chunks.clear();lengths.clear();allocated=0;cached=0
+        crossSeasonAnchorWorkId="";crossSeasonRetainedWorkId=""
+        if(resetHits)hits=0
+    }
 }
 
 internal fun parseTotalLengthFromContentRange(headers:Map<String,List<String>>):Long?{

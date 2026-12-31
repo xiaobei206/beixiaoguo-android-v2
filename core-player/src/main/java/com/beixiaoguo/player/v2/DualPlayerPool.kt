@@ -32,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -146,11 +147,16 @@ class DualPlayerPool(
     val playbackLabStore = PlaybackLabStore(appContext)
     private val mediaCache = PlaybackMediaCacheV2(appContext)
     private val cacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Active episode and cross-season retention changes must execute in FIFO order.
+    private val cacheWindowOps = Channel<() -> Unit>(Channel.UNLIMITED)
 
     init {
         mediaCache.configure(playbackLabStore.activeConfig)
         cacheScope.launch {
             playbackLabStore.state.collect { state -> mediaCache.configure(state.activeConfig) }
+        }
+        cacheScope.launch {
+            for (op in cacheWindowOps) runCatching { op() }
         }
     }
 
@@ -238,6 +244,10 @@ class DualPlayerPool(
 
     fun updateFeedCacheWindow(keepWorkIds: Set<String>, unlimitedBack: Boolean) =
         mediaCache.setFeedWindow(keepWorkIds, unlimitedBack)
+
+    fun retainCrossSeasonCacheWorkId(anchorWorkId: String, nextSeasonWorkId: String) {
+        cacheWindowOps.trySend { mediaCache.setCrossSeasonWorkId(anchorWorkId, nextSeasonWorkId) }
+    }
 
     fun isEpisodeFullyCachedInRam(workId: String, episodeIndex: Int): Boolean =
         mediaCache.isEpisodeFullyCached(workId, episodeIndex)
@@ -535,9 +545,7 @@ class DualPlayerPool(
         val cacheWorkId = media.cacheWorkId
         val cacheEpisodeIndex = media.cacheEpisodeIndex
         val backCacheEpisodes = playbackLabStore.activeConfig.backCacheEpisodes
-        cacheScope.launch {
-            mediaCache.setActiveEpisode(cacheWorkId, cacheEpisodeIndex, backCacheEpisodes)
-        }
+        cacheWindowOps.trySend { mediaCache.setActiveEpisode(cacheWorkId, cacheEpisodeIndex, backCacheEpisodes) }
         slot.requestedStartPositionMs = startPositionMs.coerceAtLeast(0L)
         // Core Range cache remains in Core; optional bounded Kotlin cache obeys Playback Lab policy.
         if (slot.boundKey == key && slot.boundStreamId == media.streamId) {
@@ -729,9 +737,7 @@ class DualPlayerPool(
         val cacheWorkId = media.cacheWorkId
         val cacheEpisodeIndex = media.cacheEpisodeIndex
         val backCacheEpisodes = playbackLabStore.activeConfig.backCacheEpisodes
-        cacheScope.launch {
-            mediaCache.setActiveEpisode(cacheWorkId, cacheEpisodeIndex, backCacheEpisodes)
-        }
+        cacheWindowOps.trySend { mediaCache.setActiveEpisode(cacheWorkId, cacheEpisodeIndex, backCacheEpisodes) }
         publishSnapshot()
     }
 
@@ -746,6 +752,8 @@ class DualPlayerPool(
         if (requireReady && warm.player.playbackState != Player.STATE_READY) return false
         if (requireFirstFrame && !warm.firstFrameRendered) return false
 
+        val normalizedSpeed = speed.coerceIn(0.5f, 5f)
+        val maxPreRollDriftMs = maxOf(250L, (300.0 * normalizedSpeed).toLong())
         val switchStartedNanos = System.nanoTime()
         val oldActive = activeSlot
         DebugCrashRecorderV2.record(
@@ -777,7 +785,7 @@ class DualPlayerPool(
         warmupSlot = oldActive
         runCatching { onActiveSlotVisualSwap?.invoke(activeSlot.id) }
 
-        if (warm.requestedStartPositionMs == 0L && warm.player.currentPosition > 250L) {
+        if (warm.requestedStartPositionMs == 0L && warm.player.currentPosition > maxPreRollDriftMs) {
             warm.player.seekTo(0L)
         }
         LivePlaybackMetricsV2.beginEpisode(
@@ -796,7 +804,6 @@ class DualPlayerPool(
         (texturesBySlotId[activeSlot.id] ?: activeSlot.texture ?: texturesByKey[expectedKey])
             ?.let { attachExclusively(activeSlot, it) }
 
-        val normalizedSpeed = speed.coerceIn(0.5f, 5f)
         if (kotlin.math.abs(activeSlot.player.playbackParameters.speed - normalizedSpeed) > 0.001f) {
             activeSlot.player.setPlaybackParameters(PlaybackParameters(normalizedSpeed))
         }
@@ -816,9 +823,7 @@ class DualPlayerPool(
         val cacheWorkId = warm.cacheWorkId
         val cacheEpisodeIndex = warm.cacheEpisodeIndex
         val backCacheEpisodes = playbackLabStore.activeConfig.backCacheEpisodes
-        cacheScope.launch {
-            mediaCache.setActiveEpisode(cacheWorkId, cacheEpisodeIndex, backCacheEpisodes)
-        }
+        cacheWindowOps.trySend { mediaCache.setActiveEpisode(cacheWorkId, cacheEpisodeIndex, backCacheEpisodes) }
         mainHandler.post {
             if (activeSlot === warm && warm.boundKey == expectedKey) {
                 warm.player.setAudioAttributes(mediaAudioAttributes, true)
@@ -985,6 +990,7 @@ class DualPlayerPool(
         DebugCrashRecorderV2.record("player_pool.close", "dualCore=$enableDualCore", durable = true)
         runCatching { activeSlot.player.release() }
         runCatching { warmupSlot?.player?.release() }
+        cacheWindowOps.close()
         cacheScope.cancel()
         mediaCache.release()
         LoopbackOkHttpFactory.evictIdleConnections()

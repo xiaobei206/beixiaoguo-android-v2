@@ -120,7 +120,16 @@ class PlaybackLabConfigV2Test {
     fun crossSeasonQueueDefaultsOnAndPersists() {
         assertTrue(PlaybackLabConfig().queueCrossSeason)
         assertTrue(PlaybackLabConfig.fromJson(org.json.JSONObject("{}")).queueCrossSeason)
+
+        // v1.0.12/v13 wrote false as an unexposed placeholder; migrate it to enabled.
+        val legacyV13 = org.json.JSONObject()
+            .put("schemaVersion", 13)
+            .put("queueCrossSeason", false)
+        assertTrue(PlaybackLabConfig.fromJson(legacyV13).queueCrossSeason)
+
+        // v14 is the first version where false is a real user opt-out.
         val disabled = PlaybackLabConfig(queueCrossSeason = false)
+        assertEquals(14, disabled.toJson().optInt("schemaVersion"))
         assertEquals(false, PlaybackLabConfig.fromJson(disabled.toJson()).queueCrossSeason)
     }
 

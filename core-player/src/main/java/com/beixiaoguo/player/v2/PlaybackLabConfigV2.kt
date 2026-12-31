@@ -187,7 +187,7 @@ data class PlaybackLabConfig(
     )
 
     fun toJson(): JSONObject = JSONObject()
-        .put("schemaVersion", 13)
+        .put("schemaVersion", 14)
         .put("profileId", profileId)
         .put("cacheEngineId", cacheEngineId)
         .put("coreRangeCacheLimitMiB", coreRangeCacheLimitMiB)
@@ -317,6 +317,7 @@ data class PlaybackLabConfig(
         fun fromJson(json: JSONObject): PlaybackLabConfig {
             val id = json.optString("profileId", PlaybackLabPreset.DEFAULT.id)
             val base = forPreset(PlaybackLabPreset.fromId(id))
+            val schemaVersion = json.optInt("schemaVersion", 0)
             return base.copy(
                 profileId = id,
                 cacheEngineId = json.optString("cacheEngineId", base.cacheEngineId),
@@ -347,7 +348,7 @@ data class PlaybackLabConfig(
                 homeColdStartStarterLimitMiB = json.optInt("homeColdStartStarterLimitMiB", base.homeColdStartStarterLimitMiB),
                 transitionModeId = json.optString("transitionModeId", EpisodeTransitionMode.CLASSIC.id),
                 queueLeadSeconds = json.optInt("queueLeadSeconds", 15),
-                queueCrossSeason = json.optBoolean("queueCrossSeason", true),
+                queueCrossSeason = if (schemaVersion < 14) true else json.optBoolean("queueCrossSeason", true),
                 relayLeadSeconds = json.optInt("relayLeadSeconds", 10),
                 relayPrerenderFirstFrame = json.optBoolean("relayPrerenderFirstFrame", true),
                 relayHandoffLeadMs = json.optInt("relayHandoffLeadMs", 120),

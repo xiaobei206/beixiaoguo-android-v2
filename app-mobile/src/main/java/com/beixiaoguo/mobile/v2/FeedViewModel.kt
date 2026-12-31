@@ -2,8 +2,6 @@ package com.beixiaoguo.mobile.v2
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
-import android.os.Handler
-import android.os.Looper
 import android.view.TextureView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -166,7 +164,6 @@ class FeedViewModel(
     private val homeFeedSnapshotDetails = linkedMapOf<String, WorkDetailV2>()
     private val mediaPrefetchJobs = ConcurrentHashMap<String, Job>()
     private val starterPersistJobs = ConcurrentHashMap<String, Job>()
-    private val mainHandler = Handler(Looper.getMainLooper())
 
     val playbackLabStore: PlaybackLabStore get() = player.playbackLabStore
     fun playbackLabStats(): PlaybackLabStats = player.playbackLabStats()
@@ -1148,6 +1145,11 @@ class FeedViewModel(
         player.pool.onActiveSlotVisualSwap = handler
     }
 
+    /** Read the active role synchronously during native dual-slot Z-order updates. */
+    fun currentActiveSlotId(): String = player.pool.activeSlot.id
+
+    fun currentWarmupSlotId(): String = player.pool.warmupSlot?.id.orEmpty()
+
     fun detachFullscreenTexture(texture: TextureView) = player.detachTexture(texture)
 
     fun toggleFullscreenPlayback() = player.togglePlayback()
@@ -1727,7 +1729,7 @@ class FeedViewModel(
             feedCardKey = if (keepFeedSurface) previous!!.feedCardKey else "",
         )
         mutableFullscreenPlayback.value = session
-        mainHandler.post { onNavigationStateChanged() }
+        onNavigationStateChanged()
         val activePlayer = player.pool.activeSlot.player
         player.playback.publishPosition(
             com.beixiaoguo.player.v2.PlaybackPosition(
@@ -1915,6 +1917,7 @@ class FeedViewModel(
                 val nextSeason = resolveNextSeasonFirstEpisode(card)
                 val firstEpisode = nextSeason?.second?.episodes?.getOrNull(nextSeason.third)
                 if (nextSeason != null && firstEpisode != null) {
+                    player.pool.retainCrossSeasonCacheWorkId(card.hardKey, nextSeason.first.hardKey)
                     prefetchOne(nextSeason.first.hardKey, firstEpisode)
                 }
             }

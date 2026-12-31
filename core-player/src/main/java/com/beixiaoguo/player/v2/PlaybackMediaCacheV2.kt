@@ -163,6 +163,9 @@ internal class PlaybackMediaCacheV2(context: Context) : ComponentCallbacks2 {
         if (Looper.myLooper() != Looper.getMainLooper()) refreshRamBudget()
         ramCache.setActiveEpisode(workId,episodeIndex,backCacheEpisodes,forwardCacheEpisodes)
     }
+    fun setCrossSeasonWorkId(anchorWorkId: String, nextSeasonWorkId: String) {
+        ramCache.setCrossSeasonWorkId(anchorWorkId, nextSeasonWorkId)
+    }
     fun setFeedWindow(keepWorkIds: Set<String>, unlimitedBack: Boolean) {
         val valid = keepWorkIds.filterTo(LinkedHashSet()) { it.isNotBlank() }
         feedWindowWorkIds = if (unlimitedBack) {

@@ -662,28 +662,31 @@ fun FullscreenPlayerScreenV2(
                         factory = { ctx ->
                             DualSlotVideoHostV2(ctx).also { host ->
                                 viewModel.setDualSlotVisualSwapHandler { nextActiveSlotId ->
+                                    // Do not mutate Compose State on this synchronous handoff callback:
+                                    // StateFlow may still identify the old slot for one frame.
                                     host.showActiveSlot(nextActiveSlotId)
                                     val nextTexture = host.textureForSlot(nextActiveSlotId)
-                                    fullscreenTexture = nextTexture
                                     viewModel.attachFullscreenSlotTexture(nextActiveSlotId, nextTexture)
                                 }
                             }
                         },
                         modifier = Modifier.fillMaxSize(),
                         update = { host ->
+                            val liveActiveSlotId = viewModel.currentActiveSlotId()
+                            val liveWarmupSlotId = viewModel.currentWarmupSlotId()
                             host.setKeepScreenOnAll(playerState.isPlaying)
-                            host.updateSlotAspectRatio(activeSlotId, videoRatio)
-                            if (warmupSlotId.isNotBlank()) {
-                                host.updateSlotAspectRatio(warmupSlotId, warmRatio)
+                            host.updateSlotAspectRatio(liveActiveSlotId, videoRatio)
+                            if (liveWarmupSlotId.isNotBlank()) {
+                                host.updateSlotAspectRatio(liveWarmupSlotId, warmRatio)
                             }
-                            host.showActiveSlot(activeSlotId)
-                            val activeTexture = host.textureForSlot(activeSlotId)
+                            host.showActiveSlot(liveActiveSlotId)
+                            val activeTexture = host.textureForSlot(liveActiveSlotId)
                             fullscreenTexture = activeTexture
-                            viewModel.attachFullscreenSlotTexture(activeSlotId, activeTexture)
-                            if (prerenderFirstFrame && warmupSlotId.isNotBlank()) {
+                            viewModel.attachFullscreenSlotTexture(liveActiveSlotId, activeTexture)
+                            if (prerenderFirstFrame && liveWarmupSlotId.isNotBlank()) {
                                 viewModel.attachFullscreenSlotTexture(
-                                    warmupSlotId,
-                                    host.textureForSlot(warmupSlotId),
+                                    liveWarmupSlotId,
+                                    host.textureForSlot(liveWarmupSlotId),
                                 )
                             }
                         },

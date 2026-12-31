@@ -85,4 +85,20 @@ class RamByteCacheTest {
   assertEquals(after.effectiveBudgetBytes,c.effectiveBudgetBytes())
  }
 
+ @Test fun crossSeasonAnchorRetainsNextSeasonUntilLeavingAnchor(){
+  val c=RamByteCache(8);c.configure(256L)
+  val b=byteArrayOf(1,2,3)
+  c.put("r","s1#58|1080p",0,b,0,3)
+  c.put("r","s1#59|1080p",0,b,0,3)
+  c.put("r","s2#0|1080p",0,b,0,3)
+  c.setCrossSeasonWorkId("s1","s2")
+  c.setActiveEpisode("s1",59,1,2)
+  assertTrue(c.hasCoveredByte("r","s2#0|1080p",0L))
+  c.setActiveEpisode("s2",0,1,2)
+  assertTrue(c.hasCoveredByte("r","s2#0|1080p",0L))
+  assertFalse(c.hasCoveredByte("r","s1#59|1080p",0L))
+  c.setActiveEpisode("other",0,1,2)
+  assertFalse(c.hasCoveredByte("r","s2#0|1080p",0L))
+ }
+
 }
