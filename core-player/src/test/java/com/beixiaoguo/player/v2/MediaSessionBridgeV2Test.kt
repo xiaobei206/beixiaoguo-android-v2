@@ -182,7 +182,7 @@ class MediaSessionBridgeV2Test {
         val secretNext = MediaItem.Builder().setMediaId("mobile:ep-2")
             .setUri("http://127.0.0.1:48011/v1/media/capability/secret-two").build()
         stub.transitionTo(secretNext)
-        val sanitizer = SanitizingPlayerListenerV2(listener) { true }
+        val sanitizer = SanitizingPlayerListenerV2(listener, sessionActiveProvider = { true })
         sanitizer.onMediaItemTransition(secretNext, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
         sanitizer.onTimelineChanged(stub.currentTimeline, Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED)
 
