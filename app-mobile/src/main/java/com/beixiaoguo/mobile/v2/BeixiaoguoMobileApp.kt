@@ -11,6 +11,7 @@ import com.beixiaoguo.domain.v2.FollowUpStoreV2
 import com.beixiaoguo.domain.v2.LibraryStoreV2
 import com.beixiaoguo.ffi.v2.CoreV2ClientProvider
 import com.beixiaoguo.ffi.v2.CoreV2Gateway
+import com.beixiaoguo.player.v2.DebugCrashRecorderV2
 import com.beixiaoguo.player.v2.DualPlayerPool
 import com.beixiaoguo.player.v2.MediaSessionNavigationDelegateV2
 import com.beixiaoguo.player.v2.PlaybackOrchestrator
@@ -65,6 +66,8 @@ class BeixiaoguoMobileApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        // Install before lazy player/Core objects are created so a process failure leaves evidence.
+        DebugCrashRecorderV2.install(this, enable = BuildConfig.DEBUG)
         libraryScope.launch {
             // Corrupt/old local data must not prevent startup; the store still remains usable.
             runCatching { libraryStore.restore() }

@@ -1,0 +1,484 @@
+package com.beixiaoguo.player.v2
+
+import android.app.Activity
+import android.app.ActivityManager
+import android.app.Application
+import android.app.ApplicationExitInfo
+import android.content.ComponentCallbacks2
+import android.content.Context
+import android.content.res.Configuration
+import android.os.Build
+import android.os.Process
+import android.os.SystemClock
+import android.util.Log
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.PrintWriter
+import java.io.StringWriter
+import java.nio.charset.StandardCharsets
+import java.util.ArrayDeque
+import java.util.Date
+
+/**
+ * Debug-only, process-surviving crash evidence. It deliberately records no playback URLs,
+ * cookies, authorization headers, DRM keys, or raw MediaItem objects.
+ *
+ * The app module must explicitly enable this at Application.onCreate; release builds never do.
+ */
+object DebugCrashRecorderV2 {
+    const val DIRECTORY_NAME = "crash-diagnostics-v2"
+
+    private const val TAG = "BeixiaoguoCrashDebug"
+    private const val EVENT_FILE = "events.log"
+    private const val EXIT_FILE = "system-exits.log"
+    private const val CRASH_FILE = "crash-latest.txt"
+    private const val PLAYER_STATE_FILE = "player-last-state.txt"
+    private const val PLAYBACK_PROGRESS_FILE = "playback-progress.txt"
+    private const val PREVIOUS_PLAYER_STATE_FILE = "previous-session-player-state.log"
+    private const val EXIT_MARKER_FILE = "last-imported-exit-ms.txt"
+    private const val MAX_EVENT_BYTES = 512 * 1024L
+    private const val MAX_HISTORY_BYTES = 1024 * 1024L
+    private const val MAX_CRASH_BYTES = 512 * 1024
+    private const val MAX_TRACE_BYTES = 256 * 1024
+    private const val MAX_RECENT_EVENTS = 120
+    private const val MAX_STACK_THREADS = 40
+    private const val MAX_FRAMES_PER_THREAD = 36
+
+    private val ioLock = Any()
+    private val eventLock = Any()
+    private val recentEvents = ArrayDeque<String>()
+
+    @Volatile private var enabled = false
+    @Volatile private var appContext: Context? = null
+    @Volatile private var previousHandler: Thread.UncaughtExceptionHandler? = null
+    @Volatile private var latestPlayerSnapshot = "No player snapshot has been recorded."
+    @Volatile private var latestPlaybackProgress = "No playback progress has been recorded."
+    @Volatile private var lastProgressPersistElapsedMs = 0L
+    @Volatile private var crashHandlerInstalled = false
+
+    private val urlPattern = Regex("(?i)\\bhttps?://[^\\s\\\"'<>]+")
+    private val sensitiveHeaderPattern = Regex(
+        "(?im)^([ \\t]*(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|client-secret|password)[ \\t]*[:=])[^\\r\\n]*",
+    )
+    private val sensitiveValuePattern = Regex(
+        "(?i)(\\b(?:access_token|refresh_token|token|signature|sig|api_key|apikey|password|secret|authorization|cookie|key)\\s*=\\s*)[^&\\s,;\\]}]+",
+    )
+    private val bearerPattern = Regex("(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]+")
+
+    /** Must be called early from Application.onCreate and only enabled for a debuggable build. */
+    fun install(context: Context, enable: Boolean) {
+        if (!enable) return
+        synchronized(ioLock) {
+            if (enabled) return
+            val app = context.applicationContext
+            appContext = app
+
+            // Preserve the last persisted state before constructing a fresh player pool.
+            runCatching { preservePreviousPlayerState(app) }
+            runCatching {
+                latestPlayerSnapshot = File(directory(app), PLAYER_STATE_FILE)
+                    .takeIf { it.isFile }
+                    ?.readText(StandardCharsets.UTF_8)
+                    ?.take(8_000)
+                    ?.ifBlank { "No player snapshot has been recorded." }
+                    ?: "No player snapshot has been recorded."
+            }
+
+            runCatching {
+                latestPlaybackProgress = File(directory(app), PLAYBACK_PROGRESS_FILE)
+                    .takeIf { it.isFile }
+                    ?.readText(StandardCharsets.UTF_8)
+                    ?.take(1_000)
+                    ?.ifBlank { "No playback progress has been recorded." }
+                    ?: "No playback progress has been recorded."
+            }
+            enabled = true
+            record(
+                "app.start",
+                "package=${app.packageName}; version=${versionName(app)}; " +
+                    "sdk=${Build.VERSION.SDK_INT}; manufacturer=${Build.MANUFACTURER}; " +
+                    "model=${Build.MODEL}; device=${Build.DEVICE}; processPid=${Process.myPid()}",
+                durable = true,
+            )
+            runCatching { registerActivityLifecycleLogging(app) }
+            runCatching { collectPreviousProcessExits(app) }
+
+            if (!crashHandlerInstalled) {
+                val oldHandler = Thread.getDefaultUncaughtExceptionHandler()
+                previousHandler = oldHandler
+                Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                    runCatching { writeCrashReport(thread, throwable) }
+                        .onFailure { failure ->
+                            // Last-resort logcat evidence if app-private storage itself has failed.
+                            runCatching { Log.e(TAG, "Failed to persist crash diagnostics", failure) }
+                        }
+                    val delegate = previousHandler
+                    if (delegate != null) {
+                        delegate.uncaughtException(thread, throwable)
+                    } else {
+                        Process.killProcess(Process.myPid())
+                        kotlin.system.exitProcess(10)
+                    }
+                }
+                crashHandlerInstalled = true
+            }
+            Log.i(TAG, "Crash diagnostics enabled; private files directory: ${directory(app).absolutePath}")
+        }
+    }
+
+    /** Breadcrumbs are best-effort and bounded; durable=true forces the write to storage. */
+    fun record(event: String, detail: String = "", durable: Boolean = false) {
+        if (!enabled) return
+        val app = appContext ?: return
+        val line = buildString {
+            append("wallMs=").append(System.currentTimeMillis())
+            append(" elapsedMs=").append(SystemClock.elapsedRealtime())
+            append(" thread=").append(Thread.currentThread().name.take(80))
+            append(" event=").append(event.filter { it.isLetterOrDigit() || it in "._-" }.take(100))
+            if (detail.isNotBlank()) append(" detail=").append(sanitizeForLog(detail).replace('\n', ' ').take(1_500))
+        }
+        synchronized(eventLock) {
+            recentEvents.addLast(line)
+            while (recentEvents.size > MAX_RECENT_EVENTS) recentEvents.removeFirst()
+        }
+        runCatching {
+            appendRotating(
+                File(directory(app), EVENT_FILE),
+                "$line\n",
+                MAX_EVENT_BYTES,
+                backupCount = 3,
+                durable = durable,
+            )
+        }.onFailure { error ->
+            runCatching { Log.w(TAG, "Unable to append diagnostic breadcrumb: ${error.javaClass.simpleName}") }
+        }
+    }
+
+    /**
+     * Updated on player state transitions only (not on the 250ms position ticker), and persisted
+     * separately so Android native crashes can still be investigated on the next process launch.
+     */
+    fun updatePlayerSnapshot(snapshot: String) {
+        if (!enabled) return
+        val app = appContext ?: return
+        val safe = sanitizeForLog(snapshot).take(8_000)
+        latestPlayerSnapshot = safe
+        runCatching { writeAtomic(File(directory(app), PLAYER_STATE_FILE), safe + "\n", durable = false) }
+    }
+
+    /**
+     * Called from the existing position ticker. The in-memory value follows playback closely for
+     * Java crashes; disk is updated at most every five seconds for native process termination.
+     */
+    fun updatePlaybackProgress(positionMs: Long, bufferedPositionMs: Long, durationMs: Long, codec: String) {
+        if (!enabled) return
+        val safe = sanitizeForLog(
+            "positionMs=${positionMs.coerceAtLeast(0L)}; " +
+                "bufferedPositionMs=${bufferedPositionMs.coerceAtLeast(0L)}; " +
+                "durationMs=${durationMs.coerceAtLeast(0L)}; codec=${codec.take(120)}",
+        )
+        latestPlaybackProgress = safe
+        val now = SystemClock.elapsedRealtime()
+        val previous = lastProgressPersistElapsedMs
+        if (previous == 0L || now - previous >= 5_000L) {
+            lastProgressPersistElapsedMs = now
+            val app = appContext ?: return
+            runCatching {
+                writeAtomic(File(directory(app), PLAYBACK_PROGRESS_FILE), safe + "\n", durable = false)
+            }
+        }
+    }
+
+    internal fun sanitizeForLog(value: String): String {
+        var safe = urlPattern.replace(value) { "[URL_REDACTED]" }
+        safe = sensitiveHeaderPattern.replace(safe) { "${it.groupValues[1]}[REDACTED]" }
+        safe = sensitiveValuePattern.replace(safe) { "${it.groupValues[1]}[REDACTED]" }
+        safe = bearerPattern.replace(safe) { "Bearer [REDACTED]" }
+        return safe.take(MAX_CRASH_BYTES)
+    }
+
+    private fun directory(context: Context): File =
+        File(context.filesDir, DIRECTORY_NAME).apply { mkdirs() }
+
+    private fun preservePreviousPlayerState(context: Context) {
+        val dir = directory(context)
+        val oldState = File(dir, PLAYER_STATE_FILE)
+        if (!oldState.isFile || oldState.length() <= 0L) return
+        val body = runCatching { oldState.readText(StandardCharsets.UTF_8).take(8_000) }
+            .getOrDefault("[previous player state could not be read]")
+        appendRotating(
+            File(dir, PREVIOUS_PLAYER_STATE_FILE),
+            "\n===== new process started ${Date()} =====\n${sanitizeForLog(body)}\n",
+            MAX_HISTORY_BYTES,
+            backupCount = 2,
+            durable = true,
+        )
+    }
+
+    private fun registerActivityLifecycleLogging(context: Context) {
+        val app = context.applicationContext as? Application ?: return
+        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: android.os.Bundle?) {
+                record(
+                    "activity.created",
+                    "name=${activity.javaClass.simpleName}; restored=${savedInstanceState != null}",
+                )
+            }
+
+            override fun onActivityStarted(activity: Activity) {
+                record("activity.started", "name=${activity.javaClass.simpleName}")
+            }
+
+            override fun onActivityResumed(activity: Activity) {
+                record("activity.resumed", "name=${activity.javaClass.simpleName}", durable = true)
+            }
+
+            override fun onActivityPaused(activity: Activity) {
+                record("activity.paused", "name=${activity.javaClass.simpleName}", durable = true)
+            }
+
+            override fun onActivityStopped(activity: Activity) {
+                record("activity.stopped", "name=${activity.javaClass.simpleName}")
+            }
+
+            override fun onActivitySaveInstanceState(activity: Activity, outState: android.os.Bundle) {
+                record("activity.save_state", "name=${activity.javaClass.simpleName}")
+            }
+
+            override fun onActivityDestroyed(activity: Activity) {
+                record("activity.destroyed", "name=${activity.javaClass.simpleName}")
+            }
+        })
+        app.registerComponentCallbacks(object : ComponentCallbacks2 {
+            override fun onConfigurationChanged(newConfig: Configuration) {
+                val orientation = when (newConfig.orientation) {
+                    Configuration.ORIENTATION_LANDSCAPE -> "landscape"
+                    Configuration.ORIENTATION_PORTRAIT -> "portrait"
+                    else -> "undefined"
+                }
+                record(
+                    "app.configuration_changed",
+                    "orientation=$orientation; widthDp=${newConfig.screenWidthDp}; " +
+                        "heightDp=${newConfig.screenHeightDp}; densityDpi=${newConfig.densityDpi}",
+                    durable = true,
+                )
+            }
+
+            override fun onLowMemory() {
+                record("memory.low", "application low-memory callback", durable = true)
+            }
+
+            override fun onTrimMemory(level: Int) {
+                record(
+                    "memory.trim",
+                    "level=$level",
+                    durable = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
+                )
+            }
+        })
+    }
+
+    private fun collectPreviousProcessExits(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            record("system.exit_history_unavailable", "requires Android API 30+")
+            return
+        }
+        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+        val dir = directory(context)
+        val marker = File(dir, EXIT_MARKER_FILE)
+        val lastImported = runCatching { marker.readText().trim().toLong() }.getOrDefault(0L)
+        val exits = runCatching {
+            manager.getHistoricalProcessExitReasons(context.packageName, 0, 12)
+                .orEmpty()
+                .sortedBy { it.timestamp }
+        }.getOrElse {
+            record("system.exit_history_error", "type=${it.javaClass.simpleName}")
+            return
+        }
+
+        var latestImported = lastImported
+        for (exit in exits) {
+            if (exit.timestamp <= lastImported) continue
+            val text = buildString {
+                appendLine("===== Android process exit =====")
+                appendLine("timestampMs=${exit.timestamp} (${Date(exit.timestamp)})")
+                appendLine("reason=${reasonName(exit.reason)} (${exit.reason})")
+                appendLine("status=${exit.status}")
+                appendLine("importance=${exit.importance}")
+                appendLine("pssKb=${exit.pss} rssKb=${exit.rss}")
+                appendLine("processName=${sanitizeForLog(exit.processName.orEmpty())}")
+                appendLine("description=${sanitizeForLog(exit.description.orEmpty()).take(2_000)}")
+                appendLine("lastPersistedPlayerSnapshot:")
+                appendLine(
+                    runCatching {
+                        File(dir, PLAYER_STATE_FILE).takeIf { it.isFile }?.readText(StandardCharsets.UTF_8)
+                            ?: "unavailable"
+                    }.getOrDefault("unavailable").let(::sanitizeForLog),
+                )
+                appendLine("lastPersistedPlaybackProgress:")
+                appendLine(
+                    runCatching {
+                        File(dir, PLAYBACK_PROGRESS_FILE).takeIf { it.isFile }?.readText(StandardCharsets.UTF_8)
+                            ?: "unavailable"
+                    }.getOrDefault("unavailable").let(::sanitizeForLog),
+                )
+                appendLine("nativeOrAnrTrace:")
+                val trace = readTrace(exit)
+                appendLine(if (trace.isBlank()) "[No system trace exposed for this exit]" else sanitizeForLog(trace))
+                appendLine()
+            }
+            appendRotating(
+                File(dir, EXIT_FILE),
+                sanitizeForLog(text) + "\n",
+                MAX_HISTORY_BYTES,
+                backupCount = 3,
+                durable = true,
+            )
+            record(
+                "system.process_exit_imported",
+                "timestampMs=${exit.timestamp}; reason=${reasonName(exit.reason)}; status=${exit.status}",
+                durable = true,
+            )
+            if (exit.timestamp > latestImported) latestImported = exit.timestamp
+        }
+        if (latestImported > lastImported) {
+            writeAtomic(marker, latestImported.toString(), durable = true)
+        }
+    }
+
+    private fun reasonName(reason: Int): String = when (reason) {
+        ApplicationExitInfo.REASON_ANR -> "ANR"
+        ApplicationExitInfo.REASON_CRASH -> "JAVA_CRASH"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "NATIVE_CRASH"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+        ApplicationExitInfo.REASON_EXIT_SELF -> "EXIT_SELF"
+        ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+        ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED"
+        ApplicationExitInfo.REASON_PACKAGE_UPDATED -> "PACKAGE_UPDATED"
+        ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE -> "PACKAGE_STATE_CHANGE"
+        ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "DEPENDENCY_DIED"
+        ApplicationExitInfo.REASON_OTHER -> "OTHER"
+        else -> "REASON_$reason"
+    }
+
+    private fun readTrace(exit: ApplicationExitInfo): String {
+        val input = runCatching { exit.traceInputStream }.getOrNull() ?: return ""
+        return runCatching {
+            input.use { stream ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(8 * 1024)
+                var remaining = MAX_TRACE_BYTES
+                while (remaining > 0) {
+                    val read = stream.read(buffer, 0, minOf(buffer.size, remaining))
+                    if (read <= 0) break
+                    output.write(buffer, 0, read)
+                    remaining -= read
+                }
+                output.toString(StandardCharsets.UTF_8.name())
+            }
+        }.getOrDefault("")
+    }
+
+    private fun writeCrashReport(thread: Thread, throwable: Throwable) {
+        val app = appContext ?: return
+        val dir = directory(app)
+        val report = buildString {
+            appendLine("BEIXIAOGUO V2 DEBUG CRASH REPORT")
+            appendLine("capturedAt=${Date()} wallMs=${System.currentTimeMillis()}")
+            appendLine("package=${app.packageName}")
+            appendLine("version=${versionName(app)}")
+            appendLine("sdk=${Build.VERSION.SDK_INT} release=${Build.VERSION.RELEASE}")
+            appendLine("manufacturer=${Build.MANUFACTURER} model=${Build.MODEL} device=${Build.DEVICE}")
+            appendLine("pid=${Process.myPid()} crashedThread=${thread.name} threadId=${thread.id}")
+            appendLine()
+            appendLine("===== LAST PLAYER SNAPSHOT =====")
+            appendLine(latestPlayerSnapshot)
+            appendLine()
+            appendLine("===== LAST PLAYBACK PROGRESS =====")
+            appendLine(latestPlaybackProgress)
+            appendLine()
+            appendLine("===== UNCAUGHT EXCEPTION =====")
+            val writer = StringWriter()
+            throwable.printStackTrace(PrintWriter(writer))
+            appendLine(writer.toString())
+            appendLine("===== RECENT BREADCRUMBS =====")
+            synchronized(eventLock) {
+                recentEvents.forEach { appendLine(it) }
+            }
+            appendLine()
+            appendLine("===== PROCESS THREAD STACKS =====")
+            val stacks = runCatching { Thread.getAllStackTraces() }.getOrDefault(emptyMap())
+            stacks.entries
+                .sortedBy { it.key.name }
+                .take(MAX_STACK_THREADS)
+                .forEach { (otherThread, frames) ->
+                    appendLine(
+                        "thread=${otherThread.name} id=${otherThread.id} state=${otherThread.state} " +
+                            "daemon=${otherThread.isDaemon}",
+                    )
+                    frames.take(MAX_FRAMES_PER_THREAD).forEach { frame -> appendLine("  at ${frame}") }
+                    appendLine()
+                }
+        }.let(::sanitizeForLog).take(MAX_CRASH_BYTES)
+
+        writeAtomic(File(dir, CRASH_FILE), report + "\n", durable = true)
+        appendRotating(
+            File(dir, "crash-history.log"),
+            "\n===== ${Date()} =====\n$report\n",
+            MAX_HISTORY_BYTES,
+            backupCount = 3,
+            durable = true,
+        )
+        Log.e(TAG, "Crash report saved to ${File(dir, CRASH_FILE).absolutePath}")
+    }
+
+    private fun versionName(context: Context): String = runCatching {
+        @Suppress("DEPRECATION")
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+    }.getOrDefault("unknown")
+
+    private fun appendRotating(
+        file: File,
+        text: String,
+        maxBytes: Long,
+        backupCount: Int,
+        durable: Boolean,
+    ) {
+        val bytes = text.toByteArray(StandardCharsets.UTF_8)
+        synchronized(ioLock) {
+            file.parentFile?.mkdirs()
+            if (file.exists() && file.length() + bytes.size > maxBytes) {
+                for (index in backupCount downTo 1) {
+                    val source = if (index == 1) file else File(file.parentFile, "${file.name}.${index - 1}")
+                    val target = File(file.parentFile, "${file.name}.$index")
+                    if (target.exists()) target.delete()
+                    if (source.exists()) source.renameTo(target)
+                }
+            }
+            FileOutputStream(file, true).use { output ->
+                output.write(bytes)
+                output.flush()
+                if (durable) output.fd.sync()
+            }
+        }
+    }
+
+    private fun writeAtomic(file: File, text: String, durable: Boolean) {
+        synchronized(ioLock) {
+            file.parentFile?.mkdirs()
+            val temporary = File(file.parentFile, "${file.name}.tmp")
+            FileOutputStream(temporary, false).use { output ->
+                output.write(text.toByteArray(StandardCharsets.UTF_8))
+                output.flush()
+                if (durable) output.fd.sync()
+            }
+            if (file.exists() && !file.delete()) {
+                throw IllegalStateException("Unable to replace ${file.name}")
+            }
+            if (!temporary.renameTo(file)) {
+                throw IllegalStateException("Unable to publish ${file.name}")
+            }
+        }
+    }
+}

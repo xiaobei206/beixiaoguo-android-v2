@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.TextureView
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.beixiaoguo.player.v2.DebugCrashRecorderV2
 import com.beixiaoguo.player.v2.DualPlayerPool
 import com.beixiaoguo.player.v2.Media3CodecCapabilitiesV2
 import com.beixiaoguo.player.v2.PlaybackOrchestrator
@@ -89,13 +90,22 @@ class PlayerViewModel(
                 val slot = pool.activeSlot
                 val streamId = slot.boundStreamId
                 if (streamId.isNotBlank() && slot.player.isPlaying) {
+                    val positionMs = slot.player.currentPosition.coerceAtLeast(0L)
+                    val bufferedPositionMs = slot.player.bufferedPosition.coerceAtLeast(0L)
+                    val durationMs = slot.player.duration.takeIf { it > 0L } ?: 0L
                     playback.publishPosition(
                         PlaybackPosition(
                             episodeId = episodeByStreamId[streamId].orEmpty(),
-                            positionMs = slot.player.currentPosition.coerceAtLeast(0L),
-                            bufferedPositionMs = slot.player.bufferedPosition.coerceAtLeast(0L),
-                            durationMs = slot.player.duration.takeIf { it > 0L } ?: 0L,
+                            positionMs = positionMs,
+                            bufferedPositionMs = bufferedPositionMs,
+                            durationMs = durationMs,
                         )
+                    )
+                    DebugCrashRecorderV2.updatePlaybackProgress(
+                        positionMs = positionMs,
+                        bufferedPositionMs = bufferedPositionMs,
+                        durationMs = durationMs,
+                        codec = slot.sourceCodec,
                     )
                 }
             }

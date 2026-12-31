@@ -38,6 +38,7 @@ android {
         targetSdk = 35
         versionCode = releaseVersionCode
         versionName = releaseVersionName
+        resValue("string", "app_label", "贝小果 V2")
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
 
@@ -47,6 +48,12 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            // Keep the diagnostic build alongside the signed production app.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-crashdebug"
+            resValue("string", "app_label", "贝小果 V2 崩溃诊断")
+        }
         getByName("release") {
             isMinifyEnabled = true
             isShrinkResources = true

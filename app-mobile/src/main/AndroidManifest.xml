@@ -13,7 +13,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:name=".BeixiaoguoMobileApp"
         android:allowBackup="false"
-        android:label="贝小果 V2"
+        android:label="@string/app_label"
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
         android:networkSecurityConfig="@xml/network_security_config"

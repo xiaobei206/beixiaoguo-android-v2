@@ -171,6 +171,10 @@ class DualPlayerPool(
             internal set
         var videoHeight: Int = 0
             internal set
+        var sourceCodec: String = ""
+            internal set
+        var sourceProtected: Boolean = false
+            internal set
     }
 
     var activeSlot: Slot = createSlot("slot-A", true)
@@ -250,12 +254,28 @@ class DualPlayerPool(
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (slot.isActiveRole) LivePlaybackMetricsV2.onPlaybackStateChanged(playbackState)
+                DebugCrashRecorderV2.record(
+                    "player.state",
+                    "slot=${slot.id}; state=$playbackState; active=${slot.isActiveRole}",
+                )
                 publishSnapshot()
             }
 
-            override fun onIsPlayingChanged(isPlaying: Boolean) = publishSnapshot()
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                DebugCrashRecorderV2.record(
+                    "player.is_playing",
+                    "slot=${slot.id}; value=$isPlaying; active=${slot.isActiveRole}",
+                )
+                publishSnapshot()
+            }
 
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = publishSnapshot()
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                DebugCrashRecorderV2.record(
+                    "player.play_when_ready",
+                    "slot=${slot.id}; value=$playWhenReady; reason=$reason; active=${slot.isActiveRole}",
+                )
+                publishSnapshot()
+            }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
@@ -268,6 +288,13 @@ class DualPlayerPool(
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 slot.errorClass = error.javaClass.simpleName.take(80)
                 slot.errorCode = error.errorCode
+                DebugCrashRecorderV2.record(
+                    "player.error",
+                    "slot=${slot.id}; active=${slot.isActiveRole}; class=${slot.errorClass}; " +
+                        "code=${slot.errorCode}; cause=${error.cause?.javaClass?.simpleName.orEmpty()}; " +
+                        "message=${error.message.orEmpty()}",
+                    durable = true,
+                )
                 publishSnapshot()
             }
         })
@@ -278,6 +305,11 @@ class DualPlayerPool(
                 renderTimeMs: Long,
             ) {
                 slot.firstFrameRendered = true
+                DebugCrashRecorderV2.record(
+                    "player.first_frame",
+                    "slot=${slot.id}; active=${slot.isActiveRole}; width=${slot.videoWidth}; height=${slot.videoHeight}",
+                    durable = true,
+                )
                 publishSnapshot()
             }
 
@@ -288,6 +320,11 @@ class DualPlayerPool(
                 initializationDurationMs: Long,
             ) {
                 if (slot.isActiveRole) LivePlaybackMetricsV2.onDecoderInitialized(decoderName)
+                DebugCrashRecorderV2.record(
+                    "decoder.initialized",
+                    "slot=${slot.id}; active=${slot.isActiveRole}; decoder=${decoderName.take(120)}",
+                    durable = true,
+                )
             }
 
             override fun onBandwidthEstimate(
@@ -305,6 +342,12 @@ class DualPlayerPool(
                 decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
             ) {
                 if (slot.isActiveRole) LivePlaybackMetricsV2.onVideoFormat(format)
+                DebugCrashRecorderV2.record(
+                    "decoder.video_format",
+                    "slot=${slot.id}; active=${slot.isActiveRole}; codec=${format.codecs.orEmpty().take(100)}; " +
+                        "mime=${format.sampleMimeType.orEmpty().take(80)}; size=${format.width}x${format.height}; " +
+                        "fps=${format.frameRate}; bitrate=${format.bitrate}",
+                )
             }
 
             override fun onAudioInputFormatChanged(
@@ -418,12 +461,26 @@ class DualPlayerPool(
         slot.texture?.let { old -> runCatching { slot.player.clearVideoTextureView(old) } }
         slot.texture = view
         runCatching { slot.player.setVideoTextureView(view) }
+        DebugCrashRecorderV2.record(
+            "surface.attach",
+            "slot=${slot.id}; active=${slot.isActiveRole}; available=${view.isAvailable}; " +
+                "sourceCodec=${slot.sourceCodec}; sourceBound=${slot.boundKey.isNotBlank()}",
+            durable = true,
+        )
         publishSnapshot()
     }
 
     private fun detachSlotTexture(slot: Slot) {
+        val hadTexture = slot.texture != null
         slot.texture?.let { view -> runCatching { slot.player.clearVideoTextureView(view) } }
         slot.texture = null
+        if (hadTexture) {
+            DebugCrashRecorderV2.record(
+                "surface.detach",
+                "slot=${slot.id}; active=${slot.isActiveRole}; sourceBound=${slot.boundKey.isNotBlank()}",
+                durable = true,
+            )
+        }
     }
 
     fun detachTexture(view: TextureView) {
@@ -443,6 +500,13 @@ class DualPlayerPool(
         autoPlay: Boolean = true,
     ): Boolean {
         val slot = activeSlot
+        DebugCrashRecorderV2.record(
+            "player.start_requested",
+            "slot=${slot.id}; codec=${media.codec.take(100)}; protected=${media.isProtected}; " +
+                "size=${media.width}x${media.height}; resumeMs=${startPositionMs.coerceAtLeast(0L)}; " +
+                "speed=$speed; autoPlay=$autoPlay; dualCore=$enableDualCore",
+            durable = true,
+        )
         mediaCache.setActiveEpisode(media.cacheWorkId, media.cacheEpisodeIndex, playbackLabStore.activeConfig.backCacheEpisodes)
         slot.requestedStartPositionMs = startPositionMs.coerceAtLeast(0L)
         // Core Range cache remains in Core; optional bounded Kotlin cache obeys Playback Lab policy.
@@ -471,6 +535,11 @@ class DualPlayerPool(
     /** Prepares silently without play() or requesting audio focus from the active slot. */
     fun prepareWarmup(key: String, media: PreparedMediaStream, startPositionMs: Long = 0L): Boolean {
         val slot = warmupSlot ?: return false
+        DebugCrashRecorderV2.record(
+            "player.warmup_requested",
+            "slot=${slot.id}; codec=${media.codec.take(100)}; protected=${media.isProtected}; " +
+                "size=${media.width}x${media.height}; resumeMs=${startPositionMs.coerceAtLeast(0L)}",
+        )
         slot.requestedStartPositionMs = startPositionMs.coerceAtLeast(0L)
         if (slot.boundKey == key && slot.boundStreamId == media.streamId) {
             (texturesBySlotId[slot.id] ?: texturesByKey[key])?.let { attachExclusively(slot, it) }
@@ -520,6 +589,8 @@ class DualPlayerPool(
         slot.boundKey = key
         slot.boundStreamId = media.streamId
         slot.boundEpisodeId = media.episodeId
+        slot.sourceCodec = media.codec.take(120)
+        slot.sourceProtected = media.isProtected
         slot.cacheWorkId = media.cacheWorkId
         slot.cacheEpisodeIndex = media.cacheEpisodeIndex
         slot.firstFrameRendered = false
@@ -593,6 +664,12 @@ class DualPlayerPool(
         if (requireFirstFrame && !warm.firstFrameRendered) return false
         val switchStartedNanos = System.nanoTime()
         val oldActive = activeSlot
+        DebugCrashRecorderV2.record(
+            "player.promote_begin",
+            "from=${oldActive.id}; to=${warm.id}; ready=${warm.player.playbackState == Player.STATE_READY}; " +
+                "firstFrame=${warm.firstFrameRendered}; oldBound=${oldActive.boundKey.isNotBlank()}; newCodec=${warm.sourceCodec}",
+            durable = true,
+        )
         oldActive.player.playWhenReady = false
         oldActive.player.pause()
         oldActive.player.volume = 0f
@@ -609,6 +686,8 @@ class DualPlayerPool(
         oldActive.errorCode = 0
         oldActive.videoWidth = 0
         oldActive.videoHeight = 0
+        oldActive.sourceCodec = ""
+        oldActive.sourceProtected = false
         warm.isActiveRole = true
         activeSlot = warm
         warmupSlot = oldActive
@@ -626,6 +705,11 @@ class DualPlayerPool(
         activeSlot.player.play()
         onActivePlayerChanged?.invoke(activeSlot.player)
         lastSwitchLatencyMs = ((System.nanoTime() - switchStartedNanos) / 1_000_000L).coerceAtLeast(0L)
+        DebugCrashRecorderV2.record(
+            "player.promote_complete",
+            "activeSlot=${activeSlot.id}; latencyMs=${lastSwitchLatencyMs}; codec=${activeSlot.sourceCodec}",
+            durable = true,
+        )
         cacheScope.launch(Dispatchers.Main) {
             delay(80L)
             // Never clear a slot that was rebound for a newer warmup during this grace period.
@@ -654,6 +738,9 @@ class DualPlayerPool(
             slot.errorCode = 0
             slot.videoWidth = 0
             slot.videoHeight = 0
+            slot.sourceCodec = ""
+            slot.sourceProtected = false
+            DebugCrashRecorderV2.record("player.discard_warmup", "slot=${slot.id}", durable = true)
             publishSnapshot()
         }
     }
@@ -661,6 +748,11 @@ class DualPlayerPool(
     fun stopActiveIfBound(key: String) {
         val slot = activeSlot
         if (slot.boundKey != key) return
+        DebugCrashRecorderV2.record(
+            "player.stop_active",
+            "slot=${slot.id}; codec=${slot.sourceCodec}; positionMs=${slot.player.currentPosition.coerceAtLeast(0L)}",
+            durable = true,
+        )
         slot.player.playWhenReady = false
         slot.player.pause()
         slot.player.stop()
@@ -672,10 +764,13 @@ class DualPlayerPool(
         slot.errorCode = 0
         slot.videoWidth = 0
         slot.videoHeight = 0
+        slot.sourceCodec = ""
+        slot.sourceProtected = false
         publishSnapshot()
     }
 
     fun pauseAll() {
+        DebugCrashRecorderV2.record("player.pause_all", "activeSlot=${activeSlot.id}; warmupPresent=${warmupSlot != null}", durable = true)
         activeSlot.player.playWhenReady = false
         activeSlot.player.pause()
         warmupSlot?.player?.apply {
@@ -687,6 +782,11 @@ class DualPlayerPool(
 
     fun pauseOrResume() {
         val player = activeSlot.player
+        DebugCrashRecorderV2.record(
+            "player.pause_or_resume",
+            "slot=${activeSlot.id}; beforePlaying=${player.isPlaying}; state=${player.playbackState}; positionMs=${player.currentPosition.coerceAtLeast(0L)}",
+            durable = true,
+        )
         if (player.isPlaying) {
             player.pause()
         } else {
@@ -725,9 +825,40 @@ class DualPlayerPool(
             warmupState = warmupSlot?.player?.playbackState ?: Player.STATE_IDLE,
             lastSwitchLatencyMs = lastSwitchLatencyMs,
         )
+        runCatching {
+            val active = activeSlot
+            val warmup = warmupSlot
+            DebugCrashRecorderV2.updatePlayerSnapshot(
+                buildString {
+                    appendLine("dualCore=$enableDualCore")
+                    appendLine(
+                        "active: slot=${active.id}; bound=${active.boundKey.isNotBlank()}; " +
+                            "state=${active.player.playbackState}; playWhenReady=${active.player.playWhenReady}; " +
+                            "isPlaying=${active.player.isPlaying}; positionMs=${active.player.currentPosition.coerceAtLeast(0L)}; " +
+                            "durationMs=${active.player.duration.coerceAtLeast(0L)}; firstFrame=${active.firstFrameRendered}; " +
+                            "codec=${active.sourceCodec}; protected=${active.sourceProtected}; " +
+                            "size=${active.videoWidth}x${active.videoHeight}; error=${active.errorClass}; " +
+                            "errorCode=${active.errorCode}; textureAttached=${active.texture != null}; " +
+                            "textureAvailable=${active.texture?.isAvailable ?: false}",
+                    )
+                    appendLine(
+                        if (warmup == null) "warmup: absent"
+                        else "warmup: slot=${warmup.id}; bound=${warmup.boundKey.isNotBlank()}; " +
+                            "state=${warmup.player.playbackState}; playWhenReady=${warmup.player.playWhenReady}; " +
+                            "isPlaying=${warmup.player.isPlaying}; firstFrame=${warmup.firstFrameRendered}; " +
+                            "codec=${warmup.sourceCodec}; protected=${warmup.sourceProtected}; " +
+                            "size=${warmup.videoWidth}x${warmup.videoHeight}; error=${warmup.errorClass}; " +
+                            "errorCode=${warmup.errorCode}; textureAttached=${warmup.texture != null}; " +
+                            "textureAvailable=${warmup.texture?.isAvailable ?: false}",
+                    )
+                    appendLine("lastSwitchLatencyMs=${lastSwitchLatencyMs ?: -1L}")
+                },
+            )
+        }
     }
 
     override fun close() {
+        DebugCrashRecorderV2.record("player_pool.close", "dualCore=$enableDualCore", durable = true)
         runCatching { activeSlot.player.release() }
         runCatching { warmupSlot?.player?.release() }
         cacheScope.cancel()
