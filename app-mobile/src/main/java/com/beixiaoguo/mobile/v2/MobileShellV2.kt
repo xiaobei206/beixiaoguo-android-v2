@@ -119,7 +119,6 @@ fun MobileShellV2(
     var restoreReady by remember { mutableStateOf(false) }
     var restoreJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var externalSearchQuery by remember { mutableStateOf("") }
-    var externalSearchNonce by remember { mutableIntStateOf(0) }
 
     fun buildSessionSnapshot(): MobileSessionV2 {
         val fs = fullscreenSession
@@ -179,7 +178,7 @@ fun MobileShellV2(
                 router.openSeries(WorkCardV2(id = link.seriesId, title = "加载中…"))
             }
             is DeepLinkV2.PlaySeries -> {
-                viewModel.loadSeriesAndPlay(
+                viewModel.playDeepLinkSeries(
                     seriesId = link.seriesId,
                     episodeIndexOverride = link.episodeNumber?.minus(1),
                 )
@@ -188,7 +187,6 @@ fun MobileShellV2(
                 if (fullscreenSession != null) viewModel.closeFullscreenPlayback(allowHandBackToFeed = false)
                 router.select(UiAppTab.SEARCH)
                 externalSearchQuery = link.query
-                externalSearchNonce++
             }
         }
         onDeepLinkConsumed()
@@ -263,7 +261,7 @@ fun MobileShellV2(
         }
     }
 
-    val feedVisible = fullscreenSession == null && selectedCard == null && tab == MobileTabV2.FEED
+    val feedVisible = restoreReady && fullscreenSession == null && selectedCard == null && tab == MobileTabV2.FEED
     LaunchedEffect(feedVisible) { viewModel.onFeedVisibilityChanged(feedVisible) }
 
     Box(Modifier.fillMaxSize()) {
@@ -327,10 +325,11 @@ fun MobileShellV2(
                             Button(onClick = { router.back() }) { Text("返回") }
                         }
                         else -> SeriesScreenV2(
-                            card = card,
+                            // Prefer resolved catalog data over placeholder deep-link/history cards.
+                            card = matchedDetail.card,
                             detail = matchedDetail,
                             seasons = seasons,
-                            record = records[card.hardKey],
+                            record = records[matchedDetail.card.hardKey] ?: records[card.hardKey],
                             playbackError = feedState.playbackError,
                             onBack = { router.back() },
                             onSelectSeason = { season ->
@@ -339,21 +338,22 @@ fun MobileShellV2(
                                     title = season.title,
                                     coverUrl = season.coverUrl,
                                     episodeCount = season.episodeCount,
-                                    sourceId = card.sourceId,
+                                    sourceId = matchedDetail.card.sourceId,
                                 ))
                             },
                             onPlayEpisode = { index ->
                                 val episode = matchedDetail.episodes.getOrNull(index)
                                 if (episode != null) {
-                                    val saved = records[card.hardKey]
+                                    val resolvedCard = matchedDetail.card
+                                    val saved = records[resolvedCard.hardKey] ?: records[card.hardKey]
                                     val savedPosition = if (saved?.lastEpisodeId == episode.id) saved.positionMs else 0L
                                     val resume = safeResumePosition(savedPosition, episode.durationMs)
-                                    viewModel.startFullscreenPlayback(card, matchedDetail, index, resume)
+                                    viewModel.startFullscreenPlayback(resolvedCard, matchedDetail, index, resume)
                                 }
                             },
-                            onToggleFavorite = { viewModel.toggleFavorite(card) },
-                            onToggleFollowing = { viewModel.toggleFollowing(card) },
-                            onMarkWatched = { index, watched -> viewModel.toggleEpisodeWatched(card, index, watched) },
+                            onToggleFavorite = { viewModel.toggleFavorite(matchedDetail.card) },
+                            onToggleFollowing = { viewModel.toggleFollowing(matchedDetail.card) },
+                            onMarkWatched = { index, watched -> viewModel.toggleEpisodeWatched(matchedDetail.card, index, watched) },
                         )
                     }
                 }
@@ -387,7 +387,7 @@ fun MobileShellV2(
                         viewModel = viewModel,
                         onOpenSeries = { router.openSeries(it) },
                         externalSearchQuery = externalSearchQuery,
-                        externalSearchNonce = externalSearchNonce,
+                        onExternalSearchConsumed = { externalSearchQuery = "" },
                     )
                     MobileTabV2.MINE -> MineScreenV2(
                         records = records,

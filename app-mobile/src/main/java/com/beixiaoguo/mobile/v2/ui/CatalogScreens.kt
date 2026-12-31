@@ -377,7 +377,7 @@ fun SearchScreenV2(
     viewModel: FeedViewModel,
     onOpenSeries: (WorkCardV2) -> Unit,
     externalSearchQuery: String = "",
-    externalSearchNonce: Int = 0,
+    onExternalSearchConsumed: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val records by libraryStore.records.collectAsState()
@@ -399,7 +399,6 @@ fun SearchScreenV2(
     var loadMoreFailed by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var searchRequestId by remember { mutableIntStateOf(0) }
-    var handledExternalNonce by rememberSaveable { mutableIntStateOf(0) }
     val gridState = rememberLazyGridState()
 
     LaunchedEffect(hotReloadKey) {
@@ -490,10 +489,10 @@ fun SearchScreenV2(
             }
         }
     }
-    LaunchedEffect(externalSearchNonce, externalSearchQuery) {
-        if (externalSearchNonce > handledExternalNonce && externalSearchQuery.isNotBlank()) {
-            handledExternalNonce = externalSearchNonce
+    LaunchedEffect(externalSearchQuery) {
+        if (externalSearchQuery.isNotBlank()) {
             submitSearch(externalSearchQuery)
+            onExternalSearchConsumed()
         }
     }
     suspend fun loadNextSearchPage() {
