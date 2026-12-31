@@ -123,6 +123,7 @@ class MediaSessionBridgeV2Test {
             override fun hasNextEpisode(): Boolean = currentEpisode < totalEpisodes
             override fun hasPreviousEpisode(): Boolean = currentEpisode > 1
             override fun stepEpisode(delta: Int) { stepped += delta }
+            override fun isFullscreenSessionActive(): Boolean = true
         }
 
         val initial = MediaSessionForwardingPlayerV2(slotA) { nav }
@@ -176,6 +177,7 @@ class MediaSessionBridgeV2Test {
             MediaItem.Builder().setMediaId("mobile:ep-2")
                 .setUri("http://127.0.0.1:48011/v1/media/capability/secret-two").build()
         )
+        assertEquals("mobile:ep-2", pushedItem?.mediaId)
         assertNull(pushedItem?.localConfiguration)
         assertFalse(pushedItem.toString().contains("secret-two"))
         assertFalse(pushedTimeline?.getWindow(0, Timeline.Window())?.mediaItem?.toString()?.contains("127.0.0.1") == true)
