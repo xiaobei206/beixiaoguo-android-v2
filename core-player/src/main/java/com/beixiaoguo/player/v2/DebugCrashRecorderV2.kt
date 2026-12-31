@@ -134,7 +134,7 @@ object DebugCrashRecorderV2 {
         }
     }
 
-    /** Breadcrumbs are best-effort and bounded; durable=true forces the write to storage. */
+    /** Breadcrumbs are memory-first and bounded; durable=true fsyncs on the serial background writer. */
     fun record(event: String, detail: String = "", durable: Boolean = false) {
         if (!enabled) return
         val app = appContext ?: return
