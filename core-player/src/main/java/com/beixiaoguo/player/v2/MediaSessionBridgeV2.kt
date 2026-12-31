@@ -31,6 +31,19 @@ internal fun sanitizeMediaItemForSessionV2(item: MediaItem): MediaItem =
         .setMediaMetadata(item.mediaMetadata)
         .build()
 
+private fun sanitizePositionInfoForSessionV2(info: Player.PositionInfo): Player.PositionInfo =
+    Player.PositionInfo(
+        info.windowUid,
+        info.mediaItemIndex,
+        info.mediaItem?.let(::sanitizeMediaItemForSessionV2),
+        info.periodUid,
+        info.periodIndex,
+        info.positionMs,
+        info.contentPositionMs,
+        info.adGroupIndex,
+        info.adIndexInAdGroup,
+    )
+
 private class SanitizingTimelineV2(timeline: Timeline) : ForwardingTimeline(timeline) {
     override fun getWindow(windowIndex: Int, window: Window, defaultPositionProjectionUs: Long): Window {
         super.getWindow(windowIndex, window, defaultPositionProjectionUs)
@@ -43,6 +56,7 @@ private class SanitizingTimelineV2(timeline: Timeline) : ForwardingTimeline(time
 internal class SanitizingPlayerListenerV2(
     private val delegate: Player.Listener,
     private val sessionActiveProvider: () -> Boolean,
+    private val exposedPlayerProvider: (() -> Player)? = null,
 ) : Player.Listener by delegate {
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         if (!sessionActiveProvider()) return
@@ -122,13 +136,20 @@ internal class SanitizingPlayerListenerV2(
         newPosition: Player.PositionInfo,
         reason: Int,
     ) {
-        if (sessionActiveProvider()) delegate.onPositionDiscontinuity(oldPosition, newPosition, reason)
+        if (sessionActiveProvider()) {
+            delegate.onPositionDiscontinuity(
+                sanitizePositionInfoForSessionV2(oldPosition),
+                sanitizePositionInfoForSessionV2(newPosition),
+                reason,
+            )
+        }
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
         // Player.Listener delegation would otherwise forward every feed event, even when the
-        // individual state callbacks above are hidden.
-        if (sessionActiveProvider()) delegate.onEvents(player, events)
+        // individual state callbacks above are hidden. In an active session, report the wrapper,
+        // never the raw ExoPlayer whose MediaItems contain loopback capability URLs.
+        if (sessionActiveProvider()) delegate.onEvents(exposedPlayerProvider?.invoke() ?: player, events)
     }
 }
 
@@ -147,7 +168,9 @@ class MediaSessionForwardingPlayerV2(
 
     override fun addListener(listener: Player.Listener) {
         trackedListeners.add(listener)
-        val filtered = wrappedListeners.computeIfAbsent(listener) { SanitizingPlayerListenerV2(it, ::isSessionActive) }
+        val filtered = wrappedListeners.computeIfAbsent(listener) {
+            SanitizingPlayerListenerV2(it, ::isSessionActive, exposedPlayerProvider = { this })
+        }
         super.addListener(filtered)
     }
 
