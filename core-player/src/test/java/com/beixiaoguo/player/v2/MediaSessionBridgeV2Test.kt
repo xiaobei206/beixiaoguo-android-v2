@@ -243,12 +243,16 @@ class MediaSessionBridgeV2Test {
         var lastState = Player.STATE_READY
         var lastIsPlaying = true
         var lastMetadata: MediaMetadata? = item.mediaMetadata
+        var lastEventsPlayer: Player? = null
         var onEventsCalls = 0
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) { lastState = playbackState }
             override fun onIsPlayingChanged(isPlaying: Boolean) { lastIsPlaying = isPlaying }
             override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) { lastMetadata = mediaMetadata }
-            override fun onEvents(player: Player, events: Player.Events) { onEventsCalls++ }
+            override fun onEvents(player: Player, events: Player.Events) {
+                lastEventsPlayer = player
+                onEventsCalls++
+            }
         }
         wrapper.addListener(listener)
 
@@ -260,9 +264,16 @@ class MediaSessionBridgeV2Test {
         assertFalse(lastIsPlaying)
         assertEquals(MediaMetadata.EMPTY, lastMetadata)
         assertEquals(1, onEventsCalls)
+        assertTrue(lastEventsPlayer === wrapper)
+
+        // Active callbacks must identify the sanitized wrapper rather than raw ExoPlayer.
+        val sanitizer = SanitizingPlayerListenerV2(listener, { fullscreenActive }, { wrapper })
+        sanitizer.onEvents(stub, Player.Events(FlagSet.Builder().add(Player.EVENT_PLAYBACK_STATE_CHANGED).build()))
+        assertTrue(lastEventsPlayer === wrapper)
+        val forwardedEventCount = onEventsCalls
 
         // Even if the feed continues emitting state/metadata callbacks, they remain isolated.
-        val sanitizer = SanitizingPlayerListenerV2(listener) { fullscreenActive }
+        fullscreenActive = false
         sanitizer.onPlaybackStateChanged(Player.STATE_READY)
         sanitizer.onPlayWhenReadyChanged(true, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
         sanitizer.onIsPlayingChanged(true)
@@ -273,7 +284,7 @@ class MediaSessionBridgeV2Test {
         assertEquals(Player.STATE_IDLE, lastState)
         assertFalse(lastIsPlaying)
         assertEquals(MediaMetadata.EMPTY, lastMetadata)
-        assertEquals(1, onEventsCalls)
+        assertEquals(forwardedEventCount, onEventsCalls)
         wrapper.removeListener(listener)
     }
 
