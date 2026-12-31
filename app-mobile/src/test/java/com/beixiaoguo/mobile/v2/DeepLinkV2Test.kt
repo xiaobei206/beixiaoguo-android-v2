@@ -22,5 +22,9 @@ class DeepLinkV2Test {
         assertNull(DeepLinkV2.parse("beixiaoguo://play/123?episode=-2"))
         assertNull(DeepLinkV2.parse("beixiaoguo://series/bad%0Aid"))
         assertNull(DeepLinkV2.parse("https://example.invalid/play/123"))
+        assertNull(DeepLinkV2.parse("beixiaoguo://play/123?episode=2&token=secret"))
+        assertNull(DeepLinkV2.parse("beixiaoguo://series/123/extra"))
+        assertNull(DeepLinkV2.parse("beixiaoguo://rank?unexpected=1"))
+        assertNull(DeepLinkV2.parse("beixiaoguo://series/123#fragment"))
     }
 }

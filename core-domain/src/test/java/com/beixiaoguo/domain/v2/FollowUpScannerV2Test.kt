@@ -20,6 +20,8 @@ class FollowUpScannerV2Test {
         assertFalse(isExplicitReleaseAnnouncementV2("待上线", ""))
         assertFalse(isExplicitReleaseAnnouncementV2("敬请期待", ""))
         assertFalse(isExplicitReleaseAnnouncementV2("全60集", ""))
+        assertFalse(isExplicitReleaseAnnouncementV2("第二季即将上线", ""))
+        assertFalse(isExplicitReleaseAnnouncementV2("第二季近期上线", ""))
         assertFalse(isExplicitReleaseAnnouncementV2("", "0001-01-01T00:00:00Z"))
         assertTrue(isExplicitReleaseAnnouncementV2("1月5日上线", ""))
         assertTrue(isExplicitReleaseAnnouncementV2("", "2027-01-05"))

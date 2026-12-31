@@ -22,9 +22,10 @@ data class FollowUpScanSummaryV2(
     val skippedReason: String = "",
 )
 
-private val explicitDateOrScheduleRegex = Regex(
-    """(\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}|\d{8}|\d{1,2}月\d{1,2}日|今日|今晚|明天|明日|明晚|后天|定档|即将上线|开播|首播)"""
+private val explicitDateRegex = Regex(
+    """(\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}|\d{8}|\d{1,2}月\d{1,2}日|今日|今晚|明天|明日|明晚|后天)"""
 )
+private val explicitScheduleRegex = Regex("""(定档|档期)""")
 
 /**
  * Distinguishes explicit scheduled-release announcements from generic offline placeholders
@@ -32,13 +33,16 @@ private val explicitDateOrScheduleRegex = Regex(
  */
 internal fun isExplicitReleaseAnnouncementV2(note: String, publishAt: String): Boolean {
     val cleanPublishAt = publishAt.trim().takeUnless { it.startsWith("0001-01-01") }.orEmpty()
-    if (cleanPublishAt.isNotEmpty() && explicitDateOrScheduleRegex.containsMatchIn(cleanPublishAt)) {
-        return true
-    }
+    if (cleanPublishAt.isNotEmpty() &&
+        (explicitDateRegex.containsMatchIn(cleanPublishAt) || explicitScheduleRegex.containsMatchIn(cleanPublishAt))
+    ) return true
+
     val cleanNote = note.trim()
     if (cleanNote.isEmpty()) return false
-    if (cleanNote in setOf("待上线", "未上线", "敬请期待", "即将到来")) return false
-    return explicitDateOrScheduleRegex.containsMatchIn(cleanNote)
+    val genericPlaceholders = listOf("待上线", "未上线", "敬请期待", "即将到来", "即将上线", "即将开播", "近期上线", "近日上线")
+    if (genericPlaceholders.any { cleanNote == it || cleanNote.endsWith(it) }) return false
+    return explicitDateRegex.containsMatchIn(cleanNote) ||
+        explicitScheduleRegex.containsMatchIn(cleanNote)
 }
 
 /**
