@@ -55,6 +55,10 @@ internal class SanitizingPlayerListenerV2(
         delegate.onTimelineChanged(exposed, reason)
     }
 
+    override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
+        if (sessionActiveProvider()) delegate.onAvailableCommandsChanged(availableCommands)
+    }
+
     override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
         if (sessionActiveProvider()) delegate.onMediaMetadataChanged(mediaMetadata)
     }
