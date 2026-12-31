@@ -304,7 +304,14 @@ class TvViewModel(
                 runCatching { catalog.newReleasePage(today).items }.getOrDefault(emptyList())
                     .filterNot { it.hardKey in ignored }
             }
-            mutableState.value = mutableState.value.copy(rankCards = ranking, newReleaseCards = releases)
+            // Re-filter at commit time too, so a simultaneous "not interested" action cannot be
+            // undone by a slower refresh response.
+            val latestIgnored = libraryStore.notInterestedWorkIds.value
+            val latestState = mutableState.value
+            mutableState.value = latestState.copy(
+                rankCards = latestState.rankCards.ifEmpty { ranking }.filterNot { it.hardKey in latestIgnored },
+                newReleaseCards = latestState.newReleaseCards.ifEmpty { releases }.filterNot { it.hardKey in latestIgnored },
+            )
         }
     }
 
