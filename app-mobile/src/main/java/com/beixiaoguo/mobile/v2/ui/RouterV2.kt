@@ -34,6 +34,12 @@ class AppRouter {
         tab = target
     }
 
+    /** Opens the root of a tab for an external deep link, discarding stale detail routes. */
+    fun openTabRoot(target: AppTab) {
+        tab = target
+        stacks.getValue(target).clear()
+    }
+
     fun reselect(target: AppTab) {
         if (tab != target) {
             tab = target

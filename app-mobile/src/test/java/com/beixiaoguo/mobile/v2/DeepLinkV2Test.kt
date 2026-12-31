@@ -1,5 +1,7 @@
 package com.beixiaoguo.mobile.v2
 
+import com.beixiaoguo.domain.v2.WorkCardV2
+import com.beixiaoguo.mobile.v2.ui.AppRouter
 import com.beixiaoguo.mobile.v2.ui.AppTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -13,6 +15,19 @@ class DeepLinkV2Test {
         assertEquals(DeepLinkV2.PlaySeries("712345", 3), DeepLinkV2.parse("beixiaoguo://play/712345?episode=3"))
         assertEquals(DeepLinkV2.PlaySeries("712345", null), DeepLinkV2.parse("beixiaoguo://play/712345"))
         assertEquals(DeepLinkV2.Search("重生之"), DeepLinkV2.parse("beixiaoguo://search?q=%E9%87%8D%E7%94%9F%E4%B9%8B"))
+    }
+
+    @Test
+    fun openTabRootClearsExistingSeriesStackOnTargetTab() {
+        val router = AppRouter()
+        router.select(AppTab.SEARCH)
+        router.openSeries(WorkCardV2(id = "s-1", title = "旧剧"))
+        router.select(AppTab.FEED)
+
+        router.openTabRoot(AppTab.SEARCH)
+
+        assertEquals(AppTab.SEARCH, router.tab)
+        assertNull(router.top)
     }
 
     @Test

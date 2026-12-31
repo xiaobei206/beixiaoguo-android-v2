@@ -221,9 +221,12 @@ class TvViewModel(
         }
         viewModelScope.launch {
             awaitLibraryReady()
+            val ignored = libraryStore.notInterestedWorkIds.value
             val ranking = runCatching { catalog.shortRankPage("all", "").items }.getOrDefault(emptyList())
+                .filterNot { it.hardKey in ignored }
             val today = SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date())
             val releases = runCatching { catalog.newReleasePage(today).items }.getOrDefault(emptyList())
+                .filterNot { it.hardKey in ignored }
             mutableState.value = mutableState.value.copy(rankCards = ranking, newReleaseCards = releases)
         }
         viewModelScope.launch {

@@ -19,6 +19,7 @@ import java.io.StringWriter
 import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
 import java.util.Date
+import java.util.concurrent.Executors
 
 /**
  * Debug-only, process-surviving crash evidence. It deliberately records no playback URLs,
@@ -48,11 +49,17 @@ object DebugCrashRecorderV2 {
     private val ioLock = Any()
     private val eventLock = Any()
     private val recentEvents = ArrayDeque<String>()
+    // State snapshots/progress are best-effort on a daemon worker; durable crash breadcrumbs still
+    // use synchronous writes so UI-thread events do not wait for ordinary snapshot I/O.
+    private val snapshotIoExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "crash-diagnostics-io").apply { isDaemon = true }
+    }
 
     @Volatile private var enabled = false
     @Volatile private var appContext: Context? = null
     @Volatile private var previousHandler: Thread.UncaughtExceptionHandler? = null
     @Volatile private var latestPlayerSnapshot = "No player snapshot has been recorded."
+    @Volatile private var lastQueuedPlayerSnapshot = ""
     @Volatile private var latestPlaybackProgress = "No playback progress has been recorded."
     @Volatile private var lastProgressPersistElapsedMs = 0L
     @Volatile private var crashHandlerInstalled = false
@@ -164,7 +171,9 @@ object DebugCrashRecorderV2 {
         val app = appContext ?: return
         val safe = sanitizeForLog(snapshot).take(8_000)
         latestPlayerSnapshot = safe
-        runCatching { writeAtomic(File(directory(app), PLAYER_STATE_FILE), safe + "\n", durable = false) }
+        if (safe == lastQueuedPlayerSnapshot) return
+        lastQueuedPlayerSnapshot = safe
+        enqueueAtomicWrite(File(directory(app), PLAYER_STATE_FILE), safe + "\n")
     }
 
     /**
@@ -184,9 +193,7 @@ object DebugCrashRecorderV2 {
         if (previous == 0L || now - previous >= 5_000L) {
             lastProgressPersistElapsedMs = now
             val app = appContext ?: return
-            runCatching {
-                writeAtomic(File(directory(app), PLAYBACK_PROGRESS_FILE), safe + "\n", durable = false)
-            }
+            enqueueAtomicWrite(File(directory(app), PLAYBACK_PROGRESS_FILE), safe + "\n")
         }
     }
 
@@ -460,6 +467,23 @@ object DebugCrashRecorderV2 {
                 output.write(bytes)
                 output.flush()
                 if (durable) output.fd.sync()
+            }
+        }
+    }
+
+    private fun enqueueAtomicWrite(file: File, text: String) {
+        runCatching {
+            snapshotIoExecutor.execute {
+                runCatching { writeAtomic(file, text, durable = false) }
+                    .onFailure { error ->
+                        runCatching {
+                            Log.w(TAG, "Unable to persist ${file.name}: ${error.javaClass.simpleName}")
+                        }
+                    }
+            }
+        }.onFailure { error ->
+            runCatching {
+                Log.w(TAG, "Unable to queue ${file.name}: ${error.javaClass.simpleName}")
             }
         }
     }

@@ -448,14 +448,18 @@ class DualPlayerPool(
 
     private fun attachExclusively(slot: Slot, view: TextureView) {
         // Remove any stale cross-slot ownership before the same-slot fast path.
+        var detachedOther = false
         listOfNotNull(activeSlot, warmupSlot).forEach { other ->
             if (other !== slot && other.texture === view) {
                 runCatching { other.player.clearVideoTextureView(view) }
                 other.texture = null
+                detachedOther = true
             }
         }
+        // AndroidView.update can run on every Compose recomposition. Reusing the same already
+        // attached TextureView is not a player-state change and must not publish/write a snapshot.
         if (slot.texture === view) {
-            publishSnapshot()
+            if (detachedOther) publishSnapshot()
             return
         }
         slot.texture?.let { old -> runCatching { slot.player.clearVideoTextureView(old) } }
