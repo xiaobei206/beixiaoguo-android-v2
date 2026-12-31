@@ -119,7 +119,7 @@ class PlaybackLabConfigV2Test {
     @Test
     fun crossSeasonQueueDefaultsOnAndPersists() {
         assertTrue(PlaybackLabConfig().queueCrossSeason)
-        assertTrue(PlaybackLabConfig.fromJson("{}").queueCrossSeason)
+        assertTrue(PlaybackLabConfig.fromJson(org.json.JSONObject("{}")).queueCrossSeason)
         val disabled = PlaybackLabConfig(queueCrossSeason = false)
         assertEquals(false, PlaybackLabConfig.fromJson(disabled.toJson()).queueCrossSeason)
     }

@@ -1784,7 +1784,7 @@ class FeedViewModel(
             return null
         }
         val currentSeasonIndex = seasons.indexOfFirst { it.seriesId == currentCard.id }
-        val nextSeason = if (currentSeasonIndex >= 0) seasons.getOrNull(currentSeasonIndex + 1) else null
+        val nextSeason = (if (currentSeasonIndex >= 0) seasons.getOrNull(currentSeasonIndex + 1) else null)
             ?: return null
         val nextSeed = WorkCardV2(
             id = nextSeason.seriesId,
