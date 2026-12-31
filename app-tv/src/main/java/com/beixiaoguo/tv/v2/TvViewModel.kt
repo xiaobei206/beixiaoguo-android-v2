@@ -135,6 +135,7 @@ class TvViewModel(
                     return
                 }
                 if (!snapshot.autoPlayNext || autoNextHandledKey == handled) return
+                if (appInBackground || !pool.activeSlot.player.playWhenReady) return
                 autoNextHandledKey = handled
                 val expectedGeneration = playGeneration
                 viewModelScope.launch {
@@ -221,23 +222,7 @@ class TvViewModel(
                 }
             }
         }
-        viewModelScope.launch {
-            awaitLibraryReady()
-            val ignored = libraryStore.notInterestedWorkIds.value
-            val ranking = runCatching { catalog.shortRankPage("all", "").items }.getOrDefault(emptyList())
-                .filterNot { it.hardKey in ignored }
-            val today = SimpleDateFormat("yyyyMMdd", Locale.ROOT).format(Date())
-            val releases = runCatching { catalog.newReleasePage(today).items }.getOrDefault(emptyList())
-                .filterNot { it.hardKey in ignored }
-            // Re-check immediately before publishing: a concurrent "not interested" action may
-            // complete while either network request above is still in flight.
-            val latestIgnored = libraryStore.notInterestedWorkIds.value
-            val current = mutableState.value
-            mutableState.value = current.copy(
-                rankCards = ranking.filterNot { it.hardKey in latestIgnored },
-                newReleaseCards = releases.filterNot { it.hardKey in latestIgnored },
-            )
-        }
+        reloadSecondaryShelvesIfEmpty()
         viewModelScope.launch {
             awaitLibraryReady()
             while (isActive) {
@@ -710,7 +695,6 @@ class TvViewModel(
         seamlessQueue.cancelPendingQueue()
         mediaChangeJob?.cancel()
         val token = ++playGeneration
-        val shouldAutoPlay = pool.activeSlot.player.playWhenReady
         mediaChangeJob = viewModelScope.launch {
             var resolved: PreparedMediaStream? = null
             try {
@@ -744,7 +728,7 @@ class TvViewModel(
                 replacement.inheritCacheScopeFrom(oldMedia)
                 // Read the position after Core resolves the new stream; never rewind by network latency.
                 val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
-                val resumePlayback = shouldAutoPlay && !appInBackground && pool.activeSlot.player.playWhenReady
+                val resumePlayback = !appInBackground && pool.activeSlot.player.playWhenReady
                 pool.stopActiveIfBound(key)
                 currentMedia = replacement
                 activeTextureView?.let { pool.bindTextureForKey(key, it) }
@@ -804,7 +788,6 @@ class TvViewModel(
         val detail = mutableState.value.detail ?: return
         mediaChangeJob?.cancel()
         val token = ++playGeneration
-        val shouldAutoPlay = pool.activeSlot.player.playWhenReady
         fallbackAttemptedStreamId = oldMedia.streamId
         fallbackInProgressStreamId = oldMedia.streamId
         seamlessQueue.cancelPendingQueue()
@@ -835,7 +818,7 @@ class TvViewModel(
                 }
                 fallback.inheritCacheScopeFrom(oldMedia)
                 val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
-                val resumePlayback = shouldAutoPlay && !appInBackground && pool.activeSlot.player.playWhenReady
+                val resumePlayback = !appInBackground && pool.activeSlot.player.playWhenReady
                 pool.stopActiveIfBound(key)
                 currentMedia = fallback
                 activeTextureView?.let { pool.bindTextureForKey(key, it) }
