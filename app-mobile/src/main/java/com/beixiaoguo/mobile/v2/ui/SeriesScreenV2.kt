@@ -218,7 +218,7 @@ fun SeriesScreenV2(
                 items((0 until segmentCount).toList(), key = { it }) { segment ->
                     val start = segment * 100 + 1
                     val end = minOf((segment + 1) * 100, detail.episodes.size)
-                    SeriesFilterPillV2("$start–$end集", safeSegment == segment) {
+                    SeriesFilterPillV2("$start–${end}集", safeSegment == segment) {
                         episodeSegment = segment
                     }
                 }

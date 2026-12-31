@@ -1473,7 +1473,7 @@ private fun EpisodePickerContentsV2(
                 items((0 until segmentCount).toList(), key = { it }) { segment ->
                     val first = segment * 100 + 1
                     val last = minOf((segment + 1) * 100, episodeCount)
-                    PlayerFilterPillV2("$first–$last集", safeSegment == segment) { onSegmentChange(segment) }
+                    PlayerFilterPillV2("$first–${last}集", safeSegment == segment) { onSegmentChange(segment) }
                 }
             }
         }
