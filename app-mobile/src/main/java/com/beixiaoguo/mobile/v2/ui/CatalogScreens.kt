@@ -21,11 +21,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.items
@@ -39,6 +41,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.StarOutline
@@ -76,6 +79,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -380,6 +384,7 @@ fun SearchScreenV2(
     onExternalSearchConsumed: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     val records by libraryStore.records.collectAsState()
     val favoriteKeys = remember(records) { records.values.filter { it.isFavorite }.map { it.workId }.toSet() }
     var query by rememberSaveable { mutableStateOf("") }
@@ -446,10 +451,12 @@ fun SearchScreenV2(
             hotLoading = false
         }
     }
-    LaunchedEffect(query) {
-        if (query.isBlank()) {
+    LaunchedEffect(query, submittedQuery) {
+        if (query.isBlank() || query.trim() == submittedQuery) {
             suggestions = emptyList()
         } else {
+            // Drop stale terms immediately so a tap can never submit suggestions for the prior query.
+            suggestions = emptyList()
             delay(250L)
             suggestions = try {
                 parseSuggestionTermsV2(catalog.searchSuggestionsJson(query))
@@ -465,6 +472,8 @@ fun SearchScreenV2(
         if (normalized.isBlank()) return
         query = normalized
         submittedQuery = normalized
+        suggestions = emptyList()
+        focusManager.clearFocus()
         val requestId = ++searchRequestId
         loading = true
         loadingMore = false
@@ -559,16 +568,38 @@ fun SearchScreenV2(
             )
         },
     ) {
-        PosterGrid(state = gridState) {
-            if (query.isNotBlank() && suggestions.isNotEmpty() && submittedQuery != query) fullLine("search-suggestions") {
-                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                    suggestions.take(7).forEach { term ->
-                        TextButton(onClick = { submitSearch(term) }, modifier = Modifier.fillMaxWidth()) {
-                            Text(term, modifier = Modifier.fillMaxWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+        val showSuggestions = query.isNotBlank() && suggestions.isNotEmpty() && query.trim() != submittedQuery
+        if (showSuggestions) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().imePadding(),
+                contentPadding = PaddingValues(vertical = 4.dp),
+            ) {
+                items(suggestions.distinct().take(7), key = { it }) { term ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .clickable { submitSearch(term) }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            term,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
+        } else PosterGrid(state = gridState) {
             if (loading && results.items.isEmpty()) fullLine("search-loading") { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() } }
             if (error.isNotBlank() && !loadMoreFailed) fullLine("search-error") { ErrorView(error) { submitSearch(submittedQuery) } }
             if (submittedQuery.isNotBlank()) {
