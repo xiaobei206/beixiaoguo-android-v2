@@ -187,6 +187,13 @@ class DualPlayerPool(
             internal set
         var sourceProtected: Boolean = false
             internal set
+        var initializedDecoderName: String = ""
+            internal set
+        var initializedVideoFormat: androidx.media3.common.Format? = null
+            internal set
+        var initializedAudioFormat: androidx.media3.common.Format? = null
+            internal set
+            internal set
     }
 
     var activeSlot: Slot = createSlot("slot-A", true)
@@ -331,6 +338,7 @@ class DualPlayerPool(
                 initializedTimestampMs: Long,
                 initializationDurationMs: Long,
             ) {
+                slot.initializedDecoderName = decoderName
                 if (slot.isActiveRole) LivePlaybackMetricsV2.onDecoderInitialized(decoderName)
                 DebugCrashRecorderV2.record(
                     "decoder.initialized",
@@ -353,6 +361,7 @@ class DualPlayerPool(
                 format: androidx.media3.common.Format,
                 decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
             ) {
+                slot.initializedVideoFormat = format
                 if (slot.isActiveRole) LivePlaybackMetricsV2.onVideoFormat(format)
                 DebugCrashRecorderV2.record(
                     "decoder.video_format",
@@ -367,6 +376,7 @@ class DualPlayerPool(
                 format: androidx.media3.common.Format,
                 decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
             ) {
+                slot.initializedAudioFormat = format
                 if (slot.isActiveRole) LivePlaybackMetricsV2.onAudioFormat(format)
             }
 
@@ -657,6 +667,9 @@ class DualPlayerPool(
         slot.boundEpisodeId = media.episodeId
         slot.sourceCodec = media.codec.take(120)
         slot.sourceProtected = media.isProtected
+        slot.initializedDecoderName = ""
+        slot.initializedVideoFormat = null
+        slot.initializedAudioFormat = null
         slot.cacheWorkId = media.cacheWorkId
         slot.cacheEpisodeIndex = media.cacheEpisodeIndex
         slot.firstFrameRendered = false
@@ -774,6 +787,13 @@ class DualPlayerPool(
             warm.videoHeight,
             preserveDecoder = true,
         )
+        // Warmup listeners deliberately avoid polluting active metrics. Apply the ready slot's
+        // actual decoder/formats now so a relay never reports the previous slot's codec forever.
+        warm.initializedDecoderName.takeIf { it.isNotBlank() }?.let {
+            LivePlaybackMetricsV2.onDecoderInitialized(it)
+        }
+        warm.initializedVideoFormat?.let { LivePlaybackMetricsV2.onVideoFormat(it) }
+        warm.initializedAudioFormat?.let { LivePlaybackMetricsV2.onAudioFormat(it) }
         (texturesBySlotId[activeSlot.id] ?: activeSlot.texture ?: texturesByKey[expectedKey])
             ?.let { attachExclusively(activeSlot, it) }
 
