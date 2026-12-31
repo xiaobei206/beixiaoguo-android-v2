@@ -2,9 +2,12 @@
 
 package com.beixiaoguo.player.v2
 
+import androidx.media3.common.C
+import androidx.media3.common.FlagSet
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.source.ForwardingTimeline
@@ -42,13 +45,86 @@ internal class SanitizingPlayerListenerV2(
     private val sessionActiveProvider: () -> Boolean,
 ) : Player.Listener by delegate {
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-        val exposed = if (sessionActiveProvider()) mediaItem?.let(::sanitizeMediaItemForSessionV2) else null
-        delegate.onMediaItemTransition(exposed, reason)
+        if (!sessionActiveProvider()) return
+        delegate.onMediaItemTransition(mediaItem?.let(::sanitizeMediaItemForSessionV2), reason)
     }
 
     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-        val exposed = if (sessionActiveProvider() && !timeline.isEmpty) SanitizingTimelineV2(timeline) else Timeline.EMPTY
+        if (!sessionActiveProvider()) return
+        val exposed = if (timeline.isEmpty) Timeline.EMPTY else SanitizingTimelineV2(timeline)
         delegate.onTimelineChanged(exposed, reason)
+    }
+
+    override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+        if (sessionActiveProvider()) delegate.onMediaMetadataChanged(mediaMetadata)
+    }
+
+    override fun onPlaylistMetadataChanged(mediaMetadata: MediaMetadata) {
+        if (sessionActiveProvider()) delegate.onPlaylistMetadataChanged(mediaMetadata)
+    }
+
+    override fun onPlaybackStateChanged(playbackState: Int) {
+        if (sessionActiveProvider()) delegate.onPlaybackStateChanged(playbackState)
+    }
+
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (sessionActiveProvider()) delegate.onPlayWhenReadyChanged(playWhenReady, reason)
+    }
+
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        if (sessionActiveProvider()) delegate.onIsPlayingChanged(isPlaying)
+    }
+
+    override fun onIsLoadingChanged(isLoading: Boolean) {
+        if (sessionActiveProvider()) delegate.onIsLoadingChanged(isLoading)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onLoadingChanged(isLoading: Boolean) {
+        if (sessionActiveProvider()) delegate.onLoadingChanged(isLoading)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onPlayerStateChanged(playWhenReady: Boolean, playbackState: Int) {
+        if (sessionActiveProvider()) delegate.onPlayerStateChanged(playWhenReady, playbackState)
+    }
+
+    override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+        if (sessionActiveProvider()) delegate.onPlaybackParametersChanged(playbackParameters)
+    }
+
+    override fun onRepeatModeChanged(repeatMode: Int) {
+        if (sessionActiveProvider()) delegate.onRepeatModeChanged(repeatMode)
+    }
+
+    override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+        if (sessionActiveProvider()) delegate.onShuffleModeEnabledChanged(shuffleModeEnabled)
+    }
+
+    override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+        if (sessionActiveProvider()) delegate.onPlaybackSuppressionReasonChanged(playbackSuppressionReason)
+    }
+
+    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+        if (sessionActiveProvider()) delegate.onPlayerError(error)
+    }
+
+    override fun onPlayerErrorChanged(error: androidx.media3.common.PlaybackException?) {
+        if (sessionActiveProvider()) delegate.onPlayerErrorChanged(error)
+    }
+
+    override fun onPositionDiscontinuity(
+        oldPosition: Player.PositionInfo,
+        newPosition: Player.PositionInfo,
+        reason: Int,
+    ) {
+        if (sessionActiveProvider()) delegate.onPositionDiscontinuity(oldPosition, newPosition, reason)
+    }
+
+    override fun onEvents(player: Player, events: Player.Events) {
+        // Player.Listener delegation would otherwise forward every feed event, even when the
+        // individual state callbacks above are hidden.
+        if (sessionActiveProvider()) delegate.onEvents(player, events)
     }
 }
 
@@ -95,14 +171,63 @@ class MediaSessionForwardingPlayerV2(
     override fun getMediaMetadata(): MediaMetadata =
         if (!isSessionActive()) MediaMetadata.EMPTY else super.getMediaMetadata()
 
+    override fun getPlaylistMetadata(): MediaMetadata =
+        if (!isSessionActive()) MediaMetadata.EMPTY else super.getPlaylistMetadata()
+
     override fun getPlaybackState(): Int =
         if (!isSessionActive()) Player.STATE_IDLE else super.getPlaybackState()
 
     override fun getPlayWhenReady(): Boolean = isSessionActive() && super.getPlayWhenReady()
     override fun isPlaying(): Boolean = isSessionActive() && super.isPlaying()
+    override fun isLoading(): Boolean = isSessionActive() && super.isLoading()
+    override fun getCurrentPosition(): Long = if (!isSessionActive()) 0L else super.getCurrentPosition()
+    override fun getBufferedPosition(): Long = if (!isSessionActive()) 0L else super.getBufferedPosition()
+    override fun getDuration(): Long = if (!isSessionActive()) C.TIME_UNSET else super.getDuration()
+    override fun getPlaybackParameters(): PlaybackParameters =
+        if (!isSessionActive()) PlaybackParameters.DEFAULT else super.getPlaybackParameters()
 
     override fun play() {
         if (isSessionActive()) super.play()
+    }
+
+    override fun pause() {
+        if (isSessionActive()) super.pause()
+    }
+
+    override fun stop() {
+        if (isSessionActive()) super.stop()
+    }
+
+    override fun seekTo(positionMs: Long) {
+        if (isSessionActive()) super.seekTo(positionMs)
+    }
+
+    override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+        if (isSessionActive()) super.seekTo(mediaItemIndex, positionMs)
+    }
+
+    override fun seekToDefaultPosition() {
+        if (isSessionActive()) super.seekToDefaultPosition()
+    }
+
+    override fun seekToDefaultPosition(mediaItemIndex: Int) {
+        if (isSessionActive()) super.seekToDefaultPosition(mediaItemIndex)
+    }
+
+    override fun seekBack() {
+        if (isSessionActive()) super.seekBack()
+    }
+
+    override fun seekForward() {
+        if (isSessionActive()) super.seekForward()
+    }
+
+    override fun setPlaybackParameters(playbackParameters: PlaybackParameters) {
+        if (isSessionActive()) super.setPlaybackParameters(playbackParameters)
+    }
+
+    override fun setPlaybackSpeed(speed: Float) {
+        if (isSessionActive()) super.setPlaybackSpeed(speed)
     }
 
     override fun prepare() {
@@ -124,6 +249,8 @@ class MediaSessionForwardingPlayerV2(
         if (!isSessionActive()) {
             builder.remove(Player.COMMAND_PLAY_PAUSE)
             builder.remove(Player.COMMAND_PREPARE)
+            builder.remove(Player.COMMAND_STOP)
+            builder.remove(Player.COMMAND_SET_SPEED_AND_PITCH)
             builder.remove(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
             builder.remove(Player.COMMAND_SEEK_BACK)
             builder.remove(Player.COMMAND_SEEK_FORWARD)
@@ -143,6 +270,8 @@ class MediaSessionForwardingPlayerV2(
     override fun isCommandAvailable(command: Int): Boolean = when (command) {
         Player.COMMAND_PLAY_PAUSE,
         Player.COMMAND_PREPARE,
+        Player.COMMAND_STOP,
+        Player.COMMAND_SET_SPEED_AND_PITCH,
         Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
         Player.COMMAND_SEEK_BACK,
         Player.COMMAND_SEEK_FORWARD -> isSessionActive() && super.isCommandAvailable(command)
@@ -167,11 +296,37 @@ class MediaSessionForwardingPlayerV2(
         val timeline = currentTimeline
         val current = currentMediaItem
         val metadata = mediaMetadata
+        val playbackState = playbackState
+        val playWhenReady = playWhenReady
+        val playing = isPlaying
+        val loading = isLoading
+        val events = Player.Events(
+            FlagSet.Builder()
+                .addAll(
+                    Player.EVENT_AVAILABLE_COMMANDS_CHANGED,
+                    Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_MEDIA_ITEM_TRANSITION,
+                    Player.EVENT_MEDIA_METADATA_CHANGED,
+                    Player.EVENT_PLAYBACK_STATE_CHANGED,
+                    Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                    Player.EVENT_IS_PLAYING_CHANGED,
+                    Player.EVENT_IS_LOADING_CHANGED,
+                )
+                .build()
+        )
         trackedListeners.forEach {
             it.onAvailableCommandsChanged(commands)
             it.onTimelineChanged(timeline, Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED)
             it.onMediaItemTransition(current, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
             it.onMediaMetadataChanged(metadata)
+            it.onPlaybackStateChanged(playbackState)
+            it.onPlayWhenReadyChanged(
+                playWhenReady,
+                Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST,
+            )
+            it.onIsPlayingChanged(playing)
+            it.onIsLoadingChanged(loading)
+            it.onEvents(this, events)
         }
     }
 }
