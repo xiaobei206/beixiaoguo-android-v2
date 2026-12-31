@@ -157,7 +157,7 @@ class SeamlessEpisodeQueueController(
                     val ended = activePlayer.playbackState == Player.STATE_ENDED
                     val handoffLeadMs = pool.playbackLabStore.activeConfig.relayHandoffLeadMs.coerceIn(0, 300).toLong()
                     val activelyPlaying = activePlayer.isPlaying && activePlayer.playWhenReady
-                    if (ended || (activelyPlaying && remainingMs <= handoffLeadMs && pool.isWarmupReady(nextLogicalKey) &&
+                    if ((ended && activePlayer.playWhenReady) || (activelyPlaying && remainingMs <= handoffLeadMs && pool.isWarmupReady(nextLogicalKey) &&
                             (!pool.playbackLabStore.activeConfig.relayPrerenderFirstFrame ||
                                 pool.isWarmupFirstFrameRendered(nextLogicalKey)))
                     ) {

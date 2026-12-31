@@ -272,7 +272,6 @@ class PlayerViewModel(
         mediaReplacementJob?.cancel()
         fallbackInProgressKey = null
         val token = ++replacementGeneration
-        val shouldAutoPlay = pool.activeSlot.player.playWhenReady
         mediaReplacementJob = viewModelScope.launch {
             val quality = target.definition.ifBlank { target.quality }
             val codecs = target.codec.takeIf { it.isNotBlank() }?.let(::listOf)
@@ -294,7 +293,7 @@ class PlayerViewModel(
             fallbackAttemptedKey = null
             // Re-check at commit time: the user may pause or background the app while Core
             // resolves the replacement. A stale true intent must not restart playback afterward.
-            val resumePlayback = shouldAutoPlay && pool.activeSlot.player.playWhenReady
+            val resumePlayback = pool.activeSlot.player.playWhenReady
             // Resolve may take seconds; sample immediately before swapping to avoid jumping backward.
             val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
             pool.stopActiveIfBound(key)
@@ -321,7 +320,6 @@ class PlayerViewModel(
         }
         mediaReplacementJob?.cancel()
         val token = ++replacementGeneration
-        val shouldAutoPlay = slot.player.playWhenReady
         fallbackAttemptedKey = key
         fallbackInProgressKey = key
         mediaReplacementJob = viewModelScope.launch {
@@ -345,7 +343,7 @@ class PlayerViewModel(
                 // Do not restart sound if the user paused or the app went to background while
                 // the fallback stream was being prepared. Also sample position after resolution.
                 val resumePosition = pool.activeSlot.player.currentPosition.coerceAtLeast(0L)
-                val resumePlayback = shouldAutoPlay && pool.activeSlot.player.playWhenReady
+                val resumePlayback = pool.activeSlot.player.playWhenReady
                 pool.stopActiveIfBound(key)
                 startActive(
                     key,
