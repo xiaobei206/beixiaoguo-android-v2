@@ -44,6 +44,7 @@ class TvActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        tvViewModel?.onAppReturnedToForeground()
         if (handoffNetwork != null) return
         val vm = tvViewModel ?: return
         val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "unknown"
@@ -63,13 +64,16 @@ class TvActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        val changingConfig = isChangingConfigurations
         val currentNetwork = handoffNetwork
         handoffNetwork = null
         currentNetwork?.close()
         super.onStop()
-        val app = application as BeixiaoguoTvApp
-        val vm = tvViewModel
-        if (vm != null) vm.flushLibraryForBackground()
-        else lifecycleScope.launch(Dispatchers.IO) { runCatching { app.flushLibrary() } }
+        if (!changingConfig) {
+            val app = application as BeixiaoguoTvApp
+            val vm = tvViewModel
+            if (vm != null) vm.flushLibraryForBackground()
+            else lifecycleScope.launch(Dispatchers.IO) { runCatching { app.flushLibrary() } }
+        }
     }
 }
