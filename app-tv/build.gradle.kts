@@ -12,10 +12,10 @@ val releaseSigningConfigured = listOf(
     releaseKeystorePath, releaseKeyAlias, releaseKeyPassword, releaseKeystorePassword,
 ).all { !it.isNullOrBlank() }
 
-val releaseVersionName = providers.gradleProperty("releaseVersionName").orElse("1.0.15").get()
+val releaseVersionName = providers.gradleProperty("releaseVersionName").orElse("1.0.16").get()
 val releaseVersionCode = providers.gradleProperty("releaseVersionCode")
     .map { value -> value.toIntOrNull() ?: error("releaseVersionCode must be an integer") }
-    .getOrElse(100017)
+    .getOrElse(100018)
 
 android {
     namespace = "com.beixiaoguo.tv.v2"
