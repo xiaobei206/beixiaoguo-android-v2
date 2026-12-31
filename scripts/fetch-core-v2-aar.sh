@@ -62,27 +62,41 @@ required = ("beixiaoguo-core-android.aar", "LICENSE", "SHA256SUMS.txt")
 values = [tag]
 for name in required:
     asset = assets.get(name)
+    asset_id = (asset or {}).get("id")
+    if not isinstance(asset_id, int):
+        raise SystemExit(f"Core release asset {name!r} has no valid API asset ID.")
     digest = (asset or {}).get("digest") or ""
     if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
         raise SystemExit(f"Core release asset {name!r} has no trusted SHA-256 digest.")
-    values.append(digest.removeprefix("sha256:").lower())
+    values.extend((str(asset_id), digest.removeprefix("sha256:").lower()))
 with open(destination, "w", encoding="utf-8") as stream:
     stream.write("\n".join(values) + "\n")
 PY
-
 mapfile -t RELEASE_INFO < "$WORK/release-info.tsv"
-[[ "${#RELEASE_INFO[@]}" -eq 4 ]] || { echo "Malformed Core release metadata." >&2; exit 1; }
+[[ "${#RELEASE_INFO[@]}" -eq 7 ]] || { echo "Malformed Core release metadata." >&2; exit 1; }
 CORE_RELEASE_TAG="${RELEASE_INFO[0]}"
-EXPECTED_AAR_SHA256="${RELEASE_INFO[1]}"
-EXPECTED_LICENSE_SHA256="${RELEASE_INFO[2]}"
-EXPECTED_SUMS_SHA256="${RELEASE_INFO[3]}"
-CORE_AAR_URL="$CORE_REPO/releases/download/$CORE_RELEASE_TAG/beixiaoguo-core-android.aar"
-CORE_LICENSE_URL="$CORE_REPO/releases/download/$CORE_RELEASE_TAG/LICENSE"
-CORE_SUMS_URL="$CORE_REPO/releases/download/$CORE_RELEASE_TAG/SHA256SUMS.txt"
+CORE_AAR_ASSET_ID="${RELEASE_INFO[1]}"
+EXPECTED_AAR_SHA256="${RELEASE_INFO[2]}"
+CORE_LICENSE_ASSET_ID="${RELEASE_INFO[3]}"
+EXPECTED_LICENSE_SHA256="${RELEASE_INFO[4]}"
+CORE_SUMS_ASSET_ID="${RELEASE_INFO[5]}"
+EXPECTED_SUMS_SHA256="${RELEASE_INFO[6]}"
 
-curl -fLsS --retry 3 --connect-timeout 15 --max-time 180 "$CORE_SUMS_URL" -o "$WORK/SHA256SUMS.txt"
-curl -fLsS --retry 3 --connect-timeout 15 --max-time 180 "$CORE_AAR_URL" -o "$WORK/beixiaoguo-core-android.aar"
-curl -fLsS --retry 3 --connect-timeout 15 --max-time 60 "$CORE_LICENSE_URL" -o "$WORK/LICENSE"
+# Download through the authenticated GitHub Release Asset API instead of the
+# anonymous browser URL. Direct release-download URLs can return HTTP 403 in CI.
+download_release_asset() {
+    local asset_id="$1"
+    local destination="$2"
+    curl -fLsS --retry 3 --connect-timeout 15 --max-time 180 \
+        -H "Accept: application/octet-stream" \
+        -H "User-Agent: beixiaoguo-android-v2-core-fetch" \
+        "${API_AUTH_ARGS[@]}" \
+        "$CORE_API/releases/assets/$asset_id" -o "$destination"
+}
+
+download_release_asset "$CORE_SUMS_ASSET_ID" "$WORK/SHA256SUMS.txt"
+download_release_asset "$CORE_AAR_ASSET_ID" "$WORK/beixiaoguo-core-android.aar"
+download_release_asset "$CORE_LICENSE_ASSET_ID" "$WORK/LICENSE"
 
 # Verify downloaded assets against GitHub's API digest, then cross-check the
 # release manifest so both verification channels agree.
