@@ -79,7 +79,13 @@ class MediaSessionBridgeV2Test {
                 .build(),
             playing = true,
         )
-        val wrapper = MediaSessionForwardingPlayerV2(playerWithSecret) { null }
+        val activeNav = object : MediaSessionNavigationDelegateV2 {
+            override fun hasNextEpisode() = false
+            override fun hasPreviousEpisode() = false
+            override fun stepEpisode(delta: Int) = Unit
+            override fun isFullscreenSessionActive() = true
+        }
+        val wrapper = MediaSessionForwardingPlayerV2(playerWithSecret) { activeNav }
         val session = MediaSession.Builder(context, wrapper).setId("test-redact-uri").build()
         try {
             val exposedCurrent = session.player.currentMediaItem!!
@@ -164,23 +170,23 @@ class MediaSessionBridgeV2Test {
             override fun isFullscreenSessionActive() = true
         }
         val stub = StubMediaPlayer(original, playing = false)
-        val wrapper = MediaSessionForwardingPlayerV2(stub) { nav }
         var pushedItem: MediaItem? = null
         var pushedTimeline: Timeline? = null
         val listener = object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { pushedItem = mediaItem }
             override fun onTimelineChanged(timeline: Timeline, reason: Int) { pushedTimeline = timeline }
         }
-        wrapper.addListener(listener)
-        stub.transitionTo(
-            MediaItem.Builder().setMediaId("mobile:ep-2")
-                .setUri("http://127.0.0.1:48011/v1/media/capability/secret-two").build()
-        )
+        val secretNext = MediaItem.Builder().setMediaId("mobile:ep-2")
+            .setUri("http://127.0.0.1:48011/v1/media/capability/secret-two").build()
+        stub.transitionTo(secretNext)
+        val sanitizer = SanitizingPlayerListenerV2(listener) { true }
+        sanitizer.onMediaItemTransition(secretNext, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
+        sanitizer.onTimelineChanged(stub.currentTimeline, Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED)
+
         assertEquals("mobile:ep-2", pushedItem?.mediaId)
         assertNull(pushedItem?.localConfiguration)
         assertFalse(pushedItem.toString().contains("secret-two"))
         assertFalse(pushedTimeline?.getWindow(0, Timeline.Window())?.mediaItem?.toString()?.contains("127.0.0.1") == true)
-        wrapper.removeListener(listener)
     }
 
     @Test

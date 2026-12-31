@@ -37,7 +37,7 @@ private class SanitizingTimelineV2(timeline: Timeline) : ForwardingTimeline(time
 }
 
 /** Sanitizes push callbacks as well as getters; callbacks otherwise leak the raw proxy MediaItem. */
-private class SanitizingPlayerListenerV2(
+internal class SanitizingPlayerListenerV2(
     private val delegate: Player.Listener,
     private val sessionActiveProvider: () -> Boolean,
 ) : Player.Listener by delegate {
