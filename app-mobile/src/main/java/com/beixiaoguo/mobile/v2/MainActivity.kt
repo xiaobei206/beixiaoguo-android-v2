@@ -318,7 +318,7 @@ class MainActivity : ComponentActivity() {
         }
         val sessionSnapshot = if (app.sessionStore.canPersistNow()) currentSessionProvider?.invoke() else null
         if (feed != null) {
-            feed.flushLibraryAndSessionForBackground(app.sessionStore, sessionSnapshot)
+            feed.flushLibraryAndSessionForBackground(app.sessionStore, sessionSnapshot, app.followUpStore)
         } else {
             lifecycleScope.launch(Dispatchers.IO) {
                 runCatching { app.flushLibrary() }
@@ -356,9 +356,17 @@ class MainActivity : ComponentActivity() {
             val closedSnapshot = if (app.sessionStore.canPersistNow()) {
                 currentSessionProvider?.invoke()?.copy(fullscreenPlayer = null)
             } else null
-            if (closedSnapshot != null) {
+            val feed = feedViewModel
+            if (feed != null) {
+                // closeFullscreenPlayback persists the final position; this ordered flush commits
+                // both that LibraryStore update and the FollowUpStore notification state before exit.
+                feed.flushLibraryAndSessionForBackground(app.sessionStore, closedSnapshot, app.followUpStore)
+            } else {
                 lifecycleScope.launch(Dispatchers.IO) {
-                    runCatching { app.sessionStore.flushNow(closedSnapshot) }
+                    runCatching { app.flushLibrary() }
+                    if (closedSnapshot != null) {
+                        runCatching { app.sessionStore.flushNow(closedSnapshot) }
+                    }
                 }
             }
         }
