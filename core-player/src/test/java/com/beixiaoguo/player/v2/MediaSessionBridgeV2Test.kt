@@ -267,6 +267,7 @@ class MediaSessionBridgeV2Test {
         assertTrue(lastEventsPlayer === wrapper)
 
         // Active callbacks must identify the sanitized wrapper rather than raw ExoPlayer.
+        fullscreenActive = true
         val sanitizer = SanitizingPlayerListenerV2(listener, { fullscreenActive }, { wrapper })
         sanitizer.onEvents(stub, Player.Events(FlagSet.Builder().add(Player.EVENT_PLAYBACK_STATE_CHANGED).build()))
         assertTrue(lastEventsPlayer === wrapper)
