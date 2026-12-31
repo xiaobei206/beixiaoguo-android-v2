@@ -11,6 +11,7 @@ import android.app.ActivityManager
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
@@ -122,6 +123,9 @@ class DualPlayerPool(
     private val texturesByKey = HashMap<String, TextureView>()
     private val texturesBySlotId = HashMap<String, TextureView>()
     @Volatile private var lastSwitchLatencyMs: Long? = null
+    /** Notifies MediaSessionService when dual-slot relay promotes the standby ExoPlayer. */
+    @Volatile var onActivePlayerChanged: ((ExoPlayer) -> Unit)? = null
+
     private val mediaAudioAttributes = AudioAttributes.Builder()
         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
         .setUsage(C.USAGE_MEDIA)
@@ -240,6 +244,7 @@ class DualPlayerPool(
             .setLoadControl(loadControl)
             .setAudioAttributes(mediaAudioAttributes, active)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         val slot = Slot(id, player).apply { isActiveRole = active }
         player.addListener(object : Player.Listener {
@@ -435,6 +440,7 @@ class DualPlayerPool(
         media: PreparedMediaStream,
         speed: Float = 1f,
         startPositionMs: Long = 0L,
+        autoPlay: Boolean = true,
     ): Boolean {
         val slot = activeSlot
         mediaCache.setActiveEpisode(media.cacheWorkId, media.cacheEpisodeIndex, playbackLabStore.activeConfig.backCacheEpisodes)
@@ -445,8 +451,8 @@ class DualPlayerPool(
             slot.player.setAudioAttributes(mediaAudioAttributes, true)
             slot.player.volume = 1f
             slot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.5f, 5f)))
-            slot.player.playWhenReady = true
-            slot.player.play()
+            slot.player.playWhenReady = autoPlay
+            if (autoPlay) slot.player.play() else slot.player.pause()
             publishSnapshot()
             return true
         }
@@ -455,9 +461,9 @@ class DualPlayerPool(
         slot.player.setAudioAttributes(mediaAudioAttributes, true)
         slot.player.volume = 1f
         slot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.5f, 5f)))
-        slot.player.playWhenReady = true
+        slot.player.playWhenReady = autoPlay
         slot.player.prepare()
-        slot.player.play()
+        if (autoPlay) slot.player.play()
         publishSnapshot()
         return true
     }
@@ -480,6 +486,30 @@ class DualPlayerPool(
         return true
     }
 
+    private fun buildMediaItem(mediaId: String, media: PreparedMediaStream): MediaItem {
+        val metadata = MediaMetadata.Builder().apply {
+            if (media.displayTitle.isNotBlank()) {
+                setTitle(media.displayTitle)
+                setDisplayTitle(media.displayTitle)
+            }
+            if (media.displaySubtitle.isNotBlank()) {
+                setArtist(media.displaySubtitle)
+                setSubtitle(media.displaySubtitle)
+            }
+            val bytes = media.artworkBytes
+            if (bytes != null && bytes.isNotEmpty()) {
+                setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+            } else if (media.safeArtworkUrl.isNotBlank()) {
+                runCatching { android.net.Uri.parse(media.safeArtworkUrl) }.getOrNull()?.let(::setArtworkUri)
+            }
+        }.build()
+        return MediaItem.Builder()
+            .setMediaId(mediaId)
+            .setUri(media.playbackUrl)
+            .setMediaMetadata(metadata)
+            .build()
+    }
+
     private fun resetSlot(slot: Slot, key: String, media: PreparedMediaStream) {
         slot.player.playWhenReady = false
         slot.player.pause()
@@ -498,7 +528,7 @@ class DualPlayerPool(
         slot.videoWidth = media.width
         slot.videoHeight = media.height
         slot.preparedAtElapsedMs = SystemClock.elapsedRealtime()
-        val item = MediaItem.Builder().setMediaId(key).setUri(media.playbackUrl).build()
+        val item = buildMediaItem(key, media)
         val httpFactory = OkHttpDataSource.Factory(httpClient).apply {
             setTransferListener(object : androidx.media3.datasource.TransferListener {
                 override fun onTransferInitializing(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {
@@ -524,7 +554,7 @@ class DualPlayerPool(
     }
 
     fun enqueueNextOnActive(mediaIdTag: String, media: PreparedMediaStream) {
-        val item = MediaItem.Builder().setMediaId(mediaIdTag).setUri(media.playbackUrl).build()
+        val item = buildMediaItem(mediaIdTag, media)
         val httpFactory = OkHttpDataSource.Factory(httpClient).setTransferListener(LivePlaybackMetricsV2)
         val upstreamFactory = DefaultDataSource.Factory(appContext, httpFactory)
         val cachedFactory = mediaCache.wrap(upstreamFactory, media.playbackUrl, media.isProtected, emptyMap(), media.cacheScopeKey)
@@ -594,6 +624,7 @@ class DualPlayerPool(
         activeSlot.player.setPlaybackParameters(PlaybackParameters(speed.coerceIn(0.5f, 5f)))
         activeSlot.player.playWhenReady = true
         activeSlot.player.play()
+        onActivePlayerChanged?.invoke(activeSlot.player)
         lastSwitchLatencyMs = ((System.nanoTime() - switchStartedNanos) / 1_000_000L).coerceAtLeast(0L)
         cacheScope.launch(Dispatchers.Main) {
             delay(80L)

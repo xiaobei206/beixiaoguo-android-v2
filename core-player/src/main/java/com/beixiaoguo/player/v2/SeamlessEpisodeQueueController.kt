@@ -131,6 +131,12 @@ class SeamlessEpisodeQueueController(
             }
 
             nextMedia.setCacheScope(card.hardKey, nextEpisode.index)
+            nextMedia.setDisplayMetadata(
+                title = card.title,
+                subtitle = "第 ${nextEpisode.index + 1} 集",
+                artworkUrl = card.coverUrl,
+                artworkJpegBytes = currentMedia.artworkBytes,
+            )
             val itemId = "queued-ep:$nextIndex"
             val nextLogicalKey = keyPrefix + card.hardKey + "#" + nextEpisode.id
             if (transitionModeProvider() == EpisodeTransitionMode.DUAL_RELAY.id && pool.warmupSlot != null) {

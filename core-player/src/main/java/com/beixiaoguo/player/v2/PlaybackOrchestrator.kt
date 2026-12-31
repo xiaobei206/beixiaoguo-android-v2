@@ -175,6 +175,14 @@ class PreparedMediaStream internal constructor(
         private set
     @Volatile internal var cacheEpisodeIndex: Int = 0
         private set
+    @Volatile var displayTitle: String = ""
+        private set
+    @Volatile var displaySubtitle: String = ""
+        private set
+    @Volatile var safeArtworkUrl: String = ""
+        private set
+    @Volatile var artworkBytes: ByteArray? = null
+        private set
 
     /** Metadata-only identity for bounded cache eviction; never contains a media URL or credential. */
     fun setCacheScope(workId: String, episodeIndex: Int) {
@@ -182,9 +190,32 @@ class PreparedMediaStream internal constructor(
         cacheEpisodeIndex = episodeIndex.coerceAtLeast(0)
     }
 
+    /** Non-secret lock-screen/notification metadata; never exposes signed URLs or credentials. */
+    fun setDisplayMetadata(
+        title: String,
+        subtitle: String,
+        artworkUrl: String = "",
+        artworkJpegBytes: ByteArray? = null,
+    ) {
+        displayTitle = title.trim().take(200)
+        displaySubtitle = subtitle.trim().take(120)
+        safeArtworkUrl = sanitizeArtworkUriForMediaSession(artworkUrl)
+        artworkBytes = artworkJpegBytes?.takeIf { it.isNotEmpty() && it.size <= MAX_ARTWORK_BYTES }
+    }
+
     /** Copies the non-secret eviction identity when Core resolves a replacement for the same episode. */
     fun inheritCacheScopeFrom(previous: PreparedMediaStream) {
         setCacheScope(previous.cacheWorkId, previous.cacheEpisodeIndex)
+        if (displayTitle.isBlank() && previous.displayTitle.isNotBlank()) {
+            displayTitle = previous.displayTitle
+            displaySubtitle = previous.displaySubtitle
+            safeArtworkUrl = previous.safeArtworkUrl
+            artworkBytes = previous.artworkBytes
+        }
+    }
+
+    companion object {
+        const val MAX_ARTWORK_BYTES: Int = 256 * 1024
     }
 
     /** Stable, non-secret cache scope shared by playback, prefetch and cold-start import/export. */
@@ -214,4 +245,20 @@ class PreparedMediaStream internal constructor(
     override fun toString(): String =
         "PreparedMediaStream(episodeId=$episodeId, streamId=$streamId, playbackUrl=[REDACTED], protected=$isProtected, definition=$definition, codec=$codec, size=" +
             width + "x" + height + ", durationMs=$durationMs, variants=${variants.size})"
+}
+
+/**
+ * Strips signed/query-bearing artwork URLs before passing them to system MediaSession metadata.
+ * Signed covers are instead decoded locally via Coil and attached as bounded JPEG bytes.
+ */
+internal fun sanitizeArtworkUriForMediaSession(raw: String): String {
+    val trimmed = raw.trim().take(2048)
+    if (trimmed.isEmpty()) return ""
+    val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return ""
+    val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT) ?: return ""
+    if (scheme !in setOf("https", "http")) return ""
+    if (uri.host.isNullOrBlank() || uri.userInfo != null || !uri.rawQuery.isNullOrBlank() || uri.rawFragment != null) {
+        return ""
+    }
+    return if (scheme == "http") "https://" + trimmed.substring(7) else trimmed
 }
