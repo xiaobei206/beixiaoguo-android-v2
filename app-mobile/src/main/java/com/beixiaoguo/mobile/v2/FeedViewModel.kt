@@ -29,6 +29,7 @@ import com.beixiaoguo.player.v2.EpisodeTransitionMode
 import com.beixiaoguo.player.v2.PlaybackStatus
 import com.beixiaoguo.player.v2.SeamlessEpisodeQueueController
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -902,7 +903,7 @@ class FeedViewModel(
                 )
                 resolved = media
                 if (generation != fullscreenGeneration) {
-                    runCatching { player.releaseMediaStream(media.streamId) }
+                    if (!isMediaStreamInUse(media.streamId)) runCatching { player.releaseMediaStream(media.streamId) }
                     return@launch
                 }
                 val previousActiveKey = player.activeKey()
@@ -966,10 +967,16 @@ class FeedViewModel(
                         libraryStore.playbackSettings.value.seamlessQueueEnabled,
                 )
             } catch (cancelled: CancellationException) {
-                resolved?.let { runCatching { player.releaseMediaStream(it.streamId) } }
+                resolved?.let { stream ->
+                    if (!isMediaStreamInUse(stream.streamId)) {
+                        withContext(NonCancellable) { runCatching { player.releaseMediaStream(stream.streamId) } }
+                    }
+                }
                 throw cancelled
             } catch (error: Exception) {
-                resolved?.let { runCatching { player.releaseMediaStream(it.streamId) } }
+                resolved?.let { stream ->
+                    if (!isMediaStreamInUse(stream.streamId)) runCatching { player.releaseMediaStream(stream.streamId) }
+                }
                 if (generation == fullscreenGeneration) {
                     val summary = "正片起播失败（" + safeCatalogFailureSummary(error) + "）"
                     mutableState.value = mutableState.value.copy(
@@ -2116,7 +2123,7 @@ class FeedViewModel(
                 val prepared = PreparedFeedEpisode(card, episode, media, resumePositionMs)
                 if (!isWithinWindow(key)) {
                     player.discardIfBound(key)
-                    runCatching { player.releaseMediaStream(media.streamId) }
+                    if (!isMediaStreamInUse(media.streamId)) runCatching { player.releaseMediaStream(media.streamId) }
                     return@launch
                 }
                 preparedByKey[key] = prepared
@@ -2416,17 +2423,21 @@ class FeedViewModel(
         super.onCleared()
     }
 
+    private fun isMediaStreamInUse(streamId: String): Boolean =
+        streamId.isNotBlank() && (
+            streamId == player.activeStreamId() ||
+                streamId == mutableFullscreenPlayback.value?.media?.streamId ||
+                preparedByKey.values.any { it.media.streamId == streamId }
+            )
+
     private fun releaseEverythingExcept(keep: Set<String>) {
         val activeKey = player.activeKey()
-        val activeStreamId = player.activeStreamId()
-        val fullscreenStreamId = mutableFullscreenPlayback.value?.media?.streamId.orEmpty()
         val keysToRelease = preparedByKey.keys.filter { it !in keep && it != activeKey }
         for (key in keysToRelease) {
             player.discardIfBound(key)
             val prepared = preparedByKey.remove(key) ?: continue
             val streamId = prepared.media.streamId
-            // Core may reuse the proxy stream under a full-screen key. Keep it registered while in use.
-            if (streamId != activeStreamId && streamId != fullscreenStreamId) {
+            if (!isMediaStreamInUse(streamId)) {
                 viewModelScope.launch { runCatching { player.releaseMediaStream(streamId) } }
             }
         }

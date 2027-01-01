@@ -52,13 +52,15 @@ object DebugCrashRecorderV2 {
     private const val MAX_STACK_THREADS = 40
     private const val MAX_FRAMES_PER_THREAD = 36
 
-    private val ioLock = Any()
+    private val stateLock = Any()
+    private val fileIoLock = Any()
     private val eventLock = Any()
     private val memorySampleLock = Any()
     private val recentEvents = ArrayDeque<String>()
     // State snapshots/progress are best-effort on a daemon worker; durable crash breadcrumbs still
     // use synchronous writes so UI-thread events do not wait for ordinary snapshot I/O.
     @Volatile private var snapshotIoExecutor: ExecutorService? = null
+    @Volatile private var sessionGeneration = 0L
 
     @Volatile private var enabled = false
     val isEnabled: Boolean get() = enabled
@@ -90,81 +92,95 @@ object DebugCrashRecorderV2 {
     }
 
     /** Enables local diagnostics. The I/O worker is created only when enabled. */
+
+    /** Enables local diagnostics. Disk reads/writes and initial sampling stay on the serial worker. */
     fun install(context: Context, enable: Boolean) {
         if (!enable) return
-        synchronized(ioLock) {
+        val app = context.applicationContext
+        val generation: Long
+        val isFirstStart: Boolean
+        synchronized(stateLock) {
             if (enabled) return
-            val app = context.applicationContext
             appContext = app
-
-            if (!processStartupRecorded) {
-                runCatching { preservePreviousPlayerState(app) }
-            }
-            runCatching {
-                latestPlayerSnapshot = File(directory(app), PLAYER_STATE_FILE)
-                    .takeIf { it.isFile }
-                    ?.readText(StandardCharsets.UTF_8)
-                    ?.take(8_000)
-                    ?.ifBlank { "No player snapshot has been recorded." }
-                    ?: "No player snapshot has been recorded."
-            }
-
-            runCatching {
-                latestPlaybackProgress = File(directory(app), PLAYBACK_PROGRESS_FILE)
-                    .takeIf { it.isFile }
-                    ?.readText(StandardCharsets.UTF_8)
-                    ?.take(1_000)
-                    ?.ifBlank { "No playback progress has been recorded." }
-                    ?: "No playback progress has been recorded."
-            }
-            runCatching {
-                latestMemorySnapshot = File(directory(app), MEMORY_FILE)
-                    .takeIf { it.isFile }
-                    ?.readText(StandardCharsets.UTF_8)
-                    ?.take(4_000)
-                    ?.ifBlank { "No memory snapshot has been recorded." }
-                    ?: "No memory snapshot has been recorded."
-            }
-            val eventName = if (processStartupRecorded) "diagnostics.enabled" else "app.start"
+            isFirstStart = !processStartupRecorded
             processStartupRecorded = true
+            generation = ++sessionGeneration
             enabled = true
-            record(
-                eventName,
-                "package=${app.packageName}; version=${versionName(app)}; " +
-                    "sdk=${Build.VERSION.SDK_INT}; manufacturer=${Build.MANUFACTURER}; " +
-                    "model=${Build.MODEL}; device=${Build.DEVICE}; processPid=${Process.myPid()}",
-                durable = true,
-            )
             runCatching { registerLifecycleCallbacks(app) }
-            runCatching { collectPreviousProcessExits(app) }
-
-            if (!crashHandlerInstalled) {
-                val oldHandler = Thread.getDefaultUncaughtExceptionHandler()
-                previousHandler = oldHandler
-                Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-                    if (enabled) {
-                        runCatching { writeCrashReport(thread, throwable) }
-                            .onFailure { failure -> runCatching { Log.e(TAG, "Failed to persist crash diagnostics", failure) } }
-                    }
-                    val delegate = previousHandler
-                    if (delegate != null) {
-                        delegate.uncaughtException(thread, throwable)
-                    } else {
-                        Process.killProcess(Process.myPid())
-                        kotlin.system.exitProcess(10)
-                    }
-                }
-                crashHandlerInstalled = true
-            }
-            requestMemorySnapshot(eventName, force = true)
-            Log.i(TAG, "Crash diagnostics enabled; private files directory: ${directory(app).absolutePath}")
+            installCrashHandlerLocked()
         }
+        val eventName = if (isFirstStart) "app.start" else "diagnostics.enabled"
+        val startupDetail = "package=${app.packageName}; version=${versionName(app)}; " +
+            "sdk=${Build.VERSION.SDK_INT}; manufacturer=${Build.MANUFACTURER}; " +
+            "model=${Build.MODEL}; device=${Build.DEVICE}; processPid=${Process.myPid()}"
+        executeSnapshotTask(generation) {
+            if (!isGenerationActive(generation)) return@executeSnapshotTask
+            if (isFirstStart) runCatching { preservePreviousPlayerState(app, generation) }
+            if (!isGenerationActive(generation)) return@executeSnapshotTask
+            val snapshots = synchronized(fileIoLock) {
+                if (!isGenerationActive(generation)) return@executeSnapshotTask
+                val dir = directory(app)
+                val player = runCatching {
+                    File(dir, PLAYER_STATE_FILE).takeIf { it.isFile }
+                        ?.readText(StandardCharsets.UTF_8)?.take(8_000)
+                        ?.ifBlank { "No player snapshot has been recorded." }
+                        ?: "No player snapshot has been recorded."
+                }.getOrDefault("No player snapshot has been recorded.")
+                val progress = runCatching {
+                    File(dir, PLAYBACK_PROGRESS_FILE).takeIf { it.isFile }
+                        ?.readText(StandardCharsets.UTF_8)?.take(1_000)
+                        ?.ifBlank { "No playback progress has been recorded." }
+                        ?: "No playback progress has been recorded."
+                }.getOrDefault("No playback progress has been recorded.")
+                val memory = runCatching {
+                    File(dir, MEMORY_FILE).takeIf { it.isFile }
+                        ?.readText(StandardCharsets.UTF_8)?.take(4_000)
+                        ?.ifBlank { "No memory snapshot has been recorded." }
+                        ?: "No memory snapshot has been recorded."
+                }.getOrDefault("No memory snapshot has been recorded.")
+                Triple(player, progress, memory)
+            }
+            synchronized(stateLock) {
+                if (!isGenerationActive(generation)) return@executeSnapshotTask
+                latestPlayerSnapshot = snapshots.first
+                latestPlaybackProgress = snapshots.second
+                latestMemorySnapshot = snapshots.third
+            }
+            if (!isGenerationActive(generation)) return@executeSnapshotTask
+            record(eventName, startupDetail, durable = true)
+            runCatching { collectPreviousProcessExits(app, generation) }
+            if (isGenerationActive(generation)) requestMemorySnapshot(eventName, force = true)
+        }
+        Log.i(TAG, "Crash diagnostics enabled; private files directory: ${File(app.filesDir, DIRECTORY_NAME).absolutePath}")
     }
 
+    private fun installCrashHandlerLocked() {
+        if (crashHandlerInstalled) return
+        val oldHandler = Thread.getDefaultUncaughtExceptionHandler()
+        previousHandler = oldHandler
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            if (enabled) {
+                runCatching { writeCrashReport(thread, throwable) }
+                    .onFailure { failure ->
+                        runCatching { Log.e(TAG, "Failed to persist crash diagnostics", failure) }
+                    }
+            }
+            val delegate = previousHandler
+            if (delegate != null) delegate.uncaughtException(thread, throwable)
+            else {
+                Process.killProcess(Process.myPid())
+                kotlin.system.exitProcess(10)
+            }
+        }
+        crashHandlerInstalled = true
+    }
+
+
     private fun disable() {
-        synchronized(ioLock) {
+        synchronized(stateLock) {
             if (!enabled) return
             enabled = false
+            sessionGeneration++
             lastQueuedPlayerSnapshot = ""
             lastMemorySampleRequestElapsedMs = 0L
             lastProgressPersistElapsedMs = 0L
@@ -178,26 +194,31 @@ object DebugCrashRecorderV2 {
         }
     }
 
+
     fun clearRecords(context: Context): Boolean {
         synchronized(eventLock) { recentEvents.clear() }
-        return synchronized(ioLock) {
-            shutdownSnapshotExecutorLocked()
+        synchronized(stateLock) {
+            sessionGeneration++
             latestPlayerSnapshot = "No player snapshot has been recorded."
             lastQueuedPlayerSnapshot = ""
             latestPlaybackProgress = "No playback progress has been recorded."
-            latestMemorySnapshot = "disabled（闪退与内存专项检测未开启）"
+            latestMemorySnapshot = "No memory snapshot has been recorded."
             lastMemorySampleRequestElapsedMs = 0L
             lastProgressPersistElapsedMs = 0L
+            shutdownSnapshotExecutorLocked()
+        }
+        return synchronized(fileIoLock) {
             val dir = File(context.applicationContext.filesDir, DIRECTORY_NAME)
             if (!dir.exists()) return@synchronized true
-            val marker = File(dir, EXIT_MARKER_FILE).takeIf { it.isFile }
-                ?.let { runCatching { it.readText(StandardCharsets.UTF_8).trim() }.getOrNull() }
-            val deleted = dir.listFiles().orEmpty().filterNot { it.name == EXIT_MARKER_FILE }
+            dir.listFiles().orEmpty()
+                .filterNot { it.name == EXIT_MARKER_FILE }
                 .all { runCatching { it.deleteRecursively() }.getOrDefault(false) }
-            val restored = marker == null || runCatching { writeAtomic(File(dir, EXIT_MARKER_FILE), marker, durable = true) }.isSuccess
-            deleted && restored
         }
     }
+
+    private fun isGenerationActive(generation: Long): Boolean =
+        enabled && sessionGeneration == generation
+
 
     private fun shutdownSnapshotExecutorLocked() {
         val executor = snapshotIoExecutor
@@ -205,21 +226,24 @@ object DebugCrashRecorderV2 {
         runCatching { executor?.shutdownNow() }
     }
 
-    private fun executeSnapshotTask(task: () -> Unit) {
-        val executor = synchronized(ioLock) {
-            if (!enabled) return
+    private fun executeSnapshotTask(expectedGeneration: Long = sessionGeneration, task: () -> Unit) {
+        val executor = synchronized(stateLock) {
+            if (!isGenerationActive(expectedGeneration)) return
             snapshotIoExecutor ?: Executors.newSingleThreadExecutor { worker ->
                 Thread(worker, "crash-diagnostics-io").apply { isDaemon = true }
             }.also { snapshotIoExecutor = it }
         }
-        runCatching { executor.execute { if (enabled) task() } }
+        runCatching { executor.execute { if (isGenerationActive(expectedGeneration)) task() } }
             .onFailure { error -> runCatching { Log.w(TAG, "Unable to queue diagnostic I/O: ${error.javaClass.simpleName}") } }
     }
 
     /** Breadcrumbs are memory-first and bounded; durable=true fsyncs on the serial background writer. */
+
+    /** Breadcrumbs are memory-first and bounded; durable writes use the serial background writer. */
     fun record(event: String, detail: String = "", durable: Boolean = false) {
         if (!enabled) return
         val app = appContext ?: return
+        val generation = sessionGeneration
         val line = buildString {
             append("wallMs=").append(System.currentTimeMillis())
             append(" elapsedMs=").append(SystemClock.elapsedRealtime())
@@ -231,12 +255,10 @@ object DebugCrashRecorderV2 {
             recentEvents.addLast(line)
             while (recentEvents.size > MAX_RECENT_EVENTS) recentEvents.removeFirst()
         }
-        // File writes and durable fsyncs run on the same serial worker as state snapshots. The
-        // recentEvents ring above remains synchronous/in-memory for crash-dump capture.
         val eventFile = File(File(app.filesDir, DIRECTORY_NAME), EVENT_FILE)
         val payload = "$line\n"
         runCatching {
-            executeSnapshotTask {
+            executeSnapshotTask(generation) {
                 runCatching {
                     appendRotating(
                         eventFile,
@@ -244,6 +266,7 @@ object DebugCrashRecorderV2 {
                         MAX_EVENT_BYTES,
                         backupCount = 3,
                         durable = durable,
+                        expectedGeneration = generation,
                     )
                 }.onFailure { error ->
                     runCatching { Log.w(TAG, "Unable to append diagnostic breadcrumb: ${error.javaClass.simpleName}") }
@@ -254,6 +277,7 @@ object DebugCrashRecorderV2 {
         }
     }
 
+
     /**
      * Updated on player state transitions only (not on the 250ms position ticker), and persisted
      * separately so Android native crashes can still be investigated on the next process launch.
@@ -261,12 +285,14 @@ object DebugCrashRecorderV2 {
     fun updatePlayerSnapshot(snapshot: String) {
         if (!enabled) return
         val app = appContext ?: return
+        val generation = sessionGeneration
         val safe = sanitizeForLog(snapshot).take(8_000)
         latestPlayerSnapshot = safe
         if (safe == lastQueuedPlayerSnapshot) return
         lastQueuedPlayerSnapshot = safe
-        enqueueAtomicWrite(File(directory(app), PLAYER_STATE_FILE), safe + "\n")
+        enqueueAtomicWrite(File(File(app.filesDir, DIRECTORY_NAME), PLAYER_STATE_FILE), safe + "\n", generation)
     }
+
 
     /**
      * Called from the existing position ticker. The in-memory value follows playback closely for
@@ -274,6 +300,7 @@ object DebugCrashRecorderV2 {
      */
     fun updatePlaybackProgress(positionMs: Long, bufferedPositionMs: Long, durationMs: Long, codec: String) {
         if (!enabled) return
+        val generation = sessionGeneration
         val safe = sanitizeForLog(
             "positionMs=${positionMs.coerceAtLeast(0L)}; " +
                 "bufferedPositionMs=${bufferedPositionMs.coerceAtLeast(0L)}; " +
@@ -285,7 +312,7 @@ object DebugCrashRecorderV2 {
         if (previous == 0L || now - previous >= 5_000L) {
             lastProgressPersistElapsedMs = now
             val app = appContext ?: return
-            enqueueAtomicWrite(File(directory(app), PLAYBACK_PROGRESS_FILE), safe + "\n")
+            enqueueAtomicWrite(File(File(app.filesDir, DIRECTORY_NAME), PLAYBACK_PROGRESS_FILE), safe + "\n", generation)
         }
         requestMemorySnapshot("playback", force = false)
     }
@@ -350,11 +377,14 @@ object DebugCrashRecorderV2 {
         return sanitizeForLog(report).take(480 * 1024)
     }
 
+
     private fun readDiagnosticFile(dir: File, name: String, maxChars: Int, fromEnd: Boolean): String {
-        val file = File(dir, name)
-        if (!file.isFile) return "[No record yet]"
-        val raw = runCatching { file.readText(StandardCharsets.UTF_8) }
-            .getOrElse { return "[Read failed: ${it.javaClass.simpleName}]" }
+        val raw = synchronized(fileIoLock) {
+            val file = File(dir, name)
+            if (!file.isFile) return "[No record yet]"
+            runCatching { file.readText(StandardCharsets.UTF_8) }
+                .getOrElse { return "[Read failed: ${it.javaClass.simpleName}]" }
+        }
         val truncated = raw.length > maxChars
         val selected = if (!truncated) raw else if (fromEnd) raw.takeLast(maxChars) else raw.take(maxChars)
         val prefix = if (truncated) "[Truncated to ${maxChars} characters; ${if (fromEnd) "latest tail" else "file beginning"} shown]\n" else ""
@@ -372,19 +402,24 @@ object DebugCrashRecorderV2 {
     private fun directory(context: Context): File =
         File(context.filesDir, DIRECTORY_NAME).apply { mkdirs() }
 
-    private fun preservePreviousPlayerState(context: Context) {
-        val dir = directory(context)
-        val oldState = File(dir, PLAYER_STATE_FILE)
-        if (!oldState.isFile || oldState.length() <= 0L) return
-        val body = runCatching { oldState.readText(StandardCharsets.UTF_8).take(8_000) }
-            .getOrDefault("[previous player state could not be read]")
-        appendRotating(
-            File(dir, PREVIOUS_PLAYER_STATE_FILE),
-            "\n===== new process started ${Date()} =====\n${sanitizeForLog(body)}\n",
-            MAX_HISTORY_BYTES,
-            backupCount = 2,
-            durable = true,
-        )
+
+    private fun preservePreviousPlayerState(context: Context, generation: Long) {
+        synchronized(fileIoLock) {
+            if (!isGenerationActive(generation)) return
+            val dir = directory(context)
+            val oldState = File(dir, PLAYER_STATE_FILE)
+            if (!oldState.isFile || oldState.length() <= 0L) return
+            val body = runCatching { oldState.readText(StandardCharsets.UTF_8).take(8_000) }
+                .getOrDefault("[previous player state could not be read]")
+            appendRotating(
+                File(dir, PREVIOUS_PLAYER_STATE_FILE),
+                "\n===== new process started ${Date()} =====\n${sanitizeForLog(body)}\n",
+                MAX_HISTORY_BYTES,
+                backupCount = 2,
+                durable = true,
+                expectedGeneration = generation,
+            )
+        }
     }
 
     private fun registerLifecycleCallbacks(context: Context) {
@@ -427,17 +462,18 @@ object DebugCrashRecorderV2 {
     internal fun isMemoryPressureTrimLevel(level: Int): Boolean =
         level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
 
+
     private fun requestMemorySnapshot(reason: String, force: Boolean = false) {
         if (!enabled) return
         val app = appContext ?: return
+        val generation = sessionGeneration
         val nowElapsed = SystemClock.elapsedRealtime()
         synchronized(memorySampleLock) {
             if (!force && nowElapsed - lastMemorySampleRequestElapsedMs < MEMORY_SAMPLE_INTERVAL_MS) return
             lastMemorySampleRequestElapsedMs = nowElapsed
         }
-
         runCatching {
-            executeSnapshotTask {
+            executeSnapshotTask(generation) {
                 runCatching {
                     val runtime = Runtime.getRuntime()
                     val heapAllocated = runtime.totalMemory()
@@ -448,10 +484,8 @@ object DebugCrashRecorderV2 {
                         if (manager != null) manager.getMemoryInfo(systemInfo)
                         manager != null
                     }.getOrDefault(false)
-                    // ActivityManager.getProcessMemoryInfo returned a stale ~12 MiB value on
-                    // some Android 17 devices while the system's exit record showed >500 MiB PSS.
-                    // Debug.getPss() samples this process directly and is more useful for OOM triage.
                     val processPssKb = runCatching { Debug.getPss() }.getOrDefault(-1L)
+                    if (!isGenerationActive(generation)) return@executeSnapshotTask
                     val sample = listOf(
                         "wallMs=" + System.currentTimeMillis(),
                         "elapsedMs=" + SystemClock.elapsedRealtime(),
@@ -466,33 +500,40 @@ object DebugCrashRecorderV2 {
                         "systemLowMemoryThresholdBytes=" + if (hasSystemInfo) systemInfo.threshold else -1L,
                         "systemLowMemory=" + if (hasSystemInfo) systemInfo.lowMemory else "unknown",
                     ).joinToString("; ")
-                    latestMemorySnapshot = sample
-                    val dir = directory(app)
-                    writeAtomic(File(dir, MEMORY_FILE), sample + "\n", durable = force)
-                    appendRotating(
-                        File(dir, MEMORY_HISTORY_FILE),
-                        sample + "\n",
-                        MAX_MEMORY_HISTORY_BYTES,
-                        backupCount = 2,
-                        durable = force,
-                    )
-                    record("memory.sample", sample, durable = force)
+                    val persisted = synchronized(fileIoLock) {
+                        if (!isGenerationActive(generation)) return@synchronized false
+                        val dir = directory(app)
+                        writeAtomic(File(dir, MEMORY_FILE), sample + "\n", durable = force, expectedGeneration = generation)
+                        appendRotating(
+                            File(dir, MEMORY_HISTORY_FILE),
+                            sample + "\n",
+                            MAX_MEMORY_HISTORY_BYTES,
+                            backupCount = 2,
+                            durable = force,
+                            expectedGeneration = generation,
+                        )
+                        true
+                    }
+                    if (persisted) {
+                        synchronized(stateLock) {
+                            if (isGenerationActive(generation)) latestMemorySnapshot = sample
+                        }
+                    }
+                    if (persisted && isGenerationActive(generation)) record("memory.sample", sample, durable = force)
                 }.onFailure { error ->
-                    record(
-                        "memory.sample_failed",
-                        "reason=" + reason + "; type=" + error.javaClass.simpleName,
-                        durable = force,
-                    )
+                    if (isGenerationActive(generation)) {
+                        record("memory.sample_failed", "reason=" + reason + "; type=" + error.javaClass.simpleName, durable = force)
+                    }
                 }
             }
         }.onFailure { error ->
-            runCatching {
-                Log.w(TAG, "Unable to queue memory snapshot: " + error.javaClass.simpleName)
-            }
+            if (isGenerationActive(generation)) record("memory.sample_queue_failed", "type=" + error.javaClass.simpleName)
         }
     }
 
-    private fun collectPreviousProcessExits(context: Context) {
+
+    private fun collectPreviousProcessExits(context: Context, generation: Long) {
+        if (!isGenerationActive(generation)) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             record("system.exit_history_unavailable", "requires Android API 30+")
             return
@@ -500,18 +541,18 @@ object DebugCrashRecorderV2 {
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
         val dir = directory(context)
         val marker = File(dir, EXIT_MARKER_FILE)
-        val lastImported = runCatching { marker.readText().trim().toLong() }.getOrDefault(0L)
+        val lastImported = synchronized(fileIoLock) {
+            runCatching { marker.readText(StandardCharsets.UTF_8).trim().toLong() }.getOrDefault(0L)
+        }
         val exits = runCatching {
-            manager.getHistoricalProcessExitReasons(context.packageName, 0, 12)
-                .orEmpty()
-                .sortedBy { it.timestamp }
+            manager.getHistoricalProcessExitReasons(context.packageName, 0, 12).orEmpty().sortedBy { it.timestamp }
         }.getOrElse {
-            record("system.exit_history_error", "type=${it.javaClass.simpleName}")
+            if (isGenerationActive(generation)) record("system.exit_history_error", "type=${it.javaClass.simpleName}")
             return
         }
-
         var latestImported = lastImported
         for (exit in exits) {
+            if (!isGenerationActive(generation)) return
             if (exit.timestamp <= lastImported) continue
             val text = buildString {
                 appendLine("===== Android process exit =====")
@@ -523,47 +564,54 @@ object DebugCrashRecorderV2 {
                 appendLine("processName=${sanitizeForLog(exit.processName.orEmpty())}")
                 appendLine("description=${sanitizeForLog(exit.description.orEmpty()).take(2_000)}")
                 appendLine("lastPersistedPlayerSnapshot:")
-                appendLine(
-                    runCatching {
-                        File(dir, PLAYER_STATE_FILE).takeIf { it.isFile }?.readText(StandardCharsets.UTF_8)
-                            ?: "unavailable"
-                    }.getOrDefault("unavailable").let(::sanitizeForLog),
-                )
+                appendLine(synchronized(fileIoLock) {
+                    runCatching { File(dir, PLAYER_STATE_FILE).takeIf { it.isFile }?.readText(StandardCharsets.UTF_8) ?: "unavailable" }
+                        .getOrDefault("unavailable").let(::sanitizeForLog)
+                })
                 appendLine("lastPersistedPlaybackProgress:")
-                appendLine(
-                    runCatching {
-                        File(dir, PLAYBACK_PROGRESS_FILE).takeIf { it.isFile }?.readText(StandardCharsets.UTF_8)
-                            ?: "unavailable"
-                    }.getOrDefault("unavailable").let(::sanitizeForLog),
-                )
+                appendLine(synchronized(fileIoLock) {
+                    runCatching { File(dir, PLAYBACK_PROGRESS_FILE).takeIf { it.isFile }?.readText(StandardCharsets.UTF_8) ?: "unavailable" }
+                        .getOrDefault("unavailable").let(::sanitizeForLog)
+                })
                 appendLine("lastPersistedMemorySnapshot:")
-                appendLine(
-                    runCatching {
-                        File(dir, MEMORY_FILE).takeIf { it.isFile }?.readText(StandardCharsets.UTF_8)
-                            ?: "unavailable"
-                    }.getOrDefault("unavailable").let(::sanitizeForLog),
-                )
-                appendLine("nativeOrAnrTrace:")
-                val trace = readTrace(exit)
+                appendLine(synchronized(fileIoLock) {
+                    runCatching { File(dir, MEMORY_FILE).takeIf { it.isFile }?.readText(StandardCharsets.UTF_8) ?: "unavailable" }
+                        .getOrDefault("unavailable").let(::sanitizeForLog)
+                })
+                val trace = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) exit.traceInputStream?.use { input ->
+                        val output = ByteArrayOutputStream()
+                        val buffer = ByteArray(8 * 1024)
+                        while (output.size() < MAX_TRACE_BYTES) {
+                            val count = input.read(buffer, 0, minOf(buffer.size, MAX_TRACE_BYTES - output.size()))
+                            if (count <= 0) break
+                            output.write(buffer, 0, count)
+                        }
+                        output.toString(StandardCharsets.UTF_8.name())
+                    } else null
+                }.getOrNull().orEmpty()
+                appendLine("systemTrace:")
                 appendLine(if (trace.isBlank()) "[No system trace exposed for this exit]" else sanitizeForLog(trace))
                 appendLine()
             }
+            if (!isGenerationActive(generation)) return
             appendRotating(
                 File(dir, EXIT_FILE),
                 sanitizeForLog(text) + "\n",
                 MAX_HISTORY_BYTES,
                 backupCount = 3,
                 durable = true,
+                expectedGeneration = generation,
             )
             record(
                 "system.process_exit_imported",
-                "timestampMs=${exit.timestamp}; reason=${reasonName(exit.reason)}; status=${exit.status}",
+                "timestampMs=${exit.timestamp}; reason=${reasonName(exit.reason)}; status=${exit.status}; pssKb=${exit.pss}",
                 durable = true,
             )
             if (exit.timestamp > latestImported) latestImported = exit.timestamp
         }
-        if (latestImported > lastImported) {
-            writeAtomic(marker, latestImported.toString(), durable = true)
+        if (latestImported > lastImported && isGenerationActive(generation)) {
+            writeAtomic(marker, latestImported.toString(), durable = true, expectedGeneration = generation)
         }
     }
 
@@ -661,15 +709,18 @@ object DebugCrashRecorderV2 {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
     }.getOrDefault("unknown")
 
+
     private fun appendRotating(
         file: File,
         text: String,
         maxBytes: Long,
         backupCount: Int,
         durable: Boolean,
+        expectedGeneration: Long? = null,
     ) {
         val bytes = text.toByteArray(StandardCharsets.UTF_8)
-        synchronized(ioLock) {
+        synchronized(fileIoLock) {
+            if (expectedGeneration != null && !isGenerationActive(expectedGeneration)) return
             file.parentFile?.mkdirs()
             if (file.exists() && file.length() + bytes.size > maxBytes) {
                 for (index in backupCount downTo 1) {
@@ -687,25 +738,29 @@ object DebugCrashRecorderV2 {
         }
     }
 
-    private fun enqueueAtomicWrite(file: File, text: String) {
+
+    private fun enqueueAtomicWrite(file: File, text: String, generation: Long) {
         runCatching {
-            executeSnapshotTask {
-                runCatching { writeAtomic(file, text, durable = false) }
+            executeSnapshotTask(generation) {
+                runCatching { writeAtomic(file, text, durable = false, expectedGeneration = generation) }
                     .onFailure { error ->
-                        runCatching {
-                            Log.w(TAG, "Unable to persist ${file.name}: ${error.javaClass.simpleName}")
-                        }
+                        runCatching { Log.w(TAG, "Unable to persist ${file.name}: ${error.javaClass.simpleName}") }
                     }
             }
         }.onFailure { error ->
-            runCatching {
-                Log.w(TAG, "Unable to queue ${file.name}: ${error.javaClass.simpleName}")
-            }
+            runCatching { Log.w(TAG, "Unable to queue ${file.name}: ${error.javaClass.simpleName}") }
         }
     }
 
-    private fun writeAtomic(file: File, text: String, durable: Boolean) {
-        synchronized(ioLock) {
+
+    private fun writeAtomic(
+        file: File,
+        text: String,
+        durable: Boolean,
+        expectedGeneration: Long? = null,
+    ) {
+        synchronized(fileIoLock) {
+            if (expectedGeneration != null && !isGenerationActive(expectedGeneration)) return
             file.parentFile?.mkdirs()
             val temporary = File(file.parentFile, "${file.name}.tmp")
             FileOutputStream(temporary, false).use { output ->
@@ -713,12 +768,8 @@ object DebugCrashRecorderV2 {
                 output.flush()
                 if (durable) output.fd.sync()
             }
-            if (file.exists() && !file.delete()) {
-                throw IllegalStateException("Unable to replace ${file.name}")
-            }
-            if (!temporary.renameTo(file)) {
-                throw IllegalStateException("Unable to publish ${file.name}")
-            }
+            if (file.exists() && !file.delete()) throw IllegalStateException("Unable to replace ${file.name}")
+            if (!temporary.renameTo(file)) throw IllegalStateException("Unable to publish ${file.name}")
         }
     }
 }

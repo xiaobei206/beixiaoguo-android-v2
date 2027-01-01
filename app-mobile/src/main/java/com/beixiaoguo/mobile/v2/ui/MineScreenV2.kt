@@ -212,6 +212,7 @@ fun MineScreenV2(
     var diagnosticReport by remember { mutableStateOf("") }
     var diagnosticExportPayload by remember { mutableStateOf("") }
     var diagnosticSendStatus by remember { mutableStateOf("") }
+    var diagnosticExportStatus by remember { mutableStateOf("") }
     var diagnosticDiscoveryNetwork by remember { mutableStateOf<LanHandoffNetworkV2?>(null) }
     var inboxVisible by remember { mutableStateOf(false) }
     var localInboxRevision by remember { mutableIntStateOf(0) }
@@ -230,12 +231,18 @@ fun MineScreenV2(
         } else {
             diagnosticDiscoveryNetwork = null
             diagnosticSendStatus = ""
+            diagnosticExportStatus = ""
         }
     }
     LaunchedEffect(diagnosticsVisible, crashDiagnosticsEnabled) {
         if (diagnosticsVisible) {
             diagnosticReport = runCatching { viewModel.buildDiagnosticsReport() }
                 .getOrElse { "诊断生成失败：" + it.javaClass.simpleName }
+            if (crashDiagnosticsEnabled) {
+                delay(350L)
+                diagnosticReport = runCatching { viewModel.buildDiagnosticsReport() }
+                    .getOrElse { "诊断生成失败：" + it.javaClass.simpleName }
+            }
         }
     }
     androidx.compose.runtime.DisposableEffect(diagnosticDiscoveryNetwork) {
@@ -294,12 +301,15 @@ fun MineScreenV2(
                     true
                 }.getOrDefault(false)
             }
-            message = if (saved) "诊断报告已导出" else "诊断报告导出失败"
+            val status = if (saved) "诊断报告已导出" else "诊断报告导出失败"
+            message = status
+            if (diagnosticsVisible) diagnosticExportStatus = status
         }
     }
     fun exportCrashDiagnostics(baseReport: String?) {
         scope.launch {
             message = "正在整理本机闪退、内存和播放器记录…"
+            diagnosticExportStatus = "正在整理本机闪退与内存记录…"
             val currentReport = baseReport ?: runCatching { viewModel.buildDiagnosticsReport() }
                 .getOrElse { org.json.JSONObject().put("diagnosticError", it.javaClass.simpleName).toString() }
             val result = runCatching {
@@ -308,13 +318,17 @@ fun MineScreenV2(
                 }
             }
             if (result.isFailure) {
-                message = "闪退专项报告生成失败：" + result.exceptionOrNull()?.javaClass?.simpleName.orEmpty()
+                val errorText = "闪退专项报告生成失败：" + result.exceptionOrNull()?.javaClass?.simpleName.orEmpty()
+                message = errorText
+                diagnosticExportStatus = errorText
                 return@launch
             }
             diagnosticReport = currentReport
             diagnosticExportPayload = result.getOrThrow()
             diagnosticExportLauncher.launch("beixiaoguo-crash-diagnostics-v2.txt")
-            message = "请选择保存位置；报告只保存在本机，不会自动上传"
+            val prompt = "请选择保存位置；报告仅保存在本机，不会自动上传"
+            message = prompt
+            diagnosticExportStatus = prompt
         }
     }
     LaunchedEffect(settingsDialog) {
@@ -607,11 +621,20 @@ fun MineScreenV2(
         },
         targets = diagnosticPeers,
         sendStatus = diagnosticSendStatus,
+        exportStatus = diagnosticExportStatus,
         onRunSelfCheck = { progress -> viewModel.runDiagnosticsSelfCheck(progress) },
         crashDiagnosticsEnabled = crashDiagnosticsEnabled,
         onCrashDiagnosticsEnabledChange = onCrashDiagnosticsEnabledChange,
         onExportCrashDiagnostics = ::exportCrashDiagnostics,
-        onClearCrashDiagnostics = { withContext(Dispatchers.IO) { DebugCrashRecorderV2.clearRecords(context) } },
+        onClearCrashDiagnostics = {
+            val cleared = withContext(Dispatchers.IO) { DebugCrashRecorderV2.clearRecords(context) }
+            if (diagnosticsVisible) {
+                diagnosticExportStatus = ""
+                diagnosticReport = runCatching { viewModel.buildDiagnosticsReport() }
+                    .getOrElse { "诊断生成失败：" + it.javaClass.simpleName }
+            }
+            cleared
+        },
         onSendToPhone = { target, payload ->
             val network = diagnosticDiscoveryNetwork
             if (network == null) {

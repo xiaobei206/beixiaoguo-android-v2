@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -55,6 +55,7 @@ internal fun DiagnosticsCenterDialogV2(
     onDismiss: () -> Unit,
     targets: List<HandoffDeviceV2> = emptyList(),
     sendStatus: String = "",
+    exportStatus: String = "",
     onSendToPhone: (HandoffDeviceV2, String) -> Unit = { _, _ -> },
     onRunSelfCheck: (suspend ((String) -> Unit) -> String)? = null,
     crashDiagnosticsEnabled: Boolean = false,
@@ -73,6 +74,9 @@ internal fun DiagnosticsCenterDialogV2(
     val panelColor = Color(0xFF1B1B1B)
     val mutedColor = Color(0xFFB7B7B7)
     val dividerColor = Color(0xFF39332A)
+    val textColor = Color(0xFFF4F0E7)
+    val outlinedColors = ButtonDefaults.outlinedButtonColors(contentColor = textColor)
+    val outlinedBorder = BorderStroke(1.dp, dividerColor)
     val healthSummary = remember(report) {
         val root = runCatching { org.json.JSONObject(report) }.getOrNull()
         val pool = root?.optJSONObject("playerPool")
@@ -99,11 +103,12 @@ internal fun DiagnosticsCenterDialogV2(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        PlayerTheme {
         Surface(
             modifier = Modifier.fillMaxWidth().fillMaxHeight(0.94f).padding(8.dp),
             shape = RoundedCornerShape(20.dp),
             color = Color(0xFF101010),
-            contentColor = Color(0xFFF4F0E7),
+            contentColor = textColor,
         ) {
             Column(
                 Modifier.fillMaxSize().padding(16.dp),
@@ -177,7 +182,9 @@ internal fun DiagnosticsCenterDialogV2(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = { localNotice = ""; onExportCrashDiagnostics(report) },
-                                modifier = Modifier.weight(1f).height(36.dp),
+                                colors = outlinedColors,
+                                border = outlinedBorder,
+                                modifier = Modifier.weight(1f).heightIn(min = 36.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             ) { Text("导出专项报告", fontSize = 12.sp, maxLines = 1) }
                             OutlinedButton(
@@ -187,7 +194,9 @@ internal fun DiagnosticsCenterDialogV2(
                                         localNotice = if (cleared) "已清空本机闪退与内存记录" else "清空专项记录失败"
                                     }
                                 },
-                                modifier = Modifier.weight(1f).height(36.dp),
+                                colors = outlinedColors,
+                                border = outlinedBorder,
+                                modifier = Modifier.weight(1f).heightIn(min = 36.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             ) { Text("清空记录", fontSize = 12.sp, maxLines = 1) }
                         }
@@ -212,15 +221,15 @@ internal fun DiagnosticsCenterDialogV2(
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = gold, contentColor = Color(0xFF101010)),
-                            modifier = Modifier.weight(1f).height(38.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 38.dp),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         ) { Text(if (checkBusy) "体检中…" else "一键全面体检", fontSize = 12.sp, maxLines = 1) }
-                    } else {
-                        Spacer(Modifier.weight(1f))
                     }
                     OutlinedButton(
                         onClick = onShowDecoders,
-                        modifier = Modifier.weight(1f).height(38.dp),
+                        colors = outlinedColors,
+                        border = outlinedBorder,
+                        modifier = Modifier.weight(1f).heightIn(min = 38.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     ) { Text("解码器详情", fontSize = 12.sp, maxLines = 1) }
                 }
@@ -228,22 +237,32 @@ internal fun DiagnosticsCenterDialogV2(
                 // Four compact report actions with equal widths.
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = { onCopy(fullReport); localNotice = "诊断报告已复制" },
-                        modifier = Modifier.weight(1f).height(34.dp),
+                        colors = outlinedColors,
+                        border = outlinedBorder,
+                        modifier = Modifier.weight(1f).heightIn(min = 34.dp),
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) { Text("复制", fontSize = 12.sp, maxLines = 1) }
                     OutlinedButton(onClick = { onExport(fullReport) },
-                        modifier = Modifier.weight(1f).height(34.dp),
+                        colors = outlinedColors,
+                        border = outlinedBorder,
+                        modifier = Modifier.weight(1f).heightIn(min = 34.dp),
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) { Text("导出", fontSize = 12.sp, maxLines = 1) }
                     OutlinedButton(onClick = { onShare(fullReport) },
-                        modifier = Modifier.weight(1f).height(34.dp),
+                        colors = outlinedColors,
+                        border = outlinedBorder,
+                        modifier = Modifier.weight(1f).heightIn(min = 34.dp),
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) { Text("分享", fontSize = 12.sp, maxLines = 1) }
                     OutlinedButton(onClick = { showLanPeers = !showLanPeers },
-                        modifier = Modifier.weight(1f).height(34.dp),
+                        colors = outlinedColors,
+                        border = outlinedBorder,
+                        modifier = Modifier.weight(1f).heightIn(min = 34.dp),
                         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)) {
                         Text(if (showLanPeers) "收起" else "局域网", fontSize = 12.sp, maxLines = 1)
                     }
                 }
 
-                val feedback = listOf(checkStatus, sendStatus, localNotice).filter { it.isNotBlank() }.joinToString(" · ")
+                val feedback = listOf(checkStatus, exportStatus, sendStatus, localNotice)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
                 if (feedback.isNotBlank()) {
                     Text(feedback, color = gold, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -258,7 +277,11 @@ internal fun DiagnosticsCenterDialogV2(
                             color = mutedColor, fontSize = 11.sp,
                         ) else LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(targets, key = { it.deviceId }) { target ->
-                                OutlinedButton(onClick = { onSendToPhone(target, fullReport) }) {
+                                OutlinedButton(
+                                    onClick = { onSendToPhone(target, fullReport) },
+                                    colors = outlinedColors,
+                                    border = outlinedBorder,
+                                ) {
                                     Text("发送到 ${target.displayName}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
@@ -273,8 +296,8 @@ internal fun DiagnosticsCenterDialogV2(
                     TextButton(
                         onClick = { detailedLog = !detailedLog },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        modifier = Modifier.height(28.dp),
-                    ) { Text(if (detailedLog) "精简" else "详尽", color = gold, fontSize = 11.sp) }
+                        modifier = Modifier.heightIn(min = 28.dp),
+                    ) { Text(if (detailedLog) "切换精简" else "切换详尽", color = gold, fontSize = 11.sp) }
                 }
                 Text(
                     prettyReport,
@@ -288,6 +311,7 @@ internal fun DiagnosticsCenterDialogV2(
                     lineHeight = 15.sp,
                 )
             }
+        }
         }
     }
 }
