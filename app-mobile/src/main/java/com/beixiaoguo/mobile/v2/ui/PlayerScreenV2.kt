@@ -403,10 +403,10 @@ fun FullscreenPlayerScreenV2(
                 val handoffSuccess = result?.accepted == true
                 val handoffMessageText = if (handoffSuccess) {
                     handoffDialogVisible = false
-                    "已接力到 ${target.displayName}"
+                    "投屏成功：${target.displayName} · ${session.card.title} 第 ${session.episodeIndex + 1} 集"
                 } else {
                     if (wasPlayingBeforeHandoff) viewModel.resumeFullscreenPlayback()
-                    "接力失败：${result?.message ?: "网络不可用"}"
+                    "投屏失败：${result?.message ?: "网络不可用"}"
                 }
                 com.beixiaoguo.mobile.v2.cast.PhoneHandoffResultRecordV2.record(
                     context = context,
@@ -418,6 +418,9 @@ fun FullscreenPlayerScreenV2(
                     message = result?.message ?: "未收到有效接力回执",
                 )
                 handoffMessage = handoffMessageText
+                // The success branch closes the picker, so give the user a visible,
+                // immediate confirmation that the TV actually acknowledged playback.
+                Toast.makeText(context, handoffMessageText, Toast.LENGTH_LONG).show()
                 handoffSending = false
             }
         }
