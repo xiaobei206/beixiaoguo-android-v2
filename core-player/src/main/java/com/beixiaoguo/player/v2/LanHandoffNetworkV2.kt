@@ -609,9 +609,9 @@ class LanHandoffNetworkV2(
         port: Int,
         request: JSONObject,
         connectTimeoutMs: Int = 4_000,
-        readTimeoutMs: Int = 35_000,
+        readTimeoutMs: Int = 42_000,
     ): JSONObject {
-        require(connectTimeoutMs in 500..10_000 && readTimeoutMs in 500..35_000)
+        require(connectTimeoutMs in 500..10_000 && readTimeoutMs in 500..45_000)
         val bytes = (request.toString() + "\n").toByteArray(Charsets.UTF_8)
         require(bytes.size <= HandoffProtocolV2.MAX_LINE_BYTES) { "Handoff request exceeds 8 KiB." }
         val socket = Socket()
