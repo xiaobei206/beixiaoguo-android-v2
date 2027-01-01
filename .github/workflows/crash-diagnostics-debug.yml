@@ -1,4 +1,4 @@
-name: Android V2 crash-diagnostics Debug APK
+name: Android V2 crash-diagnostics Debug APK (v1.0.19 source)
 
 on:
   push:
