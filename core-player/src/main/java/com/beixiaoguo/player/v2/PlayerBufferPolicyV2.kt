@@ -21,8 +21,8 @@ internal data class PlayerBufferPolicyV2(
             maxBufferMs = 60_000,
             bufferForPlaybackMs = 500,
             bufferForPlaybackAfterRebufferMs = 1_500,
-            backBufferMs = 10_000,
-            retainBackBufferFromKeyframe = true,
+            backBufferMs = 2_000,
+            retainBackBufferFromKeyframe = false,
             prioritizeTimeOverSizeThresholds = false,
         )
 

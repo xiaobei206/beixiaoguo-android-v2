@@ -13,7 +13,8 @@ class PlayerBufferPolicyV2Test {
         assertEquals(64 * 1024 * 1024, policy.targetBufferBytes * 2)
         assertEquals(15_000, policy.minBufferMs)
         assertEquals(60_000, policy.maxBufferMs)
-        assertEquals(10_000, policy.backBufferMs)
+        assertEquals(2_000, policy.backBufferMs)
+        assertFalse(policy.retainBackBufferFromKeyframe)
         assertFalse(policy.prioritizeTimeOverSizeThresholds)
     }
 

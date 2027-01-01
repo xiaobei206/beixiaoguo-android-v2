@@ -5,6 +5,7 @@ import android.os.Build
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.ImageDecoderDecoder
+import coil.memory.MemoryCache
 import com.beixiaoguo.domain.v2.CoreCatalogV2
 import com.beixiaoguo.domain.v2.FollowUpScannerV2
 import com.beixiaoguo.domain.v2.FollowUpStoreV2
@@ -25,6 +26,12 @@ import java.io.File
 class BeixiaoguoMobileApp : Application(), ImageLoaderFactory {
     override fun newImageLoader(): ImageLoader =
         ImageLoader.Builder(this)
+            // Keep artwork bitmaps from competing with ExoPlayer's Java-heap budget.
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizeBytes(24 * 1024 * 1024)
+                    .build()
+            }
             .components {
                 // Use Android's modern decoder for HEIC/AVIF-capable images on API 28+.
                 if (Build.VERSION.SDK_INT >= 28) add(ImageDecoderDecoder.Factory())

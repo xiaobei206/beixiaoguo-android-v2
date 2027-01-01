@@ -48,6 +48,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 
+private const val MAX_HOME_FEED_SNAPSHOT_DETAILS = 64
+
 data class FeedUiState(
     val cards: List<WorkCardV2> = emptyList(),
     val currentIndex: Int = 0,
@@ -448,8 +450,7 @@ class FeedViewModel(
         val cached = homeFeedSnapshotCache.restoreSnapshot(
             normalized, playbackLabStore.activeConfig.homeColdStartCacheModeId,
         )
-        homeFeedSnapshotDetails.clear()
-        homeFeedSnapshotDetails.putAll(cached.details)
+        restoreHomeFeedDetails(cached.details)
         mutableState.value = mutableState.value.copy(
             cards = cached.cards,
             selectedChannel = normalized,
@@ -842,15 +843,17 @@ class FeedViewModel(
         cancelDetailLoad: Boolean = true,
         startPaused: Boolean = false,
     ) {
-        homeFeedSnapshotDetails[card.hardKey] = detail
+        rememberHomeFeedDetail(card.hardKey, detail)
         val episode = detail.episodes.getOrNull(episodeIndex) ?: return
         if (!episode.playable) return
         val previous = mutableFullscreenPlayback.value
         val previousPositionMs = if (previous != null &&
             player.isActiveBinding(previous.logicalKey, previous.media.streamId)
         ) player.currentPositionMs() else 0L
+        val enteringFullscreenFromFeed = previous == null
         player.pauseForBackground()
         cancelFeedPrefetchJobs()
+        if (enteringFullscreenFromFeed) releaseHomeFeedPlaybackResourcesForFullscreenEntry()
         if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
         fullscreenJob?.cancel()
         if (cancelDetailLoad) {
@@ -919,6 +922,9 @@ class FeedViewModel(
                 }
                 val effectiveAutoPlay = !startPaused && !deferUntilForeground
                 player.startActive(logicalKey, media, resumePositionMs.coerceAtLeast(0L), autoPlay = effectiveAutoPlay)
+                // The former feed active stream was intentionally kept alive while the new
+                // full-screen stream resolved. Now the binding has switched, release its proxy.
+                if (enteringFullscreenFromFeed) releaseEverythingExcept(emptySet())
                 val preferredIncludesVariantDetails = preferred.contains(" · ")
                 val alreadyMatchesPreferred = preferred.isBlank() ||
                     media.variantLabel.equals(preferred, ignoreCase = true) ||
@@ -1282,6 +1288,7 @@ class FeedViewModel(
                         val logicalKey = "mobile:" + card.hardKey + "#" + livePrepared.episode.id
                         if (player.rebindActiveKey(card.hardKey, logicalKey)) {
                             preparedByKey.remove(card.hardKey)
+                            releaseHomeFeedPlaybackResourcesForFullscreenEntry()
                             if (mobileQueueLazy.isInitialized()) mobileQueue.cancelPendingQueue()
                             fullscreenJob?.cancel()
                             fullscreenGeneration++
@@ -2085,8 +2092,8 @@ class FeedViewModel(
         val job = viewModelScope.launch {
             try {
                 awaitLibraryReady()
-                val detail = homeFeedSnapshotDetails[key]
-                    ?: catalog.getSeriesDetailModel(card).also { homeFeedSnapshotDetails[key] = it }
+                val detail = cachedHomeFeedDetail(key)
+                    ?: catalog.getSeriesDetailModel(card).also { rememberHomeFeedDetail(key, it) }
                 val saved = libraryStore.records.value[key]
                 val episode = detail.episodes.firstOrNull { it.playable && it.id == saved?.lastEpisodeId }
                     ?: detail.episodes.firstOrNull { it.playable }
@@ -2223,6 +2230,36 @@ class FeedViewModel(
         return minOf(settings.resourcePrewarmDepth.coerceIn(0, 3), lab.resourceDepth.coerceIn(1, 3))
     }
 
+    private fun rememberHomeFeedDetail(key: String, detail: WorkDetailV2) {
+        // Refresh insertion order and evict oldest entries to keep endless feed scrolling bounded.
+        homeFeedSnapshotDetails.remove(key)
+        homeFeedSnapshotDetails[key] = detail
+        while (homeFeedSnapshotDetails.size > MAX_HOME_FEED_SNAPSHOT_DETAILS) {
+            val oldestKey = homeFeedSnapshotDetails.entries.firstOrNull()?.key ?: break
+            homeFeedSnapshotDetails.remove(oldestKey)
+        }
+    }
+
+    private fun cachedHomeFeedDetail(key: String): WorkDetailV2? {
+        val detail = homeFeedSnapshotDetails.remove(key) ?: return null
+        homeFeedSnapshotDetails[key] = detail
+        return detail
+    }
+
+    private fun restoreHomeFeedDetails(details: Map<String, WorkDetailV2>) {
+        homeFeedSnapshotDetails.clear()
+        details.forEach { (key, detail) -> rememberHomeFeedDetail(key, detail) }
+    }
+
+    /** Drop the one home-feed warmup decoder and prepared previews before full-screen playback. */
+    private fun releaseHomeFeedPlaybackResourcesForFullscreenEntry() {
+        player.snapshot.value.warmupKey
+            .takeIf { it.isNotBlank() }
+            ?.let(player::discardIfBound)
+        // Keep the active feed stream alive only until startActive swaps it.
+        releaseEverythingExcept(emptySet())
+    }
+
     private fun persistHomeSnapshot(channel: String, cards: List<WorkCardV2>, currentIndex: Int) {
         val lab = playbackLabStore.activeConfig
         val details = cards.mapNotNull { card ->
@@ -2253,8 +2290,7 @@ class FeedViewModel(
         val lab = playbackLabStore.activeConfig
         val cached = homeFeedSnapshotCache.restoreSnapshot(channel, lab.homeColdStartCacheModeId)
         if (cached.cards.isEmpty()) return
-        homeFeedSnapshotDetails.clear()
-        homeFeedSnapshotDetails.putAll(cached.details)
+        restoreHomeFeedDetails(cached.details)
         mutableState.value = mutableState.value.copy(
             cards = cached.cards,
             selectedChannel = channel,

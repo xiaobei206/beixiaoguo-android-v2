@@ -371,14 +371,17 @@ object DebugCrashRecorderV2 {
 
             override fun onLowMemory() {
                 record("memory.low", "application low-memory callback", durable = true)
+                requestMemorySnapshot("memory.low", force = true)
             }
 
             override fun onTrimMemory(level: Int) {
+                val pressure = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
                 record(
                     "memory.trim",
                     "level=$level",
-                    durable = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW,
+                    durable = pressure,
                 )
+                if (pressure) requestMemorySnapshot("memory.trim.$level", force = true)
             }
         })
     }

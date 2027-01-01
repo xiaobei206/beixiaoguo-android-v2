@@ -21,9 +21,11 @@ The recorder uses app-private storage and bounded rotating files. URLs, common a
 
 The same action is also available inside **诊断与日志中心** as **导出闪退专项报告**. It combines the current player snapshot, last saved player/memory state, memory trend, recent event timeline and available crash/exit records.
 
-## Memory-budget safeguard (v1.0.21)
+## Memory safety changes (v1.0.22)
 
-Each mobile ExoPlayer now has an explicit 32 MiB allocator target. With Active + Warmup enabled, the combined target is 64 MiB for the two players, rather than letting two video players each calculate a large track-based buffer target. The load control prioritizes the byte limit, limits maximum buffered duration to 60 seconds and back buffer to 10 seconds. A single-player pool uses a 64 MiB target. This bounds allocator-driven Java heap growth; it does not prove that all possible allocations or device-codec failures are impossible.
+Each mobile ExoPlayer has a 32 MiB allocator target in dual-player mode (64 MiB combined), with a 60-second maximum forward-buffer duration. The back buffer is now 2 seconds and does not extend to the previous keyframe, leaving more of the target available for forward playback at higher playback speeds. This is a target managed by Media3 LoadControl, not a strict process-wide heap cap; codec, UI, image, and other allocations still need separate controls.
+
+Entering full-screen playback now discards the home-feed warmup slot and releases other prepared home-feed streams while preserving the currently active feed stream until the full-screen stream binds. Home-feed detail metadata is capped at 64 entries. Coil's mobile bitmap memory cache is fixed at 24 MiB. The mobile manifest also opts into Android's large heap as additional headroom, but the actual heap limit is device-dependent and this does not replace leak/buffer controls. Low-memory and trim-memory callbacks now request a forced memory snapshot.
 
 ## Interpretation limits
 
