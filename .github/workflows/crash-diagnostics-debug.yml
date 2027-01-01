@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - debug/crash-diagnostics-v1.0.9
+      - debug/crash-diagnostics-v1.0.19
   workflow_dispatch:
 
 permissions:
