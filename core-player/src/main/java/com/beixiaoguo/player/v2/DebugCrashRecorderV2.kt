@@ -91,8 +91,6 @@ object DebugCrashRecorderV2 {
         if (enable) install(context, enable = true) else disable()
     }
 
-    /** Enables local diagnostics. The I/O worker is created only when enabled. */
-
     /** Enables local diagnostics. Disk reads/writes and initial sampling stay on the serial worker. */
     fun install(context: Context, enable: Boolean) {
         if (!enable) return
@@ -182,7 +180,7 @@ object DebugCrashRecorderV2 {
             enabled = false
             sessionGeneration++
             lastQueuedPlayerSnapshot = ""
-            lastMemorySampleRequestElapsedMs = 0L
+            synchronized(memorySampleLock) { lastMemorySampleRequestElapsedMs = 0L }
             lastProgressPersistElapsedMs = 0L
             val app = appContext as? Application
             activityCallbacks?.let { runCatching { app?.unregisterActivityLifecycleCallbacks(it) } }
@@ -196,15 +194,16 @@ object DebugCrashRecorderV2 {
 
 
     fun clearRecords(context: Context): Boolean {
-        synchronized(eventLock) { recentEvents.clear() }
         synchronized(stateLock) {
             sessionGeneration++
             latestPlayerSnapshot = "No player snapshot has been recorded."
             lastQueuedPlayerSnapshot = ""
             latestPlaybackProgress = "No playback progress has been recorded."
             latestMemorySnapshot = "No memory snapshot has been recorded."
-            lastMemorySampleRequestElapsedMs = 0L
+            synchronized(memorySampleLock) { lastMemorySampleRequestElapsedMs = 0L }
             lastProgressPersistElapsedMs = 0L
+            // State lock is always acquired before event lock so stale events cannot survive a clear.
+            synchronized(eventLock) { recentEvents.clear() }
             shutdownSnapshotExecutorLocked()
         }
         return synchronized(fileIoLock) {
@@ -237,8 +236,6 @@ object DebugCrashRecorderV2 {
             .onFailure { error -> runCatching { Log.w(TAG, "Unable to queue diagnostic I/O: ${error.javaClass.simpleName}") } }
     }
 
-    /** Breadcrumbs are memory-first and bounded; durable=true fsyncs on the serial background writer. */
-
     /** Breadcrumbs are memory-first and bounded; durable writes use the serial background writer. */
     fun record(event: String, detail: String = "", durable: Boolean = false) {
         if (!enabled) return
@@ -251,9 +248,13 @@ object DebugCrashRecorderV2 {
             append(" event=").append(event.filter { it.isLetterOrDigit() || it in "._-" }.take(100))
             if (detail.isNotBlank()) append(" detail=").append(sanitizeForLog(detail).replace('\n', ' ').take(1_500))
         }
-        synchronized(eventLock) {
-            recentEvents.addLast(line)
-            while (recentEvents.size > MAX_RECENT_EVENTS) recentEvents.removeFirst()
+        synchronized(stateLock) {
+            if (!isGenerationActive(generation)) return
+            synchronized(eventLock) {
+                if (!isGenerationActive(generation)) return
+                recentEvents.addLast(line)
+                while (recentEvents.size > MAX_RECENT_EVENTS) recentEvents.removeFirst()
+            }
         }
         val eventFile = File(File(app.filesDir, DIRECTORY_NAME), EVENT_FILE)
         val payload = "$line\n"
@@ -287,9 +288,12 @@ object DebugCrashRecorderV2 {
         val app = appContext ?: return
         val generation = sessionGeneration
         val safe = sanitizeForLog(snapshot).take(8_000)
-        latestPlayerSnapshot = safe
-        if (safe == lastQueuedPlayerSnapshot) return
-        lastQueuedPlayerSnapshot = safe
+        synchronized(stateLock) {
+            if (!isGenerationActive(generation)) return
+            latestPlayerSnapshot = safe
+            if (safe == lastQueuedPlayerSnapshot) return
+            lastQueuedPlayerSnapshot = safe
+        }
         enqueueAtomicWrite(File(File(app.filesDir, DIRECTORY_NAME), PLAYER_STATE_FILE), safe + "\n", generation)
     }
 
@@ -306,15 +310,21 @@ object DebugCrashRecorderV2 {
                 "bufferedPositionMs=${bufferedPositionMs.coerceAtLeast(0L)}; " +
                 "durationMs=${durationMs.coerceAtLeast(0L)}; codec=${codec.take(120)}",
         )
-        latestPlaybackProgress = safe
         val now = SystemClock.elapsedRealtime()
-        val previous = lastProgressPersistElapsedMs
-        if (previous == 0L || now - previous >= 5_000L) {
-            lastProgressPersistElapsedMs = now
+        val shouldPersist = synchronized(stateLock) {
+            if (!isGenerationActive(generation)) return
+            latestPlaybackProgress = safe
+            val previous = lastProgressPersistElapsedMs
+            if (previous == 0L || now - previous >= 5_000L) {
+                lastProgressPersistElapsedMs = now
+                true
+            } else false
+        }
+        if (shouldPersist) {
             val app = appContext ?: return
             enqueueAtomicWrite(File(File(app.filesDir, DIRECTORY_NAME), PLAYBACK_PROGRESS_FILE), safe + "\n", generation)
         }
-        requestMemorySnapshot("playback", force = false)
+        requestMemorySnapshot("playback", force = false, expectedGeneration = generation)
     }
 
     /** Latest bounded memory sample, safe to include in the user-requested diagnostics view. */
@@ -463,12 +473,18 @@ object DebugCrashRecorderV2 {
         level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
 
 
-    private fun requestMemorySnapshot(reason: String, force: Boolean = false) {
+    private fun requestMemorySnapshot(
+        reason: String,
+        force: Boolean = false,
+        expectedGeneration: Long? = null,
+    ) {
         if (!enabled) return
         val app = appContext ?: return
-        val generation = sessionGeneration
+        val generation = expectedGeneration ?: sessionGeneration
+        if (!isGenerationActive(generation)) return
         val nowElapsed = SystemClock.elapsedRealtime()
         synchronized(memorySampleLock) {
+            if (!isGenerationActive(generation)) return
             if (!force && nowElapsed - lastMemorySampleRequestElapsedMs < MEMORY_SAMPLE_INTERVAL_MS) return
             lastMemorySampleRequestElapsedMs = nowElapsed
         }
