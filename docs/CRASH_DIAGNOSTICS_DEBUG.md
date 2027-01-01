@@ -1,43 +1,26 @@
-# V2 crash-diagnostics Debug build
+# V2 formal-release crash diagnostics
 
-This build captures evidence for playback crashes that cannot be diagnosed from a normal post-reset player snapshot.
+The signed production app records a bounded set of privacy-sanitized diagnostics locally so intermittent playback crashes can be investigated without ADB or a separate diagnostic APK.
 
-## What is recorded
+## What is captured
 
-- Java/Kotlin uncaught exception: exception/cause stack, crashing thread and a bounded snapshot of other thread stacks.
-- Android 11+ historical process exit details on the next launch, including native crash / ANR trace when Android exposes one.
-- A bounded timeline of Activity lifecycle, player state/error changes, decoder initialization, first frame and TextureView attach/detach.
-- The last persisted active/warmup player snapshot, including codec, dimensions, state and MediaCodec error code.
-- Current playback position/buffer/duration in memory, with a disk checkpoint updated every five seconds for native crashes.
+- Java/Kotlin uncaught exception and a bounded set of thread stacks.
+- On Android 11+ the previous process exit reason and available native-crash / ANR trace after the next app launch, including Android's reported PSS/RSS at exit.
+- A bounded timeline of player-state/error changes, decoder initialization, first frame, surface attach/detach and lifecycle transitions.
+- The last active/warmup player snapshot and recent playback position.
+- About every 15 seconds during active playback: Java heap used/allocated/max, process PSS, Android available/total memory and the system low-memory signal. Low-memory callbacks trigger an extra sample.
 - Device model, Android API and app version.
 
-Recording is enabled only in the app-mobile Debug build. URLs, proxy capability URLs, authorization/cookie fields, common token/signature/password fields and bearer values are redacted before writing. Logs stay in the app's private storage; they are not uploaded automatically.
+The recorder uses app-private storage and bounded rotating files. URLs, common authorization/cookie/token/signature values and the episode identifier in the user-requested snapshot are redacted before export. No diagnostic report is uploaded automatically.
 
-## Build artifact
+## Export from the phone
 
-The Android V2 CI artifact includes **beixiaoguo-mobile-v2-debug.apk**. The diagnostic build uses application ID **com.beixiaoguo.mobile.v2.debug**, version suffix **-crashdebug**, and a distinct launcher label, so it can be installed next to the signed production app.
+1. After a random crash, reopen the same installed production app once. This lets Android's historical exit information be imported on Android 11+.
+2. Open **我的 → 右上角更多 → 闪退专项检测 / 导出报告**.
+3. Choose where to save **beixiaoguo-crash-diagnostics-v2.txt**, then attach that file in the conversation. ADB and a computer are not required.
 
-## Reproduce and collect
+The same action is also available inside **诊断与日志中心** as **导出闪退专项报告**. It combines the current player snapshot, last saved player/memory state, memory trend, recent event timeline and available crash/exit records.
 
-1. Install the diagnostic Debug APK.
-2. Open the same type of title/episode that previously crashed, and let it play past the failure point.
-3. After a crash, reopen the diagnostic app once. On Android 11+, this startup imports the previous process exit reason and available native/ANR trace.
-4. Connect the phone over ADB and collect the entire private log folder:
+## Interpretation limits
 
-~~~bash
-adb exec-out run-as com.beixiaoguo.mobile.v2.debug sh -c 'cd files/crash-diagnostics-v2 && tar -cf - .' > beixiaoguo-crash-diagnostics.tar
-~~~
-
-If tar is unavailable on the device, collect the most important files separately:
-
-~~~bash
-adb exec-out run-as com.beixiaoguo.mobile.v2.debug cat files/crash-diagnostics-v2/crash-latest.txt > crash-latest.txt
-adb exec-out run-as com.beixiaoguo.mobile.v2.debug cat files/crash-diagnostics-v2/system-exits.log > system-exits.log
-adb exec-out run-as com.beixiaoguo.mobile.v2.debug cat files/crash-diagnostics-v2/events.log > events.log
-adb exec-out run-as com.beixiaoguo.mobile.v2.debug cat files/crash-diagnostics-v2/player-last-state.txt > player-last-state.txt
-adb exec-out run-as com.beixiaoguo.mobile.v2.debug cat files/crash-diagnostics-v2/playback-progress.txt > playback-progress.txt
-~~~
-
-The crash-latest.txt file contains Java/Kotlin uncaught exceptions. If the process died in native code, inspect system-exits.log and events.log; Android typically reports the native exit on the next startup rather than through Java's uncaught-exception handler.
-
-The files are bounded/rotated and can contain local playback timing and device diagnostics. Review them before sharing. The recorder intentionally avoids logging media URLs, stream IDs, episode/work IDs, DRM keys, cookies or raw request headers.
+A **LOW_MEMORY** process-exit reason is strong evidence of system memory pressure. **NATIVE_CRASH** plus a trace points toward native code or a codec; a Java/Kotlin exception is shown in the crash report. If no crash or process-exit evidence exists, the report still contains the best available recent snapshots, but a stale **IDLE** state alone cannot prove the root cause. On Android versions below 11 or devices that expose limited exit traces, some system evidence may be unavailable.

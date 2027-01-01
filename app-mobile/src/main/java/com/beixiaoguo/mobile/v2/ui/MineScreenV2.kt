@@ -131,6 +131,7 @@ import com.beixiaoguo.domain.v2.WorkDetailV2
 import com.beixiaoguo.ffi.v2.CoreV2Gateway
 import com.beixiaoguo.player.v2.HandoffDeviceV2
 import com.beixiaoguo.player.v2.LanHandoffNetworkV2
+import com.beixiaoguo.player.v2.DebugCrashRecorderV2
 import com.beixiaoguo.player.v2.PlaybackPosition
 import com.beixiaoguo.player.v2.SmoothDanmakuLayer
 import kotlinx.coroutines.flow.StateFlow
@@ -288,6 +289,26 @@ fun MineScreenV2(
             message = if (saved) "诊断报告已导出" else "诊断报告导出失败"
         }
     }
+    fun exportCrashDiagnostics(baseReport: String?) {
+        scope.launch {
+            message = "正在整理本机闪退、内存和播放器记录…"
+            val currentReport = baseReport ?: runCatching { viewModel.buildDiagnosticsReport() }
+                .getOrElse { org.json.JSONObject().put("diagnosticError", it.javaClass.simpleName).toString() }
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    DebugCrashRecorderV2.buildCrashDiagnosticsReport(context, currentReport)
+                }
+            }
+            if (result.isFailure) {
+                message = "闪退专项报告生成失败：" + result.exceptionOrNull()?.javaClass?.simpleName.orEmpty()
+                return@launch
+            }
+            diagnosticReport = currentReport
+            diagnosticExportPayload = result.getOrThrow()
+            diagnosticExportLauncher.launch("beixiaoguo-crash-diagnostics-v2.txt")
+            message = "请选择保存位置；报告只保存在本机，不会自动上传"
+        }
+    }
     LaunchedEffect(settingsDialog) {
         if (settingsDialog) {
             while (true) {
@@ -348,6 +369,10 @@ fun MineScreenV2(
                         checked = diagnosticsEnabled,
                         onCheckedChange = { onDiagnosticsEnabledChange(it); menuExpanded = false },
                     )
+                    DropdownMenuItem(modifier = Modifier.height(46.dp), text = { Text("闪退专项检测 / 导出报告") }, onClick = {
+                        menuExpanded = false
+                        exportCrashDiagnostics(null)
+                    })
                     DropdownMenuItem(modifier = Modifier.height(46.dp), text = { Text("诊断与日志中心") }, onClick = {
                         menuExpanded = false
                         scope.launch { diagnosticReport = runCatching { viewModel.buildDiagnosticsReport() }.getOrElse { "诊断生成失败：" + it.javaClass.simpleName }; diagnosticsVisible = true }
@@ -579,6 +604,7 @@ fun MineScreenV2(
         targets = diagnosticPeers,
         sendStatus = diagnosticSendStatus,
         onRunSelfCheck = { progress -> viewModel.runDiagnosticsSelfCheck(progress) },
+        onExportCrashDiagnostics = ::exportCrashDiagnostics,
         onSendToPhone = { target, payload ->
             val network = diagnosticDiscoveryNetwork
             if (network == null) {

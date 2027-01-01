@@ -66,8 +66,9 @@ class BeixiaoguoMobileApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
-        // Install before lazy player/Core objects are created so a process failure leaves evidence.
-        DebugCrashRecorderV2.install(this, enable = BuildConfig.DEBUG)
+        // Keep bounded, sanitized crash and memory evidence in every installed build; it remains
+        // on-device and is exported only after the user explicitly requests a report.
+        DebugCrashRecorderV2.install(this, enable = true)
         libraryScope.launch {
             // Corrupt/old local data must not prevent startup; the store still remains usable.
             runCatching { libraryStore.restore() }

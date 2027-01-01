@@ -1638,6 +1638,7 @@ class FeedViewModel(
                 effectiveCoreRangeCacheBytes(playbackLabStore.activeConfig),
             )
             .put("coreRangeCacheWarning", mutableState.value.coreRangeCacheWarning)
+            .put("memorySnapshot", com.beixiaoguo.player.v2.DebugCrashRecorderV2.currentMemorySnapshot().take(2_000))
             .put(
                 "playerPool",
                 org.json.JSONObject()

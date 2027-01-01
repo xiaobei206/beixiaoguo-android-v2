@@ -53,6 +53,7 @@ internal fun DiagnosticsCenterDialogV2(
     sendStatus: String = "",
     onSendToPhone: (HandoffDeviceV2, String) -> Unit = { _, _ -> },
     onRunSelfCheck: (suspend ((String) -> Unit) -> String)? = null,
+    onExportCrashDiagnostics: (String?) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     var showLanPeers by remember { mutableStateOf(false) }
@@ -152,6 +153,7 @@ internal fun DiagnosticsCenterDialogV2(
                     ) { Text(if (checkBusy) "体检中…" else "一键全面体检") }
                     OutlinedButton(onClick = { onCopy(fullReport) }) { Text("复制报告") }
                     OutlinedButton(onClick = { onExport(fullReport) }) { Text("导出 TXT") }
+                    OutlinedButton(onClick = { onExportCrashDiagnostics(report) }) { Text("导出闪退专项报告") }
                     OutlinedButton(onClick = { onShare(fullReport) }) { Text("系统分享") }
                     OutlinedButton(onClick = onShowDecoders) { Text("解码器详情") }
                     OutlinedButton(onClick = { detailedLog = !detailedLog }) {
@@ -162,6 +164,11 @@ internal fun DiagnosticsCenterDialogV2(
                     }
                 }
                 if (checkStatus.isNotBlank()) Text(checkStatus, color = Color(0xFFE1BF72), fontSize = 11.sp)
+                Text(
+                    "正式版会在本机有限记录最近的闪退线索、系统退出原因、内存快照和播放器事件。点“导出闪退专项报告”后才生成文件；不会自动上传。",
+                    color = Color(0xFFB7B7B7),
+                    fontSize = 11.sp,
+                )
                 if (sendStatus.isNotBlank()) Text(sendStatus, color = Color(0xFFE1BF72), fontSize = 11.sp)
 
                 if (showLanPeers) Surface(

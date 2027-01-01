@@ -22,10 +22,10 @@ import java.util.Date
 import java.util.concurrent.Executors
 
 /**
- * Debug-only, process-surviving crash evidence. It deliberately records no playback URLs,
- * cookies, authorization headers, DRM keys, or raw MediaItem objects.
+ * Bounded, on-device crash evidence for production and debug builds. It deliberately records no
+ * playback URLs, cookies, authorization headers, DRM keys, or raw MediaItem objects.
  *
- * The app module must explicitly enable this at Application.onCreate; release builds never do.
+ * Reports remain in app-private storage and are exported only after an explicit user action.
  */
 object DebugCrashRecorderV2 {
     const val DIRECTORY_NAME = "crash-diagnostics-v2"
@@ -36,10 +36,14 @@ object DebugCrashRecorderV2 {
     private const val CRASH_FILE = "crash-latest.txt"
     private const val PLAYER_STATE_FILE = "player-last-state.txt"
     private const val PLAYBACK_PROGRESS_FILE = "playback-progress.txt"
+    private const val MEMORY_FILE = "memory-last-state.txt"
+    private const val MEMORY_HISTORY_FILE = "memory-history.log"
     private const val PREVIOUS_PLAYER_STATE_FILE = "previous-session-player-state.log"
     private const val EXIT_MARKER_FILE = "last-imported-exit-ms.txt"
     private const val MAX_EVENT_BYTES = 512 * 1024L
     private const val MAX_HISTORY_BYTES = 1024 * 1024L
+    private const val MAX_MEMORY_HISTORY_BYTES = 160 * 1024L
+    private const val MEMORY_SAMPLE_INTERVAL_MS = 15_000L
     private const val MAX_CRASH_BYTES = 512 * 1024
     private const val MAX_TRACE_BYTES = 256 * 1024
     private const val MAX_RECENT_EVENTS = 120
@@ -48,6 +52,7 @@ object DebugCrashRecorderV2 {
 
     private val ioLock = Any()
     private val eventLock = Any()
+    private val memorySampleLock = Any()
     private val recentEvents = ArrayDeque<String>()
     // State snapshots/progress are best-effort on a daemon worker; durable crash breadcrumbs still
     // use synchronous writes so UI-thread events do not wait for ordinary snapshot I/O.
@@ -61,6 +66,8 @@ object DebugCrashRecorderV2 {
     @Volatile private var latestPlayerSnapshot = "No player snapshot has been recorded."
     @Volatile private var lastQueuedPlayerSnapshot = ""
     @Volatile private var latestPlaybackProgress = "No playback progress has been recorded."
+    @Volatile private var latestMemorySnapshot = "No memory snapshot has been recorded."
+    @Volatile private var lastMemorySampleRequestElapsedMs = 0L
     @Volatile private var lastProgressPersistElapsedMs = 0L
     @Volatile private var crashHandlerInstalled = false
 
@@ -100,6 +107,14 @@ object DebugCrashRecorderV2 {
                     ?.ifBlank { "No playback progress has been recorded." }
                     ?: "No playback progress has been recorded."
             }
+            runCatching {
+                latestMemorySnapshot = File(directory(app), MEMORY_FILE)
+                    .takeIf { it.isFile }
+                    ?.readText(StandardCharsets.UTF_8)
+                    ?.take(4_000)
+                    ?.ifBlank { "No memory snapshot has been recorded." }
+                    ?: "No memory snapshot has been recorded."
+            }
             enabled = true
             record(
                 "app.start",
@@ -130,6 +145,7 @@ object DebugCrashRecorderV2 {
                 }
                 crashHandlerInstalled = true
             }
+            requestMemorySnapshot("app.start", force = true)
             Log.i(TAG, "Crash diagnostics enabled; private files directory: ${directory(app).absolutePath}")
         }
     }
@@ -205,6 +221,76 @@ object DebugCrashRecorderV2 {
             val app = appContext ?: return
             enqueueAtomicWrite(File(directory(app), PLAYBACK_PROGRESS_FILE), safe + "\n")
         }
+        requestMemorySnapshot("playback", force = false)
+    }
+
+    /** Latest bounded memory sample, safe to include in the user-requested diagnostics view. */
+    fun currentMemorySnapshot(): String = latestMemorySnapshot
+
+    /**
+     * Builds a bounded local report combining the current player snapshot with previous-process
+     * crash evidence. Nothing is uploaded automatically.
+     */
+    fun buildCrashDiagnosticsReport(context: Context, playbackReport: String): String {
+        val app = context.applicationContext
+        val dir = File(app.filesDir, DIRECTORY_NAME)
+        val safePlaybackReport = runCatching {
+            org.json.JSONObject(playbackReport).apply {
+                if (has("episodeId")) put("episodeId", "[REDACTED]")
+            }.toString(2)
+        }.getOrElse { sanitizeForLog(playbackReport) }
+            .let(::sanitizeForLog)
+            .take(48 * 1024)
+
+        val report = buildString {
+            appendLine("BEIXIAOGUO V2 CRASH SPECIAL REPORT")
+            appendLine("collectedAt=${Date()} wallMs=${System.currentTimeMillis()}")
+            appendLine("package=${app.packageName}; version=${versionName(app)}")
+            appendLine("sdk=${Build.VERSION.SDK_INT} release=${Build.VERSION.RELEASE}")
+            appendLine("manufacturer=${Build.MANUFACTURER} model=${Build.MODEL} device=${Build.DEVICE}")
+            appendLine("local-only=true; automatic-upload=false")
+            appendLine()
+            appendLine("===== CURRENT PLAYER DIAGNOSTICS =====")
+            appendLine(safePlaybackReport.ifBlank { "[No current player snapshot]" })
+            appendLine()
+            appendLine("===== LAST JAVA/KOTLIN CRASH REPORT =====")
+            appendLine(readDiagnosticFile(dir, CRASH_FILE, 170 * 1024, fromEnd = false))
+            appendLine()
+            appendLine("===== ANDROID HISTORICAL PROCESS EXITS (CRASH / NATIVE / ANR / LOW MEMORY) =====")
+            appendLine(readDiagnosticFile(dir, EXIT_FILE, 90 * 1024, fromEnd = true))
+            appendLine()
+            appendLine("===== LAST PERSISTED PLAYER STATE =====")
+            appendLine(readDiagnosticFile(dir, PLAYER_STATE_FILE, 10 * 1024, fromEnd = false))
+            appendLine()
+            appendLine("===== LAST PLAYBACK PROGRESS =====")
+            appendLine(readDiagnosticFile(dir, PLAYBACK_PROGRESS_FILE, 4 * 1024, fromEnd = false))
+            appendLine()
+            appendLine("===== LAST MEMORY SNAPSHOT =====")
+            appendLine(readDiagnosticFile(dir, MEMORY_FILE, 4 * 1024, fromEnd = false))
+            appendLine()
+            appendLine("===== RECENT MEMORY HISTORY (JAVA HEAP / PROCESS PSS / SYSTEM FREE MEMORY) =====")
+            appendLine(readDiagnosticFile(dir, MEMORY_HISTORY_FILE, 28 * 1024, fromEnd = true))
+            appendLine()
+            appendLine("===== RECENT PLAYER / ACTIVITY TIMELINE =====")
+            appendLine(readDiagnosticFile(dir, EVENT_FILE, 64 * 1024, fromEnd = true))
+            appendLine()
+            appendLine("===== PREVIOUS SESSION PLAYER STATE HISTORY =====")
+            appendLine(readDiagnosticFile(dir, PREVIOUS_PLAYER_STATE_FILE, 8 * 1024, fromEnd = true))
+            appendLine()
+            appendLine("Interpretation note: Android exit reason LOW_MEMORY is strong evidence of memory pressure. A native crash or Java exception needs its own stack/trace; a stale IDLE snapshot alone does not identify the cause.")
+        }
+        return sanitizeForLog(report).take(480 * 1024)
+    }
+
+    private fun readDiagnosticFile(dir: File, name: String, maxChars: Int, fromEnd: Boolean): String {
+        val file = File(dir, name)
+        if (!file.isFile) return "[No record yet]"
+        val raw = runCatching { file.readText(StandardCharsets.UTF_8) }
+            .getOrElse { return "[Read failed: ${it.javaClass.simpleName}]" }
+        val truncated = raw.length > maxChars
+        val selected = if (!truncated) raw else if (fromEnd) raw.takeLast(maxChars) else raw.take(maxChars)
+        val prefix = if (truncated) "[Truncated to ${maxChars} characters; ${if (fromEnd) "latest tail" else "file beginning"} shown]\n" else ""
+        return sanitizeForLog(prefix + selected)
     }
 
     internal fun sanitizeForLog(value: String): String {
@@ -296,6 +382,75 @@ object DebugCrashRecorderV2 {
         })
     }
 
+    private fun requestMemorySnapshot(reason: String, force: Boolean = false) {
+        if (!enabled) return
+        val app = appContext ?: return
+        val nowElapsed = SystemClock.elapsedRealtime()
+        synchronized(memorySampleLock) {
+            if (!force && nowElapsed - lastMemorySampleRequestElapsedMs < MEMORY_SAMPLE_INTERVAL_MS) return
+            lastMemorySampleRequestElapsedMs = nowElapsed
+        }
+
+        runCatching {
+            snapshotIoExecutor.execute {
+                runCatching {
+                    val runtime = Runtime.getRuntime()
+                    val heapAllocated = runtime.totalMemory()
+                    val heapUsed = (heapAllocated - runtime.freeMemory()).coerceAtLeast(0L)
+                    val manager = app.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                    val systemInfo = ActivityManager.MemoryInfo()
+                    val hasSystemInfo = runCatching {
+                        if (manager != null) manager.getMemoryInfo(systemInfo)
+                        manager != null
+                    }.getOrDefault(false)
+                    @Suppress("DEPRECATION")
+                    val processPssKb = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && manager != null) {
+                        runCatching {
+                            manager.getProcessMemoryInfo(intArrayOf(Process.myPid()))
+                                .firstOrNull()?.totalPss?.toLong() ?: -1L
+                        }.getOrDefault(-1L)
+                    } else {
+                        -1L
+                    }
+                    val sample = listOf(
+                        "wallMs=" + System.currentTimeMillis(),
+                        "elapsedMs=" + SystemClock.elapsedRealtime(),
+                        "reason=" + reason.filter { it.isLetterOrDigit() || it in "._:-" }.take(80),
+                        "javaHeapUsedBytes=" + heapUsed,
+                        "javaHeapAllocatedBytes=" + heapAllocated,
+                        "javaHeapMaxBytes=" + runtime.maxMemory(),
+                        "processPssKb=" + processPssKb,
+                        "systemAvailableBytes=" + if (hasSystemInfo) systemInfo.availMem else -1L,
+                        "systemTotalBytes=" + if (hasSystemInfo) systemInfo.totalMem else -1L,
+                        "systemLowMemoryThresholdBytes=" + if (hasSystemInfo) systemInfo.threshold else -1L,
+                        "systemLowMemory=" + if (hasSystemInfo) systemInfo.lowMemory else "unknown",
+                    ).joinToString("; ")
+                    latestMemorySnapshot = sample
+                    val dir = directory(app)
+                    writeAtomic(File(dir, MEMORY_FILE), sample + "\n", durable = force)
+                    appendRotating(
+                        File(dir, MEMORY_HISTORY_FILE),
+                        sample + "\n",
+                        MAX_MEMORY_HISTORY_BYTES,
+                        backupCount = 2,
+                        durable = force,
+                    )
+                    record("memory.sample", sample, durable = force)
+                }.onFailure { error ->
+                    record(
+                        "memory.sample_failed",
+                        "reason=" + reason + "; type=" + error.javaClass.simpleName,
+                        durable = force,
+                    )
+                }
+            }
+        }.onFailure { error ->
+            runCatching {
+                Log.w(TAG, "Unable to queue memory snapshot: " + error.javaClass.simpleName)
+            }
+        }
+    }
+
     private fun collectPreviousProcessExits(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             record("system.exit_history_unavailable", "requires Android API 30+")
@@ -337,6 +492,13 @@ object DebugCrashRecorderV2 {
                 appendLine(
                     runCatching {
                         File(dir, PLAYBACK_PROGRESS_FILE).takeIf { it.isFile }?.readText(StandardCharsets.UTF_8)
+                            ?: "unavailable"
+                    }.getOrDefault("unavailable").let(::sanitizeForLog),
+                )
+                appendLine("lastPersistedMemorySnapshot:")
+                appendLine(
+                    runCatching {
+                        File(dir, MEMORY_FILE).takeIf { it.isFile }?.readText(StandardCharsets.UTF_8)
                             ?: "unavailable"
                     }.getOrDefault("unavailable").let(::sanitizeForLog),
                 )
@@ -414,6 +576,9 @@ object DebugCrashRecorderV2 {
             appendLine()
             appendLine("===== LAST PLAYBACK PROGRESS =====")
             appendLine(latestPlaybackProgress)
+            appendLine()
+            appendLine("===== LAST MEMORY SNAPSHOT =====")
+            appendLine(latestMemorySnapshot)
             appendLine()
             appendLine("===== UNCAUGHT EXCEPTION =====")
             val writer = StringWriter()
