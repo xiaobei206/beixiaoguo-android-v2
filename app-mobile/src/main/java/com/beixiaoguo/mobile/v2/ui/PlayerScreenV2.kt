@@ -1137,9 +1137,16 @@ fun FullscreenPlayerScreenV2(
         ) {
             Box(Modifier.fillMaxSize()) {
             Column(
-                Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding()
-                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.58f), Color.Transparent)))
-                    .padding(horizontal = 4.dp),
+                Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            0f to Color.Black.copy(alpha = 0.62f),
+                            0.65f to Color.Black.copy(alpha = 0.36f),
+                            1f to Color.Transparent,
+                        )
+                    )
+                    .statusBarsPadding()
+                    .padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val showClock = isLandscape || (isTablet && !episodesVisible)
@@ -1371,8 +1378,8 @@ fun FullscreenPlayerScreenV2(
             }
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .then(if (isLandscape || isTablet) Modifier.navigationBarsPadding() else Modifier)
                     .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.70f))))
+                    .then(if (isLandscape || isTablet) Modifier.navigationBarsPadding() else Modifier)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {

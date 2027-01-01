@@ -444,5 +444,7 @@ class PlayerViewModel(
 
     fun activeStreamId(): String = pool.activeSlot.boundStreamId
 
+    fun warmupStreamId(): String = pool.warmupSlot?.boundStreamId.orEmpty()
+
     fun currentDecoderName(): String = uiState.value.decoderName.take(80)
 }

@@ -158,7 +158,9 @@ class SeamlessEpisodeQueueController(
             if (!isActive || generation != token ||
                 !pool.isActiveBinding(logicalKey, currentMedia.streamId)
             ) {
-                runCatching { orchestrator.releaseMediaStream(nextMedia.streamId) }
+                withContext(NonCancellable) {
+                    runCatching { orchestrator.releaseMediaStream(nextMedia.streamId) }
+                }
                 return@launch
             }
 
@@ -303,7 +305,9 @@ class SeamlessEpisodeQueueController(
                     pool.discardIfBound(nextLogicalKey)
                     queued = null
                     onWarmupKeyChanged("")
-                    runCatching { orchestrator.releaseMediaStream(nextMedia.streamId) }
+                    withContext(NonCancellable) {
+                        runCatching { orchestrator.releaseMediaStream(nextMedia.streamId) }
+                    }
                 }
                 return@launch
             }
@@ -347,6 +351,8 @@ class SeamlessEpisodeQueueController(
     fun hasPendingRelayFor(logicalKey: String): Boolean =
         transitionModeProvider() == EpisodeTransitionMode.DUAL_RELAY.id &&
             queued?.logicalKey?.isNotBlank() == true && activeLogicalKey == logicalKey
+
+    fun queuedStreamId(): String = queued?.media?.streamId.orEmpty()
 
     /** Cancel a stale look-ahead item without stopping the current media item. */
     fun cancelPendingQueue() {

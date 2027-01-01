@@ -1919,7 +1919,13 @@ class FeedViewModel(
                 } catch (_: Exception) {
                     // Optional prefetch must never interrupt active playback.
                 } finally {
-                    media?.let { runCatching { player.releaseMediaStream(it.streamId) } }
+                    media?.let { stream ->
+                        if (!isMediaStreamInUse(stream.streamId)) {
+                            withContext(NonCancellable) {
+                                runCatching { player.releaseMediaStream(stream.streamId) }
+                            }
+                        }
+                    }
                 }
             }
             for (episode in upcoming) {
@@ -2426,7 +2432,9 @@ class FeedViewModel(
     private fun isMediaStreamInUse(streamId: String): Boolean =
         streamId.isNotBlank() && (
             streamId == player.activeStreamId() ||
+                streamId == player.warmupStreamId() ||
                 streamId == mutableFullscreenPlayback.value?.media?.streamId ||
+                (mobileQueueLazy.isInitialized() && streamId == mobileQueue.queuedStreamId()) ||
                 preparedByKey.values.any { it.media.streamId == streamId }
             )
 

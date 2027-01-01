@@ -25,6 +25,7 @@ import com.beixiaoguo.player.v2.SeamlessEpisodeQueueController
 import com.beixiaoguo.player.v2.HandoffPlayReplyV2
 import com.beixiaoguo.player.v2.HandoffPlayRequestV2
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -664,7 +665,11 @@ class TvViewModel(
                 )
             } catch (cancelled: CancellationException) {
                 resolved?.let { media ->
-                    if (currentMedia?.streamId != media.streamId) runCatching { playback.releaseMediaStream(media.streamId) }
+                    if (currentMedia?.streamId != media.streamId) {
+                        withContext(NonCancellable) {
+                            runCatching { playback.releaseMediaStream(media.streamId) }
+                        }
+                    }
                 }
                 throw cancelled
             } catch (error: Exception) {
@@ -783,7 +788,11 @@ class TvViewModel(
                 }
             } catch (cancelled: CancellationException) {
                 resolved?.let { media ->
-                    if (currentMedia?.streamId != media.streamId) runCatching { playback.releaseMediaStream(media.streamId) }
+                    if (currentMedia?.streamId != media.streamId) {
+                        withContext(NonCancellable) {
+                            runCatching { playback.releaseMediaStream(media.streamId) }
+                        }
+                    }
                 }
                 throw cancelled
             } catch (error: Exception) {
@@ -870,7 +879,11 @@ class TvViewModel(
                 }
             } catch (cancelled: CancellationException) {
                 resolved?.let { media ->
-                    if (currentMedia?.streamId != media.streamId) runCatching { playback.releaseMediaStream(media.streamId) }
+                    if (currentMedia?.streamId != media.streamId) {
+                        withContext(NonCancellable) {
+                            runCatching { playback.releaseMediaStream(media.streamId) }
+                        }
+                    }
                 }
                 throw cancelled
             } catch (error: Exception) {
