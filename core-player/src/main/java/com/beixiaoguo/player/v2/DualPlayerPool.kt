@@ -976,6 +976,7 @@ class DualPlayerPool(
             warmupState = warmupSlot?.player?.playbackState ?: Player.STATE_IDLE,
             lastSwitchLatencyMs = lastSwitchLatencyMs,
         )
+        if (!DebugCrashRecorderV2.isEnabled) return
         runCatching {
             val active = activeSlot
             val warmup = warmupSlot

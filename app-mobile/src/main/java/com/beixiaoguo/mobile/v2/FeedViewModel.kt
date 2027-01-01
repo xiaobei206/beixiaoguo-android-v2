@@ -524,7 +524,7 @@ class FeedViewModel(
     }
 
     fun onPageSettled(index: Int) {
-        if (mutableFullscreenPlayback.value != null || !feedVisible) return
+        if (fullscreenOwnsPlaybackSurface() || !feedVisible) return
         val snapshot = mutableState.value
         if (snapshot.cards.isEmpty()) return
         val nextIndex = index.coerceIn(0, snapshot.cards.lastIndex)
@@ -553,7 +553,7 @@ class FeedViewModel(
 
     fun onTextureAvailable(card: WorkCardV2, texture: TextureView, isCurrent: Boolean, isNext: Boolean) {
         textureByKey[card.hardKey] = texture
-        if (mutableFullscreenPlayback.value != null || !feedVisible) return
+        if (fullscreenOwnsPlaybackSurface() || !feedVisible) return
         player.bindTextureForKey(card.hardKey, texture)
         if (isCurrent) {
             preparedByKey[card.hardKey]?.let { prepared ->
@@ -2066,7 +2066,7 @@ class FeedViewModel(
         homeFeedBodyPrefetchJob = viewModelScope.launch {
             val maxBytes = capMiB.toLong() * 1024L * 1024L
             for (card in upcoming) {
-                if (!isActive || mutableFullscreenPlayback.value != null || !feedVisible) break
+                if (!isActive || fullscreenOwnsPlaybackSurface() || !feedVisible) break
                 val latest = mutableState.value
                 if (latest.cards.getOrNull(latest.currentIndex)?.hardKey != currentKey) break
                 requestPrepared(card)
@@ -2138,7 +2138,7 @@ class FeedViewModel(
     }
 
     private fun applyPrepared(prepared: PreparedFeedEpisode) {
-        if (mutableFullscreenPlayback.value != null || !feedVisible) return
+        if (fullscreenOwnsPlaybackSurface() || !feedVisible) return
         val key = prepared.card.hardKey
         val snapshot = mutableState.value
         val currentKey = snapshot.cards.getOrNull(snapshot.currentIndex)?.hardKey
@@ -2253,6 +2253,8 @@ class FeedViewModel(
 
     /** Drop the one home-feed warmup decoder and prepared previews before full-screen playback. */
     private fun releaseHomeFeedPlaybackResourcesForFullscreenEntry() {
+        preparingByKey.values.forEach { it.cancel() }
+        preparingByKey.clear()
         player.snapshot.value.warmupKey
             .takeIf { it.isNotBlank() }
             ?.let(player::discardIfBound)
@@ -2306,7 +2308,7 @@ class FeedViewModel(
     }
 
     private fun isWithinWindow(key: String): Boolean {
-        if (mutableFullscreenPlayback.value != null || !feedVisible) return false
+        if (fullscreenOwnsPlaybackSurface() || !feedVisible) return false
         val snapshot = mutableState.value
         val current = snapshot.cards.getOrNull(snapshot.currentIndex)?.hardKey
         val depth = retainedFeedForwardDepth()
@@ -2415,11 +2417,18 @@ class FeedViewModel(
     }
 
     private fun releaseEverythingExcept(keep: Set<String>) {
-        val keysToRelease = preparedByKey.keys.filter { it !in keep && it != player.activeKey() }
+        val activeKey = player.activeKey()
+        val activeStreamId = player.activeStreamId()
+        val fullscreenStreamId = mutableFullscreenPlayback.value?.media?.streamId.orEmpty()
+        val keysToRelease = preparedByKey.keys.filter { it !in keep && it != activeKey }
         for (key in keysToRelease) {
             player.discardIfBound(key)
             val prepared = preparedByKey.remove(key) ?: continue
-            viewModelScope.launch { runCatching { player.releaseMediaStream(prepared.media.streamId) } }
+            val streamId = prepared.media.streamId
+            // Core may reuse the proxy stream under a full-screen key. Keep it registered while in use.
+            if (streamId != activeStreamId && streamId != fullscreenStreamId) {
+                viewModelScope.launch { runCatching { player.releaseMediaStream(streamId) } }
+            }
         }
     }
 }

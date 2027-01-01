@@ -189,6 +189,8 @@ fun MineScreenV2(
     onHandoffEnabledChange: (Boolean) -> Unit,
     diagnosticsEnabled: Boolean,
     onDiagnosticsEnabledChange: (Boolean) -> Unit,
+    crashDiagnosticsEnabled: Boolean = false,
+    onCrashDiagnosticsEnabledChange: (Boolean) -> Unit = {},
     diagnosticInboxRevision: Int,
     onCreateHandoffDiscovery: () -> LanHandoffNetworkV2? = { null },
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
@@ -228,6 +230,12 @@ fun MineScreenV2(
         } else {
             diagnosticDiscoveryNetwork = null
             diagnosticSendStatus = ""
+        }
+    }
+    LaunchedEffect(diagnosticsVisible, crashDiagnosticsEnabled) {
+        if (diagnosticsVisible) {
+            diagnosticReport = runCatching { viewModel.buildDiagnosticsReport() }
+                .getOrElse { "诊断生成失败：" + it.javaClass.simpleName }
         }
     }
     androidx.compose.runtime.DisposableEffect(diagnosticDiscoveryNetwork) {
@@ -369,10 +377,6 @@ fun MineScreenV2(
                         checked = diagnosticsEnabled,
                         onCheckedChange = { onDiagnosticsEnabledChange(it); menuExpanded = false },
                     )
-                    DropdownMenuItem(modifier = Modifier.height(46.dp), text = { Text("闪退专项检测 / 导出报告") }, onClick = {
-                        menuExpanded = false
-                        exportCrashDiagnostics(null)
-                    })
                     DropdownMenuItem(modifier = Modifier.height(46.dp), text = { Text("诊断与日志中心") }, onClick = {
                         menuExpanded = false
                         scope.launch { diagnosticReport = runCatching { viewModel.buildDiagnosticsReport() }.getOrElse { "诊断生成失败：" + it.javaClass.simpleName }; diagnosticsVisible = true }
@@ -604,7 +608,10 @@ fun MineScreenV2(
         targets = diagnosticPeers,
         sendStatus = diagnosticSendStatus,
         onRunSelfCheck = { progress -> viewModel.runDiagnosticsSelfCheck(progress) },
+        crashDiagnosticsEnabled = crashDiagnosticsEnabled,
+        onCrashDiagnosticsEnabledChange = onCrashDiagnosticsEnabledChange,
         onExportCrashDiagnostics = ::exportCrashDiagnostics,
+        onClearCrashDiagnostics = { withContext(Dispatchers.IO) { DebugCrashRecorderV2.clearRecords(context) } },
         onSendToPhone = { target, payload ->
             val network = diagnosticDiscoveryNetwork
             if (network == null) {

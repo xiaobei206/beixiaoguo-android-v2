@@ -24,6 +24,10 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 class BeixiaoguoMobileApp : Application(), ImageLoaderFactory {
+    companion object {
+        const val DIAGNOSTICS_PREFS_NAME = "beixiaoguo-v2-diagnostics"
+        const val KEY_CRASH_MEMORY_DIAGNOSTICS = "crash_memory_diagnostics_enabled"
+    }
     override fun newImageLoader(): ImageLoader =
         ImageLoader.Builder(this)
             // Keep artwork bitmaps from competing with ExoPlayer's Java-heap budget.
@@ -73,9 +77,10 @@ class BeixiaoguoMobileApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
-        // Keep bounded, sanitized crash and memory evidence in every installed build; it remains
-        // on-device and is exported only after the user explicitly requests a report.
-        DebugCrashRecorderV2.install(this, enable = true)
+        // Opt-in local recording; OFF by default to avoid background samples and diagnostic writes.
+        val crashDiagnosticsEnabled = getSharedPreferences(DIAGNOSTICS_PREFS_NAME, MODE_PRIVATE)
+            .getBoolean(KEY_CRASH_MEMORY_DIAGNOSTICS, false)
+        if (crashDiagnosticsEnabled) DebugCrashRecorderV2.install(this, enable = true)
         libraryScope.launch {
             // Corrupt/old local data must not prevent startup; the store still remains usable.
             runCatching { libraryStore.restore() }

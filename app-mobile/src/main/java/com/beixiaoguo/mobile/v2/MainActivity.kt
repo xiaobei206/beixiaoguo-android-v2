@@ -36,6 +36,7 @@ import com.beixiaoguo.mobile.v2.update.UpdateInfo
 import com.beixiaoguo.mobile.v2.update.UpdateUiState
 import com.beixiaoguo.player.v2.LanHandoffNetworkV2
 import com.beixiaoguo.mobile.v2.cast.PhoneDiagnosticReceiverV2
+import com.beixiaoguo.player.v2.DebugCrashRecorderV2
 import com.beixiaoguo.mobile.v2.playback.PlaybackServiceV2
 import com.beixiaoguo.mobile.v2.ui.AppThemeMode
 import com.beixiaoguo.mobile.v2.ui.BeixiaoguoTheme
@@ -65,6 +66,7 @@ class MainActivity : ComponentActivity() {
     private var handoffEnabled by mutableStateOf(false)
     private var handoffNetwork by mutableStateOf<LanHandoffNetworkV2?>(null)
     private var diagnosticsEnabled by mutableStateOf(false)
+    private var crashDiagnosticsEnabled by mutableStateOf(false)
     private var diagnosticInboxRevision by androidx.compose.runtime.mutableIntStateOf(0)
     private var themeMode by mutableStateOf(AppThemeMode.SYSTEM)
     private var diagnosticReceiver: PhoneDiagnosticReceiverV2? = null
@@ -123,8 +125,9 @@ class MainActivity : ComponentActivity() {
             getSharedPreferences("beixiaoguo-v2-ui", MODE_PRIVATE)
                 .getString("theme_mode", AppThemeMode.SYSTEM.id)
         )
-        diagnosticsEnabled = getSharedPreferences("beixiaoguo-v2-diagnostics", MODE_PRIVATE)
-            .getBoolean("receive", false)
+        val diagnosticsPrefs = getSharedPreferences(BeixiaoguoMobileApp.DIAGNOSTICS_PREFS_NAME, MODE_PRIVATE)
+        diagnosticsEnabled = diagnosticsPrefs.getBoolean("receive", false)
+        crashDiagnosticsEnabled = diagnosticsPrefs.getBoolean(BeixiaoguoMobileApp.KEY_CRASH_MEMORY_DIAGNOSTICS, false)
         val playerFactory = object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 if (modelClass.isAssignableFrom(PlayerViewModel::class.java)) {
@@ -179,6 +182,8 @@ class MainActivity : ComponentActivity() {
                         onCreateHandoffDiscovery = ::createHandoffDiscoveryNetwork,
                         diagnosticsEnabled = diagnosticsEnabled,
                         onDiagnosticsEnabledChange = ::updateDiagnosticsEnabled,
+                        crashDiagnosticsEnabled = crashDiagnosticsEnabled,
+                        onCrashDiagnosticsEnabledChange = ::updateCrashDiagnosticsEnabled,
                         themeMode = themeMode,
                         onThemeModeChange = { next ->
                             themeMode = next
@@ -529,7 +534,7 @@ class MainActivity : ComponentActivity() {
 
     private fun updateDiagnosticsEnabled(enabled: Boolean) {
         diagnosticsEnabled = enabled
-        getSharedPreferences("beixiaoguo-v2-diagnostics", MODE_PRIVATE).edit()
+        getSharedPreferences(BeixiaoguoMobileApp.DIAGNOSTICS_PREFS_NAME, MODE_PRIVATE).edit()
             .putBoolean("receive", enabled)
             .apply()
         if (!enabled) {
@@ -537,6 +542,14 @@ class MainActivity : ComponentActivity() {
         } else if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             startDiagnosticReceiver()
         }
+    }
+
+    private fun updateCrashDiagnosticsEnabled(enabled: Boolean) {
+        crashDiagnosticsEnabled = enabled
+        getSharedPreferences(BeixiaoguoMobileApp.DIAGNOSTICS_PREFS_NAME, MODE_PRIVATE).edit()
+            .putBoolean(BeixiaoguoMobileApp.KEY_CRASH_MEMORY_DIAGNOSTICS, enabled)
+            .apply()
+        DebugCrashRecorderV2.setEnabled(applicationContext, enabled)
     }
 
     private fun startDiagnosticReceiver() {

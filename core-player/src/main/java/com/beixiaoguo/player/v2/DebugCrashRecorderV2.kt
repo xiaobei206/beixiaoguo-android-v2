@@ -20,6 +20,7 @@ import java.io.StringWriter
 import java.nio.charset.StandardCharsets
 import java.util.ArrayDeque
 import java.util.Date
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 /**
@@ -57,11 +58,10 @@ object DebugCrashRecorderV2 {
     private val recentEvents = ArrayDeque<String>()
     // State snapshots/progress are best-effort on a daemon worker; durable crash breadcrumbs still
     // use synchronous writes so UI-thread events do not wait for ordinary snapshot I/O.
-    private val snapshotIoExecutor = Executors.newSingleThreadExecutor { task ->
-        Thread(task, "crash-diagnostics-io").apply { isDaemon = true }
-    }
+    @Volatile private var snapshotIoExecutor: ExecutorService? = null
 
     @Volatile private var enabled = false
+    val isEnabled: Boolean get() = enabled
     @Volatile private var appContext: Context? = null
     @Volatile private var previousHandler: Thread.UncaughtExceptionHandler? = null
     @Volatile private var latestPlayerSnapshot = "No player snapshot has been recorded."
@@ -71,6 +71,9 @@ object DebugCrashRecorderV2 {
     @Volatile private var lastMemorySampleRequestElapsedMs = 0L
     @Volatile private var lastProgressPersistElapsedMs = 0L
     @Volatile private var crashHandlerInstalled = false
+    @Volatile private var processStartupRecorded = false
+    private var activityCallbacks: Application.ActivityLifecycleCallbacks? = null
+    private var componentCallbacks: ComponentCallbacks2? = null
 
     private val urlPattern = Regex("(?i)\\bhttps?://[^\\s\\\"'<>]+")
     private val sensitiveHeaderPattern = Regex(
@@ -81,7 +84,12 @@ object DebugCrashRecorderV2 {
     )
     private val bearerPattern = Regex("(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]+")
 
-    /** Must be called early from Application.onCreate and only enabled for a debuggable build. */
+    /** Toggle crash/memory recording at runtime without restarting the process. */
+    fun setEnabled(context: Context, enable: Boolean) {
+        if (enable) install(context, enable = true) else disable()
+    }
+
+    /** Enables local diagnostics. The I/O worker is created only when enabled. */
     fun install(context: Context, enable: Boolean) {
         if (!enable) return
         synchronized(ioLock) {
@@ -89,8 +97,9 @@ object DebugCrashRecorderV2 {
             val app = context.applicationContext
             appContext = app
 
-            // Preserve the last persisted state before constructing a fresh player pool.
-            runCatching { preservePreviousPlayerState(app) }
+            if (!processStartupRecorded) {
+                runCatching { preservePreviousPlayerState(app) }
+            }
             runCatching {
                 latestPlayerSnapshot = File(directory(app), PLAYER_STATE_FILE)
                     .takeIf { it.isFile }
@@ -116,26 +125,27 @@ object DebugCrashRecorderV2 {
                     ?.ifBlank { "No memory snapshot has been recorded." }
                     ?: "No memory snapshot has been recorded."
             }
+            val eventName = if (processStartupRecorded) "diagnostics.enabled" else "app.start"
+            processStartupRecorded = true
             enabled = true
             record(
-                "app.start",
+                eventName,
                 "package=${app.packageName}; version=${versionName(app)}; " +
                     "sdk=${Build.VERSION.SDK_INT}; manufacturer=${Build.MANUFACTURER}; " +
                     "model=${Build.MODEL}; device=${Build.DEVICE}; processPid=${Process.myPid()}",
                 durable = true,
             )
-            runCatching { registerActivityLifecycleLogging(app) }
+            runCatching { registerLifecycleCallbacks(app) }
             runCatching { collectPreviousProcessExits(app) }
 
             if (!crashHandlerInstalled) {
                 val oldHandler = Thread.getDefaultUncaughtExceptionHandler()
                 previousHandler = oldHandler
                 Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-                    runCatching { writeCrashReport(thread, throwable) }
-                        .onFailure { failure ->
-                            // Last-resort logcat evidence if app-private storage itself has failed.
-                            runCatching { Log.e(TAG, "Failed to persist crash diagnostics", failure) }
-                        }
+                    if (enabled) {
+                        runCatching { writeCrashReport(thread, throwable) }
+                            .onFailure { failure -> runCatching { Log.e(TAG, "Failed to persist crash diagnostics", failure) } }
+                    }
                     val delegate = previousHandler
                     if (delegate != null) {
                         delegate.uncaughtException(thread, throwable)
@@ -146,9 +156,64 @@ object DebugCrashRecorderV2 {
                 }
                 crashHandlerInstalled = true
             }
-            requestMemorySnapshot("app.start", force = true)
+            requestMemorySnapshot(eventName, force = true)
             Log.i(TAG, "Crash diagnostics enabled; private files directory: ${directory(app).absolutePath}")
         }
+    }
+
+    private fun disable() {
+        synchronized(ioLock) {
+            if (!enabled) return
+            enabled = false
+            lastQueuedPlayerSnapshot = ""
+            lastMemorySampleRequestElapsedMs = 0L
+            lastProgressPersistElapsedMs = 0L
+            val app = appContext as? Application
+            activityCallbacks?.let { runCatching { app?.unregisterActivityLifecycleCallbacks(it) } }
+            activityCallbacks = null
+            componentCallbacks?.let { runCatching { app?.unregisterComponentCallbacks(it) } }
+            componentCallbacks = null
+            shutdownSnapshotExecutorLocked()
+            Log.i(TAG, "Crash diagnostics disabled")
+        }
+    }
+
+    fun clearRecords(context: Context): Boolean {
+        synchronized(eventLock) { recentEvents.clear() }
+        return synchronized(ioLock) {
+            shutdownSnapshotExecutorLocked()
+            latestPlayerSnapshot = "No player snapshot has been recorded."
+            lastQueuedPlayerSnapshot = ""
+            latestPlaybackProgress = "No playback progress has been recorded."
+            latestMemorySnapshot = "disabled（闪退与内存专项检测未开启）"
+            lastMemorySampleRequestElapsedMs = 0L
+            lastProgressPersistElapsedMs = 0L
+            val dir = File(context.applicationContext.filesDir, DIRECTORY_NAME)
+            if (!dir.exists()) return@synchronized true
+            val marker = File(dir, EXIT_MARKER_FILE).takeIf { it.isFile }
+                ?.let { runCatching { it.readText(StandardCharsets.UTF_8).trim() }.getOrNull() }
+            val deleted = dir.listFiles().orEmpty().filterNot { it.name == EXIT_MARKER_FILE }
+                .all { runCatching { it.deleteRecursively() }.getOrDefault(false) }
+            val restored = marker == null || runCatching { writeAtomic(File(dir, EXIT_MARKER_FILE), marker, durable = true) }.isSuccess
+            deleted && restored
+        }
+    }
+
+    private fun shutdownSnapshotExecutorLocked() {
+        val executor = snapshotIoExecutor
+        snapshotIoExecutor = null
+        runCatching { executor?.shutdownNow() }
+    }
+
+    private fun executeSnapshotTask(task: () -> Unit) {
+        val executor = synchronized(ioLock) {
+            if (!enabled) return
+            snapshotIoExecutor ?: Executors.newSingleThreadExecutor { worker ->
+                Thread(worker, "crash-diagnostics-io").apply { isDaemon = true }
+            }.also { snapshotIoExecutor = it }
+        }
+        runCatching { executor.execute { if (enabled) task() } }
+            .onFailure { error -> runCatching { Log.w(TAG, "Unable to queue diagnostic I/O: ${error.javaClass.simpleName}") } }
     }
 
     /** Breadcrumbs are memory-first and bounded; durable=true fsyncs on the serial background writer. */
@@ -171,7 +236,7 @@ object DebugCrashRecorderV2 {
         val eventFile = File(File(app.filesDir, DIRECTORY_NAME), EVENT_FILE)
         val payload = "$line\n"
         runCatching {
-            snapshotIoExecutor.execute {
+            executeSnapshotTask {
                 runCatching {
                     appendRotating(
                         eventFile,
@@ -226,7 +291,8 @@ object DebugCrashRecorderV2 {
     }
 
     /** Latest bounded memory sample, safe to include in the user-requested diagnostics view. */
-    fun currentMemorySnapshot(): String = latestMemorySnapshot
+    fun currentMemorySnapshot(): String =
+        if (enabled) latestMemorySnapshot else "disabled（闪退与内存专项检测未开启）"
 
     /**
      * Builds a bounded local report combining the current player snapshot with previous-process
@@ -250,6 +316,7 @@ object DebugCrashRecorderV2 {
             appendLine("sdk=${Build.VERSION.SDK_INT} release=${Build.VERSION.RELEASE}")
             appendLine("manufacturer=${Build.MANUFACTURER} model=${Build.MODEL} device=${Build.DEVICE}")
             appendLine("local-only=true; automatic-upload=false")
+            appendLine("recordingEnabled=$enabled")
             appendLine()
             appendLine("===== CURRENT PLAYER DIAGNOSTICS =====")
             appendLine(safePlaybackReport.ifBlank { "[No current player snapshot]" })
@@ -320,71 +387,45 @@ object DebugCrashRecorderV2 {
         )
     }
 
-    private fun registerActivityLifecycleLogging(context: Context) {
+    private fun registerLifecycleCallbacks(context: Context) {
         val app = context.applicationContext as? Application ?: return
-        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityCreated(activity: Activity, savedInstanceState: android.os.Bundle?) {
-                record(
-                    "activity.created",
-                    "name=${activity.javaClass.simpleName}; restored=${savedInstanceState != null}",
-                )
+        if (activityCallbacks == null) {
+            val lifecycleCb = object : Application.ActivityLifecycleCallbacks {
+                override fun onActivityCreated(activity: Activity, savedInstanceState: android.os.Bundle?) { record("activity.created", "name=${activity.javaClass.simpleName}; restored=${savedInstanceState != null}") }
+                override fun onActivityStarted(activity: Activity) { record("activity.started", "name=${activity.javaClass.simpleName}") }
+                override fun onActivityResumed(activity: Activity) { record("activity.resumed", "name=${activity.javaClass.simpleName}", durable = true) }
+                override fun onActivityPaused(activity: Activity) { record("activity.paused", "name=${activity.javaClass.simpleName}", durable = true) }
+                override fun onActivityStopped(activity: Activity) { record("activity.stopped", "name=${activity.javaClass.simpleName}") }
+                override fun onActivitySaveInstanceState(activity: Activity, outState: android.os.Bundle) { record("activity.save_state", "name=${activity.javaClass.simpleName}") }
+                override fun onActivityDestroyed(activity: Activity) { record("activity.destroyed", "name=${activity.javaClass.simpleName}") }
             }
-
-            override fun onActivityStarted(activity: Activity) {
-                record("activity.started", "name=${activity.javaClass.simpleName}")
-            }
-
-            override fun onActivityResumed(activity: Activity) {
-                record("activity.resumed", "name=${activity.javaClass.simpleName}", durable = true)
-            }
-
-            override fun onActivityPaused(activity: Activity) {
-                record("activity.paused", "name=${activity.javaClass.simpleName}", durable = true)
-            }
-
-            override fun onActivityStopped(activity: Activity) {
-                record("activity.stopped", "name=${activity.javaClass.simpleName}")
-            }
-
-            override fun onActivitySaveInstanceState(activity: Activity, outState: android.os.Bundle) {
-                record("activity.save_state", "name=${activity.javaClass.simpleName}")
-            }
-
-            override fun onActivityDestroyed(activity: Activity) {
-                record("activity.destroyed", "name=${activity.javaClass.simpleName}")
-            }
-        })
-        app.registerComponentCallbacks(object : ComponentCallbacks2 {
-            override fun onConfigurationChanged(newConfig: Configuration) {
-                val orientation = when (newConfig.orientation) {
-                    Configuration.ORIENTATION_LANDSCAPE -> "landscape"
-                    Configuration.ORIENTATION_PORTRAIT -> "portrait"
-                    else -> "undefined"
+            app.registerActivityLifecycleCallbacks(lifecycleCb)
+            activityCallbacks = lifecycleCb
+        }
+        if (componentCallbacks == null) {
+            val compCb = object : ComponentCallbacks2 {
+                override fun onConfigurationChanged(newConfig: Configuration) {
+                    val orientation = when (newConfig.orientation) {
+                        Configuration.ORIENTATION_LANDSCAPE -> "landscape"
+                        Configuration.ORIENTATION_PORTRAIT -> "portrait"
+                        else -> "undefined"
+                    }
+                    record("app.configuration_changed", "orientation=$orientation; widthDp=${newConfig.screenWidthDp}; heightDp=${newConfig.screenHeightDp}; densityDpi=${newConfig.densityDpi}", durable = true)
                 }
-                record(
-                    "app.configuration_changed",
-                    "orientation=$orientation; widthDp=${newConfig.screenWidthDp}; " +
-                        "heightDp=${newConfig.screenHeightDp}; densityDpi=${newConfig.densityDpi}",
-                    durable = true,
-                )
+                override fun onLowMemory() { record("memory.low", "application low-memory callback", durable = true); requestMemorySnapshot("memory.low", force = true) }
+                override fun onTrimMemory(level: Int) {
+                    val pressure = isMemoryPressureTrimLevel(level)
+                    record("memory.trim", "level=$level", durable = pressure)
+                    if (pressure) requestMemorySnapshot("memory.trim.$level", force = true)
+                }
             }
-
-            override fun onLowMemory() {
-                record("memory.low", "application low-memory callback", durable = true)
-                requestMemorySnapshot("memory.low", force = true)
-            }
-
-            override fun onTrimMemory(level: Int) {
-                val pressure = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
-                record(
-                    "memory.trim",
-                    "level=$level",
-                    durable = pressure,
-                )
-                if (pressure) requestMemorySnapshot("memory.trim.$level", force = true)
-            }
-        })
+            app.registerComponentCallbacks(compCb)
+            componentCallbacks = compCb
+        }
     }
+
+    internal fun isMemoryPressureTrimLevel(level: Int): Boolean =
+        level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
 
     private fun requestMemorySnapshot(reason: String, force: Boolean = false) {
         if (!enabled) return
@@ -396,7 +437,7 @@ object DebugCrashRecorderV2 {
         }
 
         runCatching {
-            snapshotIoExecutor.execute {
+            executeSnapshotTask {
                 runCatching {
                     val runtime = Runtime.getRuntime()
                     val heapAllocated = runtime.totalMemory()
@@ -648,7 +689,7 @@ object DebugCrashRecorderV2 {
 
     private fun enqueueAtomicWrite(file: File, text: String) {
         runCatching {
-            snapshotIoExecutor.execute {
+            executeSnapshotTask {
                 runCatching { writeAtomic(file, text, durable = false) }
                     .onFailure { error ->
                         runCatching {

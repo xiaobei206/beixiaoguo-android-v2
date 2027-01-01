@@ -1,6 +1,6 @@
 # V2 formal-release crash diagnostics
 
-The signed production app records a bounded set of privacy-sanitized diagnostics locally so intermittent playback crashes can be investigated without ADB or a separate diagnostic APK.
+The signed production app provides an opt-in local crash and memory recorder. It is OFF by default to avoid background sampling and diagnostic disk I/O during normal viewing, and can be enabled from Diagnostics Center without restarting the process.
 
 ## What is captured
 
@@ -15,11 +15,17 @@ The recorder uses app-private storage and bounded rotating files. URLs, common a
 
 ## Export from the phone
 
-1. After a random crash, reopen the same installed production app once. This lets Android's historical exit information be imported on Android 11+.
-2. Open **我的 → 右上角更多 → 闪退专项检测 / 导出报告**.
-3. Choose where to save **beixiaoguo-crash-diagnostics-v2.txt**, then attach that file in the conversation. ADB and a computer are not required.
+1. Open **我的 → 右上角更多 → 诊断与日志中心** and enable **闪退与内存专项检测** before reproducing the issue.
+2. After a crash, reopen the installed app once so Android 11+ historical exit information can be imported.
+3. In **诊断与日志中心**, select **导出专项报告** and save **beixiaoguo-crash-diagnostics-v2.txt**. When troubleshooting is complete, turn the switch off and select **清空记录**.
 
-The same action is also available inside **诊断与日志中心** as **导出闪退专项报告**. It combines the current player snapshot, last saved player/memory state, memory trend, recent event timeline and available crash/exit records.
+While recording is disabled, the live memory field explicitly reports that diagnostics are disabled. Existing records are preserved when switching the recorder off; clearing is a separate user action. Expensive player snapshot formatting is skipped while recording is off.
+
+## Diagnostics controls and memory safety changes (v1.0.23)
+
+Crash and memory recording is opt-in and defaults to OFF. Runtime disable unregisters lifecycle/component callbacks and stops the lazy diagnostic I/O worker; it does not automatically erase records. **清空记录** removes saved crash/memory records while preserving the Android exit-history import marker so old exits are not re-imported.
+
+Trim-memory sampling excludes TRIM_MEMORY_UI_HIDDEN to avoid treating normal backgrounding as memory pressure. Diagnostics Center groups runtime overview, recorder controls, health tools, export/share actions, the LAN receiver list, and concise/detailed logs into separate sections.
 
 ## Memory safety changes (v1.0.22)
 

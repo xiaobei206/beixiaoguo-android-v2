@@ -1,5 +1,6 @@
 package com.beixiaoguo.player.v2
 
+import android.content.ComponentCallbacks2
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,5 +27,19 @@ class DebugCrashRecorderV2Test {
         assertFalse(result.contains("token-secret"))
         assertFalse(result.contains("signature-secret"))
         assertTrue(result.contains("[REDACTED]"))
+    }
+    @Test
+    fun diagnosticsAreDisabledByDefaultAndMemorySnapshotSaysDisabled() {
+        assertFalse(DebugCrashRecorderV2.isEnabled)
+        assertTrue(DebugCrashRecorderV2.currentMemorySnapshot().contains("disabled"))
+    }
+
+    @Test
+    fun trimPressureExcludesUiHiddenAndCapturesActualMemoryPressure() {
+        assertFalse(DebugCrashRecorderV2.isMemoryPressureTrimLevel(ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE))
+        assertFalse(DebugCrashRecorderV2.isMemoryPressureTrimLevel(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN))
+        assertTrue(DebugCrashRecorderV2.isMemoryPressureTrimLevel(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW))
+        assertTrue(DebugCrashRecorderV2.isMemoryPressureTrimLevel(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL))
+        assertTrue(DebugCrashRecorderV2.isMemoryPressureTrimLevel(ComponentCallbacks2.TRIM_MEMORY_COMPLETE))
     }
 }
