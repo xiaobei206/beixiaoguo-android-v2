@@ -143,6 +143,9 @@ class DualPlayerPool(
         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
         .setUsage(C.USAGE_MEDIA)
         .build()
+    // The phone runs two ExoPlayers concurrently. Keep each allocator within a fixed budget
+    // instead of accepting Media3's per-video-track default, which can be ~125 MiB per player.
+    private val bufferPolicy = PlayerBufferPolicyV2.forPool(enableDualCore)
 
     val playbackLabStore = PlaybackLabStore(appContext)
     private val mediaCache = PlaybackMediaCacheV2(appContext)
@@ -271,9 +274,25 @@ class DualPlayerPool(
         val renderers = DefaultRenderersFactory(appContext)
             .forceEnableMediaCodecAsynchronousQueueing()
             .setEnableDecoderFallback(true)
+        val policy = bufferPolicy
+        DebugCrashRecorderV2.record(
+            "player.buffer_policy",
+            "slot=$id; dualCore=$enableDualCore; targetBufferBytes=${policy.targetBufferBytes}; " +
+                "minBufferMs=${policy.minBufferMs}; maxBufferMs=${policy.maxBufferMs}; " +
+                "backBufferMs=${policy.backBufferMs}; prioritizeTimeOverSize=${policy.prioritizeTimeOverSizeThresholds}",
+            durable = true,
+        )
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(30_000, 180_000, 250, 1_000)
-            .setBackBuffer(60_000, true)
+            .setBufferDurationsMs(
+                policy.minBufferMs,
+                policy.maxBufferMs,
+                policy.bufferForPlaybackMs,
+                policy.bufferForPlaybackAfterRebufferMs,
+            )
+            .setTargetBufferBytes(policy.targetBufferBytes)
+            // Stop loading when the byte budget is reached, even if the duration target is not.
+            .setPrioritizeTimeOverSizeThresholds(policy.prioritizeTimeOverSizeThresholds)
+            .setBackBuffer(policy.backBufferMs, policy.retainBackBufferFromKeyframe)
             .build()
         val player = ExoPlayer.Builder(appContext, renderers)
             .setLoadControl(loadControl)
@@ -963,6 +982,11 @@ class DualPlayerPool(
             DebugCrashRecorderV2.updatePlayerSnapshot(
                 buildString {
                     appendLine("dualCore=$enableDualCore")
+                    appendLine(
+                        "bufferBudgetPerPlayerBytes=${bufferPolicy.targetBufferBytes}; " +
+                            "maxBufferMs=${bufferPolicy.maxBufferMs}; backBufferMs=${bufferPolicy.backBufferMs}; " +
+                            "prioritizeTimeOverSize=${bufferPolicy.prioritizeTimeOverSizeThresholds}",
+                    )
                     appendLine(
                         "active: slot=${active.id}; bound=${active.boundKey.isNotBlank()}; " +
                             "state=${active.player.playbackState}; playWhenReady=${active.player.playWhenReady}; " +

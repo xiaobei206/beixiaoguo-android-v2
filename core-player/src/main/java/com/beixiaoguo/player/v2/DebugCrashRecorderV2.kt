@@ -8,6 +8,7 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
+import android.os.Debug
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
@@ -403,20 +404,16 @@ object DebugCrashRecorderV2 {
                         if (manager != null) manager.getMemoryInfo(systemInfo)
                         manager != null
                     }.getOrDefault(false)
-                    @Suppress("DEPRECATION")
-                    val processPssKb = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && manager != null) {
-                        runCatching {
-                            manager.getProcessMemoryInfo(intArrayOf(Process.myPid()))
-                                .firstOrNull()?.totalPss?.toLong() ?: -1L
-                        }.getOrDefault(-1L)
-                    } else {
-                        -1L
-                    }
+                    // ActivityManager.getProcessMemoryInfo returned a stale ~12 MiB value on
+                    // some Android 17 devices while the system's exit record showed >500 MiB PSS.
+                    // Debug.getPss() samples this process directly and is more useful for OOM triage.
+                    val processPssKb = runCatching { Debug.getPss() }.getOrDefault(-1L)
                     val sample = listOf(
                         "wallMs=" + System.currentTimeMillis(),
                         "elapsedMs=" + SystemClock.elapsedRealtime(),
                         "reason=" + reason.filter { it.isLetterOrDigit() || it in "._:-" }.take(80),
                         "javaHeapUsedBytes=" + heapUsed,
+                        "javaHeapHeadroomBytes=" + (runtime.maxMemory() - heapUsed).coerceAtLeast(0L),
                         "javaHeapAllocatedBytes=" + heapAllocated,
                         "javaHeapMaxBytes=" + runtime.maxMemory(),
                         "processPssKb=" + processPssKb,
