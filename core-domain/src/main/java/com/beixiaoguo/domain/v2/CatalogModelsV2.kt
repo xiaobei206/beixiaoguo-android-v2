@@ -51,37 +51,73 @@ data class CatalogPageV2(
     val dates: List<String> = emptyList(),
 )
 
+data class CatalogAlbumSeasonV2(
+    val seriesId: String,
+    val title: String,
+    val index: Int,
+    val coverUrl: String = "",
+    val episodeCount: Int = 0,
+    val status: Int = 0,
+)
+
+data class CatalogAlbumV2(
+    val id: String,
+    val title: String,
+    val description: String = "",
+    val coverUrl: String = "",
+    val seasonCount: Int = 0,
+    val seasons: List<CatalogAlbumSeasonV2> = emptyList(),
+)
+
 /**
  * A search-box suggestion keeps the visible title separate from the keyword
- * submitted by the service. Numeric keywords may directly identify a series.
+ * submitted by the service. A numeric keyword may target a collection, not a series.
  */
 data class SearchSuggestionV2(
     val text: String,
     val keyword: String,
     val kind: Int = 0,
 ) {
-    val directSeriesId: String?
+    val directContentId: String?
         get() = keyword.takeIf {
             it != text && it.length in 4..25 && it.all { character -> character in '0'..'9' }
         }
 }
 
-/** Adds a precise suggestion target when the normal search endpoint omitted that work. */
-fun CatalogPageV2.withExactSuggestionFallback(
+/**
+ * Expands a suggestion target only after the Core album endpoint confirms it is a
+ * real collection. Never manufacture a playable-series card from an untyped ID.
+ */
+fun CatalogPageV2.withAlbumSuggestionFallback(
     query: String,
     suggestion: SearchSuggestionV2?,
+    album: CatalogAlbumV2?,
 ): CatalogPageV2 {
     val normalized = query.trim()
-    if (normalized.isBlank() || suggestion == null ||
-        !suggestion.text.equals(normalized, ignoreCase = true)
+    val contentId = suggestion?.directContentId
+    if (normalized.isBlank() || suggestion == null || album == null ||
+        !suggestion.text.equals(normalized, ignoreCase = true) ||
+        contentId == null || album.id != contentId || album.seasons.isEmpty()
     ) return this
-    val seriesId = suggestion.directSeriesId ?: return this
-    if (items.any { it.id == seriesId }) return this
-    return copy(items = items + WorkCardV2(
-        id = seriesId,
-        title = suggestion.text,
-        sourceId = "beixiaoguo-core",
-    ))
+
+    val seasonCards = album.seasons.mapIndexedNotNull { index, season ->
+        if (season.seriesId.isBlank()) return@mapIndexedNotNull null
+        val seasonIndex = season.index.takeIf { it > 0 } ?: index + 1
+        val seasonTitle = season.title.ifBlank {
+            if (album.seasonCount <= 1) album.title else "${album.title} 第${seasonIndex}季"
+        }
+        WorkCardV2(
+            id = season.seriesId,
+            title = seasonTitle,
+            description = album.description,
+            coverUrl = season.coverUrl.ifBlank { album.coverUrl },
+            episodeCount = season.episodeCount,
+            sourceId = "beixiaoguo-core",
+            note = if (album.seasonCount > 1) "合集 · 第${seasonIndex}季" else "用户上传合集",
+        )
+    }
+    if (seasonCards.isEmpty()) return this
+    return copy(items = (items + seasonCards).distinctBy { it.hardKey })
 }
 
 data class SeriesSeasonV2(

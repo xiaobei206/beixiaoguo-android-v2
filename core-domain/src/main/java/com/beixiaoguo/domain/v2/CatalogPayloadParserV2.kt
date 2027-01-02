@@ -235,6 +235,81 @@ object CatalogPayloadParserV2 {
     }
 
     /**
+     * Parses the Core V2 CatalogAlbum operation. The album is a collection container;
+     * its seasons are separate playable series and must never reuse the album ID.
+     */
+    fun parseCatalogAlbum(raw: String, requestedId: String): CatalogAlbumV2 {
+        require(requestedId.isNotBlank()) { "album ID must not be blank." }
+        val root = parseObject(raw)
+            ?: throw IllegalStateException("Core V2 album response is not JSON.")
+        throwIfFailure(root, "catalog album")
+        val upstreamAlbum = when (val value = root.optJSONObject("data")?.opt("album_data")) {
+            is JSONObject -> value
+            is String -> parseObject(value)
+                ?: throw IllegalStateException("Core V2 album_data is not valid JSON.")
+            else -> null
+        }
+        val albumRoot = upstreamAlbum ?: root
+        val containers = collectContainers(albumRoot)
+        val id = firstText(containers, "id", "album_id_str", "album_id").ifBlank { requestedId }
+        if (id != requestedId) {
+            throw IllegalStateException("Core V2 album ID did not match the requested collection.")
+        }
+        val title = firstText(containers, "title", "album_title")
+        if (title.isBlank()) {
+            throw IllegalStateException("Core V2 album response has no title.")
+        }
+        val description = firstText(containers, "description", "album_intro")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .take(4096)
+        val cover = firstText(containers, "cover_url", "album_cover", "cover").take(2048)
+        val rows = firstArray(containers, "seasons", "series_list", "video_list")
+        val seasons = buildList {
+            for (index in 0 until minOf(rows?.length() ?: 0, 100)) {
+                val item = rows?.optJSONObject(index) ?: continue
+                val seasonRows = listOf(item) + itemContainerKeys.mapNotNull(item::optJSONObject)
+                val seriesId = firstText(
+                    seasonRows, "series_id", "series_id_str", "seriesId", "id", "id_str"
+                )
+                if (!isValidCatalogNumericId(seriesId)) continue
+                val seasonTitle = firstText(
+                    seasonRows, "title", "series_title", "seriesTitle", "name"
+                ).take(512)
+                val seasonIndex = firstInt(seasonRows, "index", "season_index", "seasonIndex")
+                    .takeIf { it > 0 } ?: index + 1
+                add(
+                    CatalogAlbumSeasonV2(
+                        seriesId = seriesId,
+                        title = seasonTitle,
+                        index = seasonIndex,
+                        coverUrl = firstText(
+                            seasonRows, "cover_url", "series_cover", "cover", "image_url"
+                        ).take(2048),
+                        episodeCount = firstInt(
+                            seasonRows, "episode_count", "episode_cnt", "episodeCount"
+                        ),
+                        status = firstInt(seasonRows, "status", "series_status"),
+                    )
+                )
+            }
+        }.distinctBy { it.seriesId }
+        val seasonCount = firstInt(containers, "season_count", "season_cnt")
+            .takeIf { it > 0 } ?: seasons.size
+        return CatalogAlbumV2(
+            id = id,
+            title = title.take(512),
+            description = description,
+            coverUrl = cover,
+            seasonCount = seasonCount,
+            seasons = seasons,
+        )
+    }
+
+    private fun isValidCatalogNumericId(value: String): Boolean =
+        value.length in 4..25 && value.all { it in '0'..'9' }
+
+    /**
      * Parses structured search suggestions while preserving their submitted keyword.
      * Core V2 may return normalized rows ({text, keyword, kind}) or upstream
      * query_result_v2 rows ({name, keyword, word_type}).

@@ -122,24 +122,56 @@ class CatalogPayloadParserV2Test {
         assertEquals(2, suggestions.size)
         assertEquals("精准命中短剧", suggestions[0].text)
         assertEquals("7100000000000101", suggestions[0].keyword)
-        assertEquals("7100000000000101", suggestions[0].directSeriesId)
+        assertEquals("7100000000000101", suggestions[0].directContentId)
         assertEquals("普通候选", suggestions[1].text)
         assertEquals("普通候选", suggestions[1].keyword)
         assertEquals(null, suggestions[1].directSeriesId)
     }
 
     @Test
-    fun exactSuggestionFallbackAppearsOnlyForExactMatchAndDoesNotDuplicateIds() {
-        val suggestion = SearchSuggestionV2("精准命中短剧", "7100000000000101", kind = 2)
+    fun albumSuggestionFallbackExpandsOnlyVerifiedCollectionSeasons() {
+        val suggestion = SearchSuggestionV2("用户上传合集", "7100000000000801", kind = 2)
+        val album = CatalogAlbumV2(
+            id = "7100000000000801",
+            title = "用户上传合集",
+            description = "合集简介",
+            coverUrl = "https://img.example.invalid/album.jpg",
+            seasonCount = 2,
+            seasons = listOf(
+                CatalogAlbumSeasonV2("7100000000000802", "第一季", 1, episodeCount = 12),
+                CatalogAlbumSeasonV2("7100000000000803", "第二季", 2, episodeCount = 8),
+            ),
+        )
         val empty = CatalogPageV2(emptyList())
-        val fallback = empty.withExactSuggestionFallback("精准命中短剧", suggestion)
-        assertEquals(1, fallback.items.size)
-        assertEquals("7100000000000101", fallback.items.single().id)
-        assertEquals("精准命中短剧", fallback.items.single().title)
-        assertTrue(empty.withExactSuggestionFallback("精准", suggestion).items.isEmpty())
+        val expanded = empty.withAlbumSuggestionFallback("用户上传合集", suggestion, album)
+        assertEquals(2, expanded.items.size)
+        assertEquals("7100000000000802", expanded.items[0].id)
+        assertEquals("第一季", expanded.items[0].title)
+        assertEquals("合集 · 第1季", expanded.items[0].note)
+        assertEquals("https://img.example.invalid/album.jpg", expanded.items[0].coverUrl)
+        assertTrue(empty.withAlbumSuggestionFallback("用户上传", suggestion, album).items.isEmpty())
 
-        val existing = CatalogPageV2(listOf(WorkCardV2("7100000000000101", "精准命中短剧")))
-        assertEquals(1, existing.withExactSuggestionFallback("精准命中短剧", suggestion).items.size)
+        val mismatched = album.copy(id = "7100000000000999")
+        assertTrue(empty.withAlbumSuggestionFallback("用户上传合集", suggestion, mismatched).items.isEmpty())
+        assertTrue(empty.withAlbumSuggestionFallback("用户上传合集", suggestion, album.copy(seasons = emptyList())).items.isEmpty())
+    }
+
+    @Test
+    fun parsesCatalogAlbumCorePayloadAndUpstreamAlbumData() {
+        val normalized = CatalogPayloadParserV2.parseCatalogAlbum(
+            """{"id":"7100000000000801","title":"合集","description":"分季内容","cover_url":"https://img.invalid/a.jpg","season_count":1,"seasons":[{"series_id":"7100000000000802","title":"第一季","index":1,"episode_count":12}]}""",
+            "7100000000000801",
+        )
+        assertEquals("合集", normalized.title)
+        assertEquals(1, normalized.seasons.size)
+        assertEquals("7100000000000802", normalized.seasons.single().seriesId)
+
+        val upstream = CatalogPayloadParserV2.parseCatalogAlbum(
+            """{"code":0,"data":{"album_data":"{\\"album_id_str\\":\\"7100000000000801\\",\\"album_title\\":\\"合集\\",\\"season_cnt\\":\\"1\\",\\"series_list\\":[{\\"series_id_str\\":\\"7100000000000802\\",\\"series_title\\":\\"第一季\\",\\"season_index\\":1}]}"}}""",
+            "7100000000000801",
+        )
+        assertEquals("合集", upstream.title)
+        assertEquals("7100000000000802", upstream.seasons.single().seriesId)
     }
 
     @Test

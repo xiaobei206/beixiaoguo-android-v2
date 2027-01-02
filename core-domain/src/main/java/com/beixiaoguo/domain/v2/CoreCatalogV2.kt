@@ -64,6 +64,11 @@ class CoreCatalogV2(
     suspend fun searchSuggestionsJson(prefix: String): String =
         gateway.searchSuggestions(prefix.trim().take(128))
 
+    suspend fun getCatalogAlbum(albumId: String): CatalogAlbumV2 {
+        require(albumId.isNotBlank()) { "albumId must not be blank." }
+        return CatalogPayloadParserV2.parseCatalogAlbum(gateway.catalogAlbum(albumId), albumId)
+    }
+
     suspend fun catalogRankGroupsJson(): String = gateway.catalogRankGroups()
 
     suspend fun catalogRankRowsJson(cellId: String, offset: Int = 0): String =

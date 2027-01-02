@@ -50,6 +50,11 @@ class CoreV2Gateway(
         return runOnIo { clients.getClient().getSeriesDetail(seriesId) }
     }
 
+    suspend fun catalogAlbum(albumId: String): String {
+        require(albumId.isNotBlank()) { "albumId must not be blank." }
+        return runOnIo { clients.getClient().catalogAlbum(albumId) }
+    }
+
     /** Season lookup exists in the real ABI v2 binding as SeriesSeasons(seriesID). */
     suspend fun seriesSeasons(seriesId: String): String {
         require(seriesId.isNotBlank()) { "seriesId must not be blank." }

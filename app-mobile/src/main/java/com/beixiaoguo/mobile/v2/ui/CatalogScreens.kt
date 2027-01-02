@@ -98,7 +98,7 @@ import com.beixiaoguo.domain.v2.RankedWorkV2
 import com.beixiaoguo.domain.v2.SeriesSeasonV2
 import com.beixiaoguo.domain.v2.SearchSuggestionV2
 import com.beixiaoguo.domain.v2.WorkCardV2
-import com.beixiaoguo.domain.v2.withExactSuggestionFallback
+import com.beixiaoguo.domain.v2.withAlbumSuggestionFallback
 import com.beixiaoguo.domain.v2.WorkDetailV2
 import com.beixiaoguo.domain.v2.withPlaybackProgress
 import com.beixiaoguo.mobile.v2.FeedViewModel
@@ -392,6 +392,7 @@ fun SearchScreenV2(
     val favoriteKeys = remember(records) { records.values.filter { it.isFavorite }.map { it.workId }.toSet() }
     var query by rememberSaveable { mutableStateOf("") }
     var submittedQuery by rememberSaveable { mutableStateOf("") }
+    var searchAlbumTitle by remember { mutableStateOf("") }
     var suggestions by remember { mutableStateOf(emptyList<SearchSuggestionV2>()) }
     var suggestionsForQuery by remember { mutableStateOf("") }
     var suggestionsLoading by remember { mutableStateOf(false) }
@@ -495,6 +496,7 @@ fun SearchScreenV2(
         loadingMore = false
         loadMoreFailed = false
         error = ""
+        searchAlbumTitle = ""
         results = CatalogPageV2(emptyList())
         cursor = ""
         scope.launch {
@@ -502,7 +504,16 @@ fun SearchScreenV2(
                 libraryStore.addSearchHistory(normalized)
                 val first = catalog.searchPage(normalized)
                 if (requestId != searchRequestId) return@launch
-                results = first.withExactSuggestionFallback(normalized, selectedSuggestion)
+
+                val contentId = selectedSuggestion?.directContentId
+                val album = if (contentId != null && first.items.none { it.id == contentId }) {
+                    runCatching { catalog.getCatalogAlbum(contentId) }.getOrNull()
+                } else null
+                if (requestId != searchRequestId) return@launch
+
+                val expanded = first.withAlbumSuggestionFallback(normalized, selectedSuggestion, album)
+                results = expanded
+                if (expanded.items.size > first.items.size) searchAlbumTitle = album?.title.orEmpty()
                 cursor = first.cursor
                 gridState.scrollToItem(0)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -577,6 +588,7 @@ fun SearchScreenV2(
                         results = CatalogPageV2(emptyList())
                         cursor = ""
                         error = ""
+                        searchAlbumTitle = ""
                         loading = false
                         loadingMore = false
                         loadMoreFailed = false
@@ -642,6 +654,23 @@ fun SearchScreenV2(
             if (loading && results.items.isEmpty()) fullLine("search-loading") { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() } }
             if (error.isNotBlank() && !loadMoreFailed) fullLine("search-error") { ErrorView(error) { submitSearch(submittedQuery) } }
             if (submittedQuery.isNotBlank()) {
+                if (searchAlbumTitle.isNotBlank()) fullLine("search-album-header") {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(
+                            "合集：$searchAlbumTitle",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "已展开合集中的分季作品，选择具体一季即可打开。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 items(results.items, key = { it.hardKey }) { card ->
                     DramaGridCard(
                         card = card,
