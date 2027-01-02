@@ -507,7 +507,13 @@ fun SearchScreenV2(
 
                 val contentId = selectedSuggestion?.directContentId
                 val album = if (contentId != null && first.items.none { it.id == contentId }) {
-                    runCatching { catalog.getCatalogAlbum(contentId) }.getOrNull()
+                    try {
+                        catalog.getCatalogAlbum(contentId)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
                 } else null
                 if (requestId != searchRequestId) return@launch
 
