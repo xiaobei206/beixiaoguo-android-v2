@@ -11,6 +11,7 @@ data class WorkCardV2(
     val publishAt: String = "",
     val heat: String = "",
     val note: String = "",
+    val isAlbum: Boolean = false,
 ) {
     val hardKey: String get() = "$sourceId:$id"
 }
@@ -67,6 +68,7 @@ data class CatalogAlbumV2(
     val coverUrl: String = "",
     val seasonCount: Int = 0,
     val seasons: List<CatalogAlbumSeasonV2> = emptyList(),
+    val isEpisodeCollection: Boolean = false,
 )
 
 /**

@@ -101,8 +101,35 @@ class CoreCatalogV2(
                         return@withLock cached.detail
                     }
                 }
-                CatalogPayloadParserV2.parseSeriesDetail(gateway.getSeriesDetail(card.id), fallback = card)
-                    .also { parsed ->
+                val freshDetail = if (card.isAlbum) {
+                    val album = CatalogPayloadParserV2.parseCatalogAlbum(gateway.catalogAlbum(card.id), card.id)
+                    if (!album.isEpisodeCollection || album.seasons.isEmpty()) {
+                        throw IllegalStateException("Core V2 did not return the full user-uploaded episode list.")
+                    }
+                    val episodes = album.seasons.distinctBy { it.seriesId }.sortedBy { it.index }
+                        .mapIndexed { position, episode ->
+                            val number = episode.index.takeIf { it > 0 } ?: position + 1
+                            EpisodeV2(
+                                id = episode.seriesId,
+                                title = "第 ${number} 集",
+                                index = (number - 1).coerceAtLeast(0),
+                                durationMs = 0L,
+                                playable = true,
+                            )
+                        }
+                    if (episodes.isEmpty()) throw IllegalStateException("合集没有可识别的分集。")
+                    val resolvedCard = card.copy(
+                        title = album.title.ifBlank { card.title },
+                        description = album.description.ifBlank { card.description },
+                        coverUrl = album.coverUrl.ifBlank { card.coverUrl },
+                        episodeCount = maxOf(card.episodeCount, album.seasonCount, episodes.size),
+                        isAlbum = true,
+                    )
+                    WorkDetailV2(resolvedCard, episodes, album.description.ifBlank { card.description })
+                } else {
+                    CatalogPayloadParserV2.parseSeriesDetail(gateway.getSeriesDetail(card.id), fallback = card)
+                }
+                freshDetail.also { parsed ->
                         synchronized(cacheLock) {
                             details[key] = CachedDetail(parsed, nowMs())
                             while (details.size > maxCachedDetails) {

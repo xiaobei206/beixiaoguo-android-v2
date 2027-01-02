@@ -244,7 +244,9 @@ fun MobileShellV2(
             try {
                 detail = catalog.getSeriesDetailModel(card)
                 detailCardKey = card.hardKey
-                seasons = try {
+                seasons = if (card.isAlbum) {
+                    emptyList()
+                } else try {
                     catalog.getSeriesSeasons(card.id)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled

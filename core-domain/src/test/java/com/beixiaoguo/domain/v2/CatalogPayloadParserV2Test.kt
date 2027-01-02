@@ -319,4 +319,39 @@ class CatalogPayloadParserV2Test {
         assertTrue(result.variants.single().isDash)
     }
 
+
+    @Test
+    fun preservesUserUploadedAlbumTypeAnd109EpisodeRows() {
+        val albumId = "7721383835551665000"
+        val rows = org.json.JSONArray()
+        for (number in 1..109) {
+            rows.put(
+                org.json.JSONObject()
+                    .put("series_id", "7721391" + number.toString().padStart(12, '0'))
+                    .put("title", "测试合集")
+                    .put("index", number)
+                    .put("cover_url", "https://img.example.invalid/episode.jpg")
+            )
+        }
+        val normalizedAlbum = org.json.JSONObject()
+            .put("id", albumId)
+            .put("title", "大明：刚修成金丹，你诛我九族")
+            .put("season_count", 109)
+            .put("is_episode_collection", true)
+            .put("seasons", rows)
+            .toString()
+
+        val album = CatalogPayloadParserV2.parseCatalogAlbum(normalizedAlbum, albumId)
+        assertTrue(album.isEpisodeCollection)
+        assertEquals(109, album.seasons.size)
+        assertEquals(109, album.seasonCount)
+        assertEquals(109, album.seasons.last().index)
+        assertEquals("7721391" + 109.toString().padStart(12, '0'), album.seasons.last().seriesId)
+
+        val page = CatalogPayloadParserV2.parseCatalogPage(
+            """{"items":[{"id":"$albumId","title":"大明：刚修成金丹，你诛我九族","episode_count":109,"is_album":true}]}"""
+        )
+        assertTrue(page.items.single().isAlbum)
+        assertEquals(albumId, page.items.single().id)
+    }
 }

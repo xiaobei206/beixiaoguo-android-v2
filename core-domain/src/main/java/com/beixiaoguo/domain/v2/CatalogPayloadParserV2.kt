@@ -57,6 +57,7 @@ object CatalogPayloadParserV2 {
                                     .takeUnless { it.startsWith("0001-01-01") }.orEmpty(),
                                 heat = firstText(itemRows, "heat", "heat_value", "heatValue", "play_count", "playCount"),
                                 note = firstText(itemRows, "note", "status_text", "statusText"),
+                                isAlbum = firstBoolean(itemRows, "is_album", "isAlbum") ?: false,
                             )
                         )
                     }
@@ -264,9 +265,10 @@ object CatalogPayloadParserV2 {
             .trim()
             .take(4096)
         val cover = firstText(containers, "cover_url", "album_cover", "cover").take(2048)
-        val rows = firstArray(containers, "seasons", "series_list", "video_list")
+        val isEpisodeCollection = firstBoolean(containers, "is_episode_collection", "isEpisodeCollection") ?: false
+        val rows = firstArray(containers, "seasons", "series_list", "video_list", "video_detail_list")
         val seasons = buildList {
-            for (index in 0 until minOf(rows?.length() ?: 0, 100)) {
+            for (index in 0 until minOf(rows?.length() ?: 0, 2_000)) {
                 val item = rows?.optJSONObject(index) ?: continue
                 val seasonRows = listOf(item) + itemContainerKeys.mapNotNull(item::optJSONObject)
                 val seriesId = firstText(
@@ -276,8 +278,12 @@ object CatalogPayloadParserV2 {
                 val seasonTitle = firstText(
                     seasonRows, "title", "series_title", "seriesTitle", "name"
                 ).take(512)
-                val seasonIndex = firstInt(seasonRows, "index", "season_index", "seasonIndex")
-                    .takeIf { it > 0 } ?: index + 1
+                val sourceSeasonIndex = firstInt(seasonRows, "index", "season_index", "seasonIndex")
+                val childVideoIndex = item.optJSONArray("video_list")?.optJSONObject(0)
+                    ?.let { firstInt(listOf(it), "vid_index") } ?: 0
+                val seasonIndex = sourceSeasonIndex.takeIf { it > 0 }
+                    ?: childVideoIndex.takeIf { isEpisodeCollection && it > 0 }
+                    ?: index + 1
                 add(
                     CatalogAlbumSeasonV2(
                         seriesId = seriesId,
@@ -301,8 +307,9 @@ object CatalogPayloadParserV2 {
             title = title.take(512),
             description = description,
             coverUrl = cover,
-            seasonCount = seasonCount,
+            seasonCount = maxOf(seasonCount, if (isEpisodeCollection) seasons.size else 0),
             seasons = seasons,
+            isEpisodeCollection = isEpisodeCollection,
         )
     }
 
