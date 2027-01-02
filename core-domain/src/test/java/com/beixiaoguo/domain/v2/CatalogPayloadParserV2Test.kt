@@ -116,7 +116,7 @@ class CatalogPayloadParserV2Test {
                 {"text":"精准命中短剧","keyword":"7100000000000101","kind":2},
                 {"name":"普通候选","keyword":"普通候选","word_type":0},
                 {"text":"精准命中短剧","keyword":"7100000000000101","kind":2},
-                {"text":"非法\\n候选","keyword":"7100000000000102","kind":2}
+                {"text":"非法\n候选","keyword":"7100000000000102","kind":2}
             ]}}"""
         )
         assertEquals(2, suggestions.size)
