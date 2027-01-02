@@ -51,6 +51,39 @@ data class CatalogPageV2(
     val dates: List<String> = emptyList(),
 )
 
+/**
+ * A search-box suggestion keeps the visible title separate from the keyword
+ * submitted by the service. Numeric keywords may directly identify a series.
+ */
+data class SearchSuggestionV2(
+    val text: String,
+    val keyword: String,
+    val kind: Int = 0,
+) {
+    val directSeriesId: String?
+        get() = keyword.takeIf {
+            it != text && it.length in 4..25 && it.all { character -> character in '0'..'9' }
+        }
+}
+
+/** Adds a precise suggestion target when the normal search endpoint omitted that work. */
+fun CatalogPageV2.withExactSuggestionFallback(
+    query: String,
+    suggestion: SearchSuggestionV2?,
+): CatalogPageV2 {
+    val normalized = query.trim()
+    if (normalized.isBlank() || suggestion == null ||
+        !suggestion.text.equals(normalized, ignoreCase = true)
+    ) return this
+    val seriesId = suggestion.directSeriesId ?: return this
+    if (items.any { it.id == seriesId }) return this
+    return copy(items = items + WorkCardV2(
+        id = seriesId,
+        title = suggestion.text,
+        sourceId = "beixiaoguo-core",
+    ))
+}
+
 data class SeriesSeasonV2(
     val seriesId: String,
     val title: String,

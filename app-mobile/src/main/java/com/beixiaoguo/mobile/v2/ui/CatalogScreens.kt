@@ -96,7 +96,9 @@ import com.beixiaoguo.domain.v2.LibraryStoreV2
 import com.beixiaoguo.domain.v2.RankContentGroupV2
 import com.beixiaoguo.domain.v2.RankedWorkV2
 import com.beixiaoguo.domain.v2.SeriesSeasonV2
+import com.beixiaoguo.domain.v2.SearchSuggestionV2
 import com.beixiaoguo.domain.v2.WorkCardV2
+import com.beixiaoguo.domain.v2.withExactSuggestionFallback
 import com.beixiaoguo.domain.v2.WorkDetailV2
 import com.beixiaoguo.domain.v2.withPlaybackProgress
 import com.beixiaoguo.mobile.v2.FeedViewModel
@@ -390,7 +392,7 @@ fun SearchScreenV2(
     val favoriteKeys = remember(records) { records.values.filter { it.isFavorite }.map { it.workId }.toSet() }
     var query by rememberSaveable { mutableStateOf("") }
     var submittedQuery by rememberSaveable { mutableStateOf("") }
-    var suggestions by remember { mutableStateOf(emptyList<String>()) }
+    var suggestions by remember { mutableStateOf(emptyList<SearchSuggestionV2>()) }
     var suggestionsForQuery by remember { mutableStateOf("") }
     var suggestionsLoading by remember { mutableStateOf(false) }
     var hotBoards by remember { mutableStateOf(emptyList<HotBoardV2>()) }
@@ -465,7 +467,7 @@ fun SearchScreenV2(
             suggestionsLoading = true
             delay(250L)
             val fetched = try {
-                parseSuggestionTermsV2(catalog.searchSuggestionsJson(normalized))
+                parseSearchSuggestionsV2(catalog.searchSuggestionsJson(normalized))
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -476,9 +478,12 @@ fun SearchScreenV2(
             suggestionsLoading = false
         }
     }
-    fun submitSearch(term: String = query) {
+    fun submitSearch(term: String = query, suggestion: SearchSuggestionV2? = null) {
         val normalized = term.trim()
         if (normalized.isBlank()) return
+        val selectedSuggestion = suggestion ?: suggestions.firstOrNull {
+            it.text.equals(normalized, ignoreCase = true)
+        }
         query = normalized
         submittedQuery = normalized
         suggestions = emptyList()
@@ -497,7 +502,7 @@ fun SearchScreenV2(
                 libraryStore.addSearchHistory(normalized)
                 val first = catalog.searchPage(normalized)
                 if (requestId != searchRequestId) return@launch
-                results = first
+                results = first.withExactSuggestionFallback(normalized, selectedSuggestion)
                 cursor = first.cursor
                 gridState.scrollToItem(0)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -587,18 +592,18 @@ fun SearchScreenV2(
         val hasFreshSuggestions = suggestionsForQuery == trimmedQuery && suggestions.isNotEmpty()
         val showSuggestions = editingForSuggestions
         if (showSuggestions) {
-            val visibleSuggestions = suggestions.distinct()
+            val visibleSuggestions = suggestions.distinctBy { it.text.lowercase() }
             LazyColumn(
                 modifier = Modifier.fillMaxSize().imePadding(),
                 contentPadding = PaddingValues(vertical = 4.dp),
             ) {
-                items(visibleSuggestions, key = { it }) { term ->
+                items(visibleSuggestions, key = { it.text }) { suggestion ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
                             .alpha(if (hasFreshSuggestions) 1f else 0.45f)
-                            .clickable(enabled = hasFreshSuggestions) { submitSearch(term) }
+                            .clickable(enabled = hasFreshSuggestions) { submitSearch(suggestion.text, suggestion) }
                             .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -610,7 +615,7 @@ fun SearchScreenV2(
                         )
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            term,
+                            suggestion.text,
                             style = MaterialTheme.typography.bodyLarge,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -828,7 +833,7 @@ internal fun safeCatalogFailureSummary(failure: Throwable): String =
     safeCatalogFailureSummaryCore(failure)
 
 private fun parseHotSearchTermsV2(raw: String): List<String> = CatalogPayloadParserV2.parseHotTerms(raw)
-private fun parseSuggestionTermsV2(raw: String): List<String> = CatalogPayloadParserV2.parseHotTerms(raw, "suggestions")
+private fun parseSearchSuggestionsV2(raw: String): List<SearchSuggestionV2> = CatalogPayloadParserV2.parseSearchSuggestions(raw)
 private fun shiftDateV2(raw: String, amount: Int): String {
     val calendar = Calendar.getInstance()
     calendar.time = SimpleDateFormat("yyyyMMdd", Locale.ROOT).parse(raw) ?: Date()

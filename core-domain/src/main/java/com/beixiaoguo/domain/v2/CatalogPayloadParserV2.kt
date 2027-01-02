@@ -234,6 +234,75 @@ object CatalogPayloadParserV2 {
         return "bytes=$byteCount; ${output.joinToString("; ")}".take(260)
     }
 
+    /**
+     * Parses structured search suggestions while preserving their submitted keyword.
+     * Core V2 may return normalized rows ({text, keyword, kind}) or upstream
+     * query_result_v2 rows ({name, keyword, word_type}).
+     */
+    fun parseSearchSuggestions(raw: String): List<SearchSuggestionV2> {
+        val root = parseHotRoot(raw) ?: return emptyList()
+        val containers = collectHotContainers(root)
+        val result = linkedMapOf<String, SearchSuggestionV2>()
+
+        fun append(item: Any?) {
+            val suggestion = when (item) {
+                is String -> {
+                    val text = item.trim()
+                    if (text.isBlank() || text.length > 128 || text.any { it.code < 32 || it.code == 127 }) {
+                        null
+                    } else SearchSuggestionV2(text = text, keyword = text)
+                }
+                is JSONObject -> {
+                    val rows = listOf(item) + itemContainerKeys.mapNotNull(item::optJSONObject)
+                    val text = firstText(
+                        rows, "text", "name", "title", "word", "query",
+                        "series_title", "seriesTitle", "search_word", "searchWord"
+                    )
+                    if (text.isBlank() || text.length > 128 || text.any { it.code < 32 || it.code == 127 }) {
+                        null
+                    } else {
+                        val rawKeyword = firstText(
+                            rows, "keyword", "series_id_str", "series_id", "seriesId", "id"
+                        )
+                        val keyword = rawKeyword.takeIf { it.isNotBlank() && it.length <= 128 } ?: text
+                        SearchSuggestionV2(
+                            text = text,
+                            keyword = keyword,
+                            kind = firstInt(rows, "kind", "word_type", "type").coerceAtLeast(0),
+                        )
+                    }
+                }
+                else -> null
+            }
+            if (suggestion != null) {
+                result.putIfAbsent(suggestion.text.lowercase(), suggestion)
+            }
+        }
+
+        val candidateKeys = listOf(
+            "suggestions", "query_result_v2", "suggest_result", "suggestResult",
+            "items", "words", "query_result", "queryResult", "search_terms", "searchTerms", "data"
+        )
+        for (container in containers) {
+            for (key in candidateKeys) {
+                val rows = container.optJSONArray(key) ?: continue
+                for (index in 0 until minOf(rows.length(), 60)) {
+                    append(rows.opt(index))
+                    if (result.size >= 24) return result.values.take(24)
+                }
+            }
+            // Some Core FFI envelopes expose suggestion rows as individual objects
+            // under data rather than wrapping them in a named suggestions array.
+            if (container.has("text") || container.has("name") ||
+                (container.has("keyword") && (container.has("title") || container.has("query")))
+            ) {
+                append(container)
+            }
+            if (result.size >= 24) break
+        }
+        return result.values.take(24)
+    }
+
     /** Parses hot-search and suggestion terms across normalized and legacy nested JSON envelopes. */
     fun parseHotTerms(raw: String, preferred: String? = null): List<String> {
         val root = parseHotRoot(raw) ?: return emptyList()

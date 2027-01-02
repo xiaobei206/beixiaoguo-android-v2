@@ -110,6 +110,39 @@ class CatalogPayloadParserV2Test {
     }
 
     @Test
+    fun parsesStructuredSearchSuggestionsWithoutDroppingDirectTargetIds() {
+        val suggestions = CatalogPayloadParserV2.parseSearchSuggestions(
+            """{"data":{"suggestions":[
+                {"text":"精准命中短剧","keyword":"7100000000000101","kind":2},
+                {"name":"普通候选","keyword":"普通候选","word_type":0},
+                {"text":"精准命中短剧","keyword":"7100000000000101","kind":2},
+                {"text":"非法\\n候选","keyword":"7100000000000102","kind":2}
+            ]}}"""
+        )
+        assertEquals(2, suggestions.size)
+        assertEquals("精准命中短剧", suggestions[0].text)
+        assertEquals("7100000000000101", suggestions[0].keyword)
+        assertEquals("7100000000000101", suggestions[0].directSeriesId)
+        assertEquals("普通候选", suggestions[1].text)
+        assertEquals("普通候选", suggestions[1].keyword)
+        assertEquals(null, suggestions[1].directSeriesId)
+    }
+
+    @Test
+    fun exactSuggestionFallbackAppearsOnlyForExactMatchAndDoesNotDuplicateIds() {
+        val suggestion = SearchSuggestionV2("精准命中短剧", "7100000000000101", kind = 2)
+        val empty = CatalogPageV2(emptyList())
+        val fallback = empty.withExactSuggestionFallback("精准命中短剧", suggestion)
+        assertEquals(1, fallback.items.size)
+        assertEquals("7100000000000101", fallback.items.single().id)
+        assertEquals("精准命中短剧", fallback.items.single().title)
+        assertTrue(empty.withExactSuggestionFallback("精准", suggestion).items.isEmpty())
+
+        val existing = CatalogPageV2(listOf(WorkCardV2("7100000000000101", "精准命中短剧")))
+        assertEquals(1, existing.withExactSuggestionFallback("精准命中短剧", suggestion).items.size)
+    }
+
+    @Test
     fun parsesNestedSearchSuggestionsFallbackEnvelopes() {
         val raw = """{"data":{"suggest_result":[{"text":"一念永恒"},{"word":"一剑独尊"}]}}"""
         assertEquals(
