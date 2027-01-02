@@ -216,13 +216,15 @@ class CatalogPayloadParserV2Test {
     @Test
     fun parsesEpisodesWithoutKeepingRawDetailJson() {
         val detail = CatalogPayloadParserV2.parseSeriesDetail(
-            """{"data":{"series":{"id":"s-1","title":"短剧","episode_count":2},"episodes":[{"episode_id":"e1","title":"第1集","duration_seconds":55},{"episode":{"id":"e2","title":"第2集","duration_ms":62000}}]}}""",
+            """{"data":{"series":{"id":"s-1","title":"短剧","episode_count":2},"episodes":[{"episode_id":"e1","title":"第1集","duration_seconds":55,"content_type":1001},{"episode":{"id":"e2","title":"第2集","duration_ms":62000,"content_type":1001}}]}}""",
             fallback = WorkCardV2("s-1", "fallback"),
         )
         assertEquals("s-1", detail.card.id)
         assertEquals(2, detail.episodes.size)
         assertEquals(55_000L, detail.episodes[0].durationMs)
         assertEquals(62_000L, detail.episodes[1].durationMs)
+        assertEquals(1001, detail.episodes[0].contentType)
+        assertEquals(1001, detail.episodes[1].contentType)
     }
 
     @Test

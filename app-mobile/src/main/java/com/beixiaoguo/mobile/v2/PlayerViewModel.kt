@@ -130,12 +130,14 @@ class PlayerViewModel(
         episodeId: String,
         preferredQuality: String = "",
         preferredCodecs: List<String>? = null,
+        contentType: Int = 0,
     ): PreparedMediaStream {
         val prepared = playback.prepareEpisodePreferred(
             episodeId = episodeId,
             preferredQuality = preferredQuality,
             preferredCodecs = preferredCodecs,
             updateForegroundState = false,
+            contentType = contentType,
         )
         registerPreparedStream(prepared)
         return prepared
@@ -276,7 +278,7 @@ class PlayerViewModel(
             val quality = target.definition.ifBlank { target.quality }
             val codecs = target.codec.takeIf { it.isNotBlank() }?.let(::listOf)
             val replacement = try {
-                prepareEpisodePreferred(current.episodeId, quality, codecs)
+                prepareEpisodePreferred(current.episodeId, quality, codecs, current.contentType)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -329,6 +331,7 @@ class PlayerViewModel(
                     episodeId = episodeId,
                     preferredQuality = quality,
                     preferredCodecs = listOf("h264"),
+                    contentType = previous.contentType,
                 )
                 if (token != replacementGeneration || !pool.isActiveBinding(key, oldStreamId)) {
                     if (fallback.streamId != oldStreamId) runCatching { releaseMediaStream(fallback.streamId) }

@@ -36,6 +36,8 @@ data class EpisodeV2(
     val index: Int,
     val durationMs: Long = 0L,
     val playable: Boolean = true,
+    /** Upstream playback protocol type (e.g. 1001 for UGC short episodes). */
+    val contentType: Int = 0,
 )
 
 data class WorkDetailV2(

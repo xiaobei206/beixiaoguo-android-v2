@@ -893,6 +893,7 @@ class FeedViewModel(
                 val media = player.prepareEpisodePreferred(
                     episodeId = episode.id,
                     preferredQuality = requestedQuality,
+                    contentType = episode.contentType,
                 )
                 media.setCacheScope(card.hardKey, episode.index)
                 media.setDisplayMetadata(
@@ -1910,6 +1911,7 @@ class FeedViewModel(
                     media = player.prepareEpisodePreferred(
                         episodeId = episode.id,
                         preferredQuality = requestedQuality,
+                        contentType = episode.contentType,
                     )
                     media.setCacheScope(targetCardKey, episode.index)
                     val maxBytes = lab.prefetchLimitMiB.coerceAtLeast(0).toLong() * 1024L * 1024L
@@ -2122,6 +2124,7 @@ class FeedViewModel(
                 val media = player.prepareEpisodePreferred(
                     episodeId = episode.id,
                     preferredQuality = requestedQuality,
+                    contentType = episode.contentType,
                 )
                 val episodeIndex = episode.index.coerceAtLeast(0)
                 media.setCacheScope(card.hardKey, episodeIndex)

@@ -11,6 +11,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 /**
  * Core ABI v2 playback coordinator. ResolvePlayback registers protected-stream
@@ -35,13 +36,15 @@ class PlaybackOrchestrator(
         preferredQuality: String = "",
         preferredCodecs: List<String>? = null,
         updateForegroundState: Boolean = true,
+        contentType: Int = 0,
     ): PreparedMediaStream {
         val normalizedQuality = preferredQuality.trim().take(80)
         return try {
             prepareEpisode(
                 episodeId = episodeId,
-                optionsJson = Media3CodecCapabilitiesV2.playbackOptionsJson(normalizedQuality, preferredCodecs),
+                optionsJson = playbackOptionsJsonWithContentType(normalizedQuality, preferredCodecs, contentType),
                 updateForegroundState = updateForegroundState,
+                contentType = contentType,
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -49,18 +52,40 @@ class PlaybackOrchestrator(
             if (normalizedQuality.isBlank() || !isNoCompatibleStreamError(error)) throw error
             prepareEpisode(
                 episodeId = episodeId,
-                optionsJson = Media3CodecCapabilitiesV2.playbackOptionsJson("", preferredCodecs),
+                optionsJson = playbackOptionsJsonWithContentType("", preferredCodecs, contentType),
                 updateForegroundState = updateForegroundState,
+                contentType = contentType,
             )
         }
     }
+
+    private fun playbackOptionsJsonWithContentType(
+        quality: String,
+        preferredCodecs: List<String>?,
+        contentType: Int,
+    ): String {
+        val options = JSONObject(Media3CodecCapabilitiesV2.playbackOptionsJson(quality, preferredCodecs))
+        if (isSupportedPlaybackContentType(contentType)) options.put("content_type", contentType)
+        return options.toString()
+    }
+
+    private fun contentTypeFromOptions(optionsJson: String): Int {
+        val value = runCatching { JSONObject(optionsJson).optInt("content_type", 0) }.getOrDefault(0)
+        return value.takeIf(::isSupportedPlaybackContentType) ?: 0
+    }
+
+    private fun isSupportedPlaybackContentType(value: Int): Boolean =
+        value in 1..7 || value in 1000..1004
 
     suspend fun prepareEpisode(
         episodeId: String,
         optionsJson: String = "{}",
         updateForegroundState: Boolean = true,
+        contentType: Int = 0,
     ): PreparedMediaStream {
         require(episodeId.isNotBlank()) { "episodeId must not be blank." }
+        val resolvedContentType = contentType.takeIf(::isSupportedPlaybackContentType)
+            ?: contentTypeFromOptions(optionsJson)
         if (updateForegroundState) {
             mutableUiState.value = mutableUiState.value.copy(
                 status = PlaybackStatus.RESOLVING, episodeId = episodeId, errorMessage = "",
@@ -84,6 +109,7 @@ class PlaybackOrchestrator(
                 durationMs = source.durationMs,
                 resolvedAtMs = nowMs(),
                 variants = source.variants,
+                contentType = resolvedContentType,
             )
             if (updateForegroundState) {
                 mutablePosition.value = PlaybackPosition(episodeId = episodeId, durationMs = source.durationMs)
@@ -170,6 +196,7 @@ class PreparedMediaStream internal constructor(
     val durationMs: Long,
     val resolvedAtMs: Long,
     val variants: List<PlaybackVariantV2> = emptyList(),
+    val contentType: Int = 0,
 ) {
     @Volatile internal var cacheWorkId: String = episodeId
         private set

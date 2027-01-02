@@ -578,7 +578,9 @@ object CatalogPayloadParserV2 {
                     ?: firstLong(episodeRows, "duration").coerceAtLeast(0L) * 1000L
                 val playabilityKnown = firstBoolean(episodeRows, "playability_known", "playabilityKnown") ?: true
                 val playable = if (!playabilityKnown) true else (firstBoolean(episodeRows, "playable") ?: true)
-                add(EpisodeV2(episodeId, episodeTitle, index, durationMs.coerceAtLeast(0L), playable))
+                val contentType = firstInt(episodeRows, "content_type", "contentType")
+                    .takeIf { it in 1..7 || it in 1000..1004 } ?: 0
+                add(EpisodeV2(episodeId, episodeTitle, index, durationMs.coerceAtLeast(0L), playable, contentType))
             }
         }
         val reportedCount = firstInt(rows, "episode_count", "episodeCount", "episode_cnt", "episodes_count", "total_episodes", "totalEpisodeCount")
