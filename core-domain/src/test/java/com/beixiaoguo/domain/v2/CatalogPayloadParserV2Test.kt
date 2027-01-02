@@ -125,7 +125,7 @@ class CatalogPayloadParserV2Test {
         assertEquals("7100000000000101", suggestions[0].directContentId)
         assertEquals("普通候选", suggestions[1].text)
         assertEquals("普通候选", suggestions[1].keyword)
-        assertEquals(null, suggestions[1].directSeriesId)
+        assertEquals(null, suggestions[1].directContentId)
     }
 
     @Test
@@ -167,7 +167,7 @@ class CatalogPayloadParserV2Test {
         assertEquals("7100000000000802", normalized.seasons.single().seriesId)
 
         val upstream = CatalogPayloadParserV2.parseCatalogAlbum(
-            """{"code":0,"data":{"album_data":"{\\"album_id_str\\":\\"7100000000000801\\",\\"album_title\\":\\"合集\\",\\"season_cnt\\":\\"1\\",\\"series_list\\":[{\\"series_id_str\\":\\"7100000000000802\\",\\"series_title\\":\\"第一季\\",\\"season_index\\":1}]}"}}""",
+            """{"code":0,"data":{"album_data":"{\"album_id_str\":\"7100000000000801\",\"album_title\":\"合集\",\"season_cnt\":\"1\",\"series_list\":[{\"series_id_str\":\"7100000000000802\",\"series_title\":\"第一季\",\"season_index\":1}]}"}}""",
             "7100000000000801",
         )
         assertEquals("合集", upstream.title)
